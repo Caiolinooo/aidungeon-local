@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createPcmPlayer, prewarmPcmPlayback, readPcm16Wav, resetPcmPlaybackForTests } from '../src/pcmStream.js'
+import { createPcmPlayer, prewarmPcmPlayback, readAhead, readPcm16Wav, resetPcmPlaybackForTests } from '../src/pcmStream.js'
 
 function encodeWav(samples, sampleRate, dataSize = null) {
   const dataBytes = samples.length * 2
@@ -216,4 +216,27 @@ test('stop não fecha o AudioContext compartilhado', async () => {
   again.stop()
   assert.equal(fake.instances[0].closed, false)
   resetPcmPlaybackForTests()
+})
+
+test('readAhead lê o áudio do próximo pedaço antes da vez dele tocar', async () => {
+  let pulled = 0
+  const parts = [new Uint8Array([1, 2]), new Uint8Array([3]), new Uint8Array([4, 5, 6])]
+  const source = new ReadableStream({
+    pull(controller) {
+      if (pulled < parts.length) controller.enqueue(parts[pulled++])
+      else controller.close()
+    },
+  }, { highWaterMark: 0 })
+  const res = readAhead(new Response(source, { headers: { 'content-type': 'audio/wav' } }))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  // Ninguém leu ainda, mas o servidor já foi esvaziado.
+  assert.equal(pulled, parts.length)
+  assert.equal(res.headers.get('content-type'), 'audio/wav')
+  const bytes = new Uint8Array(await res.arrayBuffer())
+  assert.deepEqual([...bytes], [1, 2, 3, 4, 5, 6])
+})
+
+test('readAhead devolve respostas de erro sem mexer', () => {
+  const bad = new Response('x', { status: 502 })
+  assert.equal(readAhead(bad), bad)
 })

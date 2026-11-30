@@ -1,5 +1,5 @@
 diff --git a/tools/omnivoice-tts.cpp b/tools/omnivoice-tts.cpp
-index 9b915c9..e60240d 100644
+index 9b915c9..30fc82f 100644
 --- a/tools/omnivoice-tts.cpp
 +++ b/tools/omnivoice-tts.cpp
 @@ -3,8 +3,10 @@
@@ -15,7 +15,7 @@ index 9b915c9..e60240d 100644
  
  #include "audio-io.h"
  #include "backend.h"
-@@ -56,7 +58,8 @@ static void print_usage(const char * prog) {
+@@ -56,8 +58,10 @@ static void print_usage(const char * prog) {
              "  --duration <sec>        Output duration in seconds (default: estimate from text)\n"
              "  --no-denoise            Omit the <|denoise|> prefix\n"
              "  --ref-wav <path>        Reference WAV for voice cloning\n"
@@ -23,9 +23,11 @@ index 9b915c9..e60240d 100644
 +            "  --ref-rvq <path>        Pre-encoded reference codes from omnivoice-codec\n"
 +            "  --ref-text <path>       Transcript file for the reference (required with --ref-wav / --ref-rvq)\n"
              "  --seed <int>            Sampling seed (default: -1 for random)\n"
++            "  --num-step <int>        MaskGIT steps (default 32; fewer is faster)\n"
              "  --no-preprocess-prompt  Skip ref-wav silence trim and ref-text terminal punctuation\n"
              "  --chunk-duration <sec>  Long-form chunk duration (default: 15.0, <= 0 disables chunking)\n"
-@@ -71,6 +74,55 @@ static void print_usage(const char * prog) {
+             "  --chunk-threshold <sec> Activate chunking above this estimated duration (default: 30.0)\n\n"
+@@ -71,6 +75,55 @@ static void print_usage(const char * prog) {
              prog);
  }
  
@@ -81,7 +83,18 @@ index 9b915c9..e60240d 100644
  // Read all of stdin into a string. Trims trailing newlines so the prompt
  // matches what a user typed without invisible suffix tokens. Used by the
  // non-streaming code paths (debug dumps).
-@@ -203,6 +255,7 @@ static int run_tts_via_ov(const char * model_path,
+@@ -191,6 +244,10 @@ static bool write_audio_tokens_dump(const char * path, int K, int T, const std::
+ 
+ // Load BPE tokenizer with OmniVoice specials. Combines the base BPE load
+ // and the special-token load shared by every synthesis mode.
++// --num-step: MaskGIT steps (0 keeps the library default, 32). Fewer steps
++// trade a little quality for speed.
++static int g_num_step = 0;
++
+ static bool load_omnivoice_tokenizer(BPETokenizer * tok, const char * gguf_path) {
+     return load_bpe_from_gguf(tok, gguf_path) && bpe_load_omnivoice_specials(tok, gguf_path);
+ }
+@@ -203,6 +260,7 @@ static int run_tts_via_ov(const char * model_path,
                            bool         use_fa,
                            bool         clamp_fp16,
                            const char * ref_wav_path,
@@ -89,7 +102,7 @@ index 9b915c9..e60240d 100644
                            const char * ref_text_path,
                            const char * prompt_lang,
                            const char * prompt_instruct,
-@@ -229,17 +282,21 @@ static int run_tts_via_ov(const char * model_path,
+@@ -229,17 +287,21 @@ static int run_tts_via_ov(const char * model_path,
  
      int rc = 0;
  
@@ -118,7 +131,7 @@ index 9b915c9..e60240d 100644
          int     n_samples = 0;
          float * raw       = audio_read_mono(ref_wav_path, 24000, &n_samples);
          if (!raw || n_samples <= 0) {
-@@ -250,6 +307,14 @@ static int run_tts_via_ov(const char * model_path,
+@@ -250,6 +312,14 @@ static int run_tts_via_ov(const char * model_path,
          ref_audio.assign(raw, raw + n_samples);
          free(raw);
      }
@@ -133,8 +146,23 @@ index 9b915c9..e60240d 100644
  
      std::string lang = prompt_lang ? prompt_lang : "";
  
-@@ -392,6 +457,8 @@ static int run_tts_via_ov(const char * model_path,
+@@ -313,7 +383,11 @@ static int run_tts_via_ov(const char * model_path,
+             params.mg_seed             = seed_resolved;
+             params.ref_audio_24k       = ref_audio.empty() ? nullptr : ref_audio.data();
+             params.ref_n_samples       = (int) ref_audio.size();
++            // --ref-rvq: without this the streaming path dropped the voice (Sref=0).
++            params.ref_audio_tokens    = ref_tokens.empty() ? nullptr : ref_tokens.data();
++            params.ref_T               = ref_T;
+             params.ref_text            = ref_text.c_str();
++            if (g_num_step > 0) params.mg_num_step = g_num_step;
+             params.dump_dir            = dump_dir;
+             params.on_chunk            = [](const float * s, int n, void * ud) -> bool {
+                 return wav_stream_write((wav_stream *) ud, s, n);
+@@ -390,8 +464,11 @@ static int run_tts_via_ov(const char * model_path,
+     params.denoise             = prompt_denoise;
+     params.preprocess_prompt   = preprocess_prompt;
      params.mg_seed             = seed_resolved;
++    if (g_num_step > 0) params.mg_num_step = g_num_step;
      params.ref_audio_24k       = ref_audio.empty() ? nullptr : ref_audio.data();
      params.ref_n_samples       = (int) ref_audio.size();
 +    params.ref_audio_tokens    = ref_tokens.empty() ? nullptr : ref_tokens.data();
@@ -142,7 +170,7 @@ index 9b915c9..e60240d 100644
      params.ref_text            = ref_text.c_str();
      params.dump_dir            = dump_dir;
  
-@@ -431,6 +498,7 @@ static int main_impl(int argc, char ** argv) {
+@@ -431,6 +508,7 @@ static int main_impl(int argc, char ** argv) {
      float        chunk_duration_sec     = 15.0f;
      float        chunk_threshold_sec    = 30.0f;
      const char * ref_wav_path           = NULL;
@@ -150,7 +178,7 @@ index 9b915c9..e60240d 100644
      const char * ref_text_path          = NULL;
      const char * output_path            = NULL;
      bool         use_fa                 = true;
-@@ -468,6 +536,8 @@ static int main_impl(int argc, char ** argv) {
+@@ -468,8 +546,12 @@ static int main_impl(int argc, char ** argv) {
              chunk_threshold_sec = (float) atof(argv[++i]);
          } else if (strcmp(argv[i], "--ref-wav") == 0 && i + 1 < argc) {
              ref_wav_path = argv[++i];
@@ -158,8 +186,12 @@ index 9b915c9..e60240d 100644
 +            ref_rvq_path = argv[++i];
          } else if (strcmp(argv[i], "--ref-text") == 0 && i + 1 < argc) {
              ref_text_path = argv[++i];
++        } else if (strcmp(argv[i], "--num-step") == 0 && i + 1 < argc) {
++            g_num_step = atoi(argv[++i]);
          } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
-@@ -513,12 +583,16 @@ static int main_impl(int argc, char ** argv) {
+             seed_arg = atoi(argv[++i]);
+         } else if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc) {
+@@ -513,12 +595,16 @@ static int main_impl(int argc, char ** argv) {
          fprintf(stderr, "[CLI] ERROR: synthesis requires --codec\n");
          return 1;
      }
@@ -180,7 +212,7 @@ index 9b915c9..e60240d 100644
          return 1;
      }
  
-@@ -531,8 +605,8 @@ static int main_impl(int argc, char ** argv) {
+@@ -531,8 +617,8 @@ static int main_impl(int argc, char ** argv) {
      // TTS mode runs through the OmniVoice handle. Debug modes (--llm-test,
      // --maskgit-test) keep their lower-level init flow below.
      if (tts_mode) {

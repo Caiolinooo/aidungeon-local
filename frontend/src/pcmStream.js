@@ -373,3 +373,43 @@ export function createPcmPlayer({ onEnded } = {}) {
     },
   }
 }
+
+// Lê o corpo já, sem esperar a vez de tocar. O servidor de voz gera um pedido
+// por vez: se o navegador não lê, ele fica parado segurando a fila, com o
+// relógio de 90 s correndo, e o áudio sai cortado. O Response devolvido
+// entrega o que já chegou e segue com o resto.
+export function readAhead(res) {
+  if (!res?.ok || !res.body) return res
+  const reader = res.body.getReader()
+  const chunks = []
+  let done = false
+  let failed = null
+  let wake = null
+  ;(async () => {
+    try {
+      for (;;) {
+        const { done: end, value } = await reader.read()
+        if (end) break
+        chunks.push(value)
+        wake?.()
+      }
+    } catch (err) {
+      failed = err
+    }
+    done = true
+    wake?.()
+  })()
+  const body = new ReadableStream({
+    async pull(controller) {
+      while (!chunks.length && !done) await new Promise((resolve) => { wake = resolve })
+      wake = null
+      if (chunks.length) controller.enqueue(chunks.shift())
+      else if (failed) controller.error(failed)
+      else controller.close()
+    },
+    cancel(reason) {
+      reader.cancel(reason).catch(() => {})
+    },
+  })
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
+}

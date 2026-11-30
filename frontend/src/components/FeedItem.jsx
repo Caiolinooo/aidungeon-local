@@ -21,7 +21,7 @@ import {
 } from '../sceneClip.js'
 import { playerDisplayText } from '../utils.js'
 import { speakNarration, stopNarration } from './avatar/avatarBus.js'
-import { createPcmPlayer, readPcm16Wav } from '../pcmStream.js'
+import { createPcmPlayer, readAhead, readPcm16Wav } from '../pcmStream.js'
 import { emotionForLine, splitNarration } from '../ttsText.js'
 import { loosenProse } from '../prose.js'
 import { Edit2, Volume2, Square, Loader2, Eye, EyeOff } from 'lucide-react'
@@ -37,23 +37,17 @@ async function narrationParts(text, adventureId, signal) {
   } catch (err) {
     if (err?.name === 'AbortError') throw err
   }
-  // Pedaços de poucas frases: o OmniVoice só devolve o áudio no fim e para
-  // em 90 s, então um texto inteiro deixava a pessoa um minuto sem som (ou
-  // falhava). O primeiro pedaço é menor para a voz começar logo.
-  const parts = segments.flatMap((segment) => splitNarration(segment.text).map((part) => ({
+  // O servidor de voz já fala em trechos de poucas frases dentro de cada
+  // pedido; cada pedido novo recarrega o modelo (~2 s) e o servidor para em
+  // 90 s. 1200 caracteres ficam longe desse limite.
+  return segments.flatMap((segment) => splitNarration(segment.text, PART_CHARS).map((part) => ({
     text: part,
     voice: segment.voice || null,
     emotion: segment.emotion || emotionForLine(part),
   })))
-  if (parts[0] && parts[0].text.length > FIRST_PART_CHARS) {
-    const [head, ...rest] = splitNarration(parts[0].text, FIRST_PART_CHARS)
-    const tail = rest.join(' ')
-    parts.splice(0, 1, { ...parts[0], text: head }, ...(tail ? [{ ...parts[0], text: tail }] : []))
-  }
-  return parts
 }
 
-const FIRST_PART_CHARS = 140
+const PART_CHARS = 1200
 
 function playerLabel(type, actor) {
   const name = (actor || '').trim()
@@ -284,7 +278,7 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
         // O próximo pedaço já entra na fila do servidor de voz, que gera um
         // de cada vez: fica pronto enquanto este toca.
         if (i + 1 < parts.length && alive()) {
-          prefetched = request(parts[i + 1])
+          prefetched = request(parts[i + 1]).then(readAhead)
           prefetched.catch(() => {})
           preloadRef.current = prefetched
         }

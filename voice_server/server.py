@@ -142,8 +142,12 @@ def _omni_args(voice: str, out: str) -> list[str]:
     if not rvq.is_file() or not ref.is_file():
         # 404: o jogo reenvia a voz clonada e tenta de novo.
         raise LookupError(f"referencia ausente: {voice}")
+    # 16 passos em vez de 32: ~2x mais rápido sem perder palavras (medido na L4
+    # em 30/11/2026). O stream sai em trechos de ~4 s de texto num processo só.
+    stream = ["--chunk-duration", "4"] if out == "-" else []
     return [OMNI_BIN, "--model", OMNI_MODEL, "--codec", OMNI_CODEC, "--lang", "Portuguese",
-            "--ref-rvq", str(rvq), "--ref-text", str(ref), "--seed", "42", "-o", out]
+            "--ref-rvq", str(rvq), "--ref-text", str(ref), "--seed", "42",
+            "--num-step", "16", *stream, "-o", out]
 
 
 def _reason(stderr: bytes) -> str:
