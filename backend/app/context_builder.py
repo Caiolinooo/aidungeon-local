@@ -174,7 +174,9 @@ BASE_SYSTEM_PROMPT = (
 # início, perde para esse exemplo.
 STYLE_CUE = (
     "[Style: plain, concrete narration of what happens, sized to the action, with no "
-    "decorative scenery, scents or metaphors. Complete grammatical sentences in the "
+    "decorative scenery, scents or metaphors. Keep it short: 3 to 5 sentences about what "
+    "the player did, what it caused, and what the people present do or say. Leave out how "
+    "things smell, shine, sound or look unless it matters right now. Complete grammatical sentences in the "
     "story's language and person, two or three sentences per paragraph, a blank line "
     "between paragraphs. Do not copy clipped, run-on or ornate prose from earlier turns, "
     "and do not write image prompts.]"
