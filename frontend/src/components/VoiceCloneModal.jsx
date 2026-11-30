@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../api.js'
 import { useDialog } from '../hooks/useDialog.js'
+import { REFERENCE_MAX_S, shortenReference } from '../voiceReference.js'
 
 // O servidor recusa acima de 30 s; o gravador para antes para sobrar folga.
 const RECORD_MAX_S = 25
 const IDEAL_MIN_S = 5
-const IDEAL_MAX_S = 15
+const IDEAL_MAX_S = REFERENCE_MAX_S
 // Frase para ler em voz alta: uns 10 s, sons variados e pontuação com pausa.
 const SCRIPT = 'Numa manhã fria, o velho barqueiro chamou: "Quem quer atravessar o rio agora?" '
   + 'Ninguém respondeu, mas eu peguei a mochila, sorri e subi no barco.'
@@ -46,6 +47,7 @@ export default function VoiceCloneModal({ open, onClose, onDeleted, assign }) {
   const [audioFile, setAudioFile] = useState(null)
   const [audioUrl, setAudioUrl] = useState('')
   const [duration, setDuration] = useState(0)
+  const [trimmedFrom, setTrimmedFrom] = useState(0)
   const [recording, setRecording] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -146,13 +148,19 @@ export default function VoiceCloneModal({ open, onClose, onDeleted, assign }) {
     ? 'Narrador'
     : `Personagem: ${assign.cardName || 'Personagem'}`
 
-  function setAudio(file, knownSeconds = 0) {
+  async function setAudio(original, knownSeconds = 0) {
+    const session = sessionRef.current
+    // Referência longa deixa a voz lenta demais para narrar: corta numa pausa
+    // antes de transcrever, para o texto continuar igual ao áudio.
+    const { file, seconds: cutSeconds, trimmedFrom: longFrom } = await shortenReference(original)
+    if (!activeRef.current || sessionRef.current !== session) return
     if (urlRef.current) URL.revokeObjectURL(urlRef.current)
     const url = URL.createObjectURL(file)
     urlRef.current = url
     setAudioFile(file)
     setAudioUrl(url)
-    setDuration(knownSeconds)
+    setDuration(cutSeconds || knownSeconds)
+    setTrimmedFrom(longFrom)
     transcribe(file, false)
   }
 
@@ -391,6 +399,11 @@ export default function VoiceCloneModal({ open, onClose, onDeleted, assign }) {
             {duration > 0 && (
               <p className={`mt-1 text-xs ${hint ? 'text-amber-400' : 'text-muted'}`}>
                 {Math.round(duration)} s{hint ? ` · ${hint}` : ''}
+              </p>
+            )}
+            {trimmedFrom > 0 && (
+              <p className="mt-1 text-xs text-muted">
+                Usei os primeiros {Math.round(duration)} s dos {Math.round(trimmedFrom)} s: com referência curta a voz fala rápido o bastante para narrar ao vivo.
               </p>
             )}
           </>
