@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense, lazy } from 'react'
-import { createLiveNarrator, LIVE_EVENT as LIVE_NARRATION_EVENT } from '../liveNarration.js'
+import { createLiveNarrator, markLiveAction } from '../liveNarration.js'
 import { Link, useParams } from 'react-router-dom'
 import { api, API_BASE } from '../api.js'
 import { getToken } from '../auth.js'
@@ -1224,12 +1224,8 @@ export default function Play() {
           if (live && !spokeLive) stopLive()
           if (spokeLive && data.action?.id != null) {
             const actionId = data.action.id
-            const tell = (active) => window.dispatchEvent(new CustomEvent(LIVE_NARRATION_EVENT, {
-              detail: { actionId, active },
-            }))
-            // Depois do render: o item da ação ainda não existe neste instante.
-            window.setTimeout(() => tell(true), 0)
-            live.done.then(() => tell(false))
+            markLiveAction(actionId, true)
+            live.done.then(() => markLiveAction(actionId, false))
           }
           if (kind !== 'retry' && data.action?.type === 'continue') {
             const preferences = generationPrefsRef.current

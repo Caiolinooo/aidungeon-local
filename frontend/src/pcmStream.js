@@ -385,7 +385,7 @@ export function readAhead(res) {
   let done = false
   let failed = null
   let wake = null
-  ;(async () => {
+  const finished = (async () => {
     try {
       for (;;) {
         const { done: end, value } = await reader.read()
@@ -411,5 +411,8 @@ export function readAhead(res) {
       reader.cancel(reason).catch(() => {})
     },
   })
-  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
+  const out = new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
+  // Resolve quando o corpo inteiro chegou (o servidor já liberou a vez).
+  out.finished = finished
+  return out
 }

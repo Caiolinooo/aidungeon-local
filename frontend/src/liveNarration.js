@@ -6,7 +6,7 @@
 // ordem: o servidor de voz gera um trecho por vez e fica à frente do que toca.
 
 import { api } from './api.js'
-import { createPcmPlayer, readPcm16Wav } from './pcmStream.js'
+import { createPcmPlayer, readAhead, readPcm16Wav } from './pcmStream.js'
 import { emotionForLine } from './ttsText.js'
 import { speakNarration, stopNarration } from './components/avatar/avatarBus.js'
 
@@ -18,6 +18,21 @@ export const STOP_EVENT = 'aidl:stop-live-narration'
 // { actionId, active }: o botão de narrar da ação mostra "Parar" enquanto a
 // voz ao vivo dela toca.
 export const LIVE_EVENT = 'aidl:live-narration'
+
+// A ação cuja voz ao vivo está tocando. O item da ação pode ser recriado
+// (a lista recarrega no fim do turno) e pergunta isto ao montar.
+let liveAction = null
+
+export function currentLiveAction() {
+  return liveAction
+}
+
+export function markLiveAction(actionId, active) {
+  if (active) liveAction = actionId
+  else if (String(liveAction) === String(actionId)) liveAction = null
+  else return
+  window.dispatchEvent(new CustomEvent(LIVE_EVENT, { detail: { actionId, active } }))
+}
 
 function quotesOpen(text) {
   const count = (ch) => text.split(ch).length - 1
@@ -67,9 +82,8 @@ export function createLiveNarrator({ adventureId, onError } = {}) {
     onError?.(err)
   }
 
-  const play = async ({ part, buf, type }) => {
+  const play = async ({ part, response }) => {
     if (stopped) return
-    const response = new Response(buf, { headers: { 'content-type': type } })
     if (useAvatar !== false) {
       const playback = speakNarration({ response, signal, text: part.text, interrupt: !played })
       played = true
@@ -111,11 +125,13 @@ export function createLiveNarrator({ adventureId, onError } = {}) {
           voice: segment.voice || null,
           emotion: segment.emotion || emotionForLine(segment.text),
         }
-        const res = await api.voice.ttsStream(part.text, part.voice, {
+        // Toca enquanto chega; o próximo pedido sai quando este acabou de
+        // chegar, e o servidor de voz nunca fica com mais de um na fila.
+        const response = readAhead(await api.voice.ttsStream(part.text, part.voice, {
           emotion: part.emotion, adventureId, signal,
-        })
-        const item = { part, buf: await res.arrayBuffer(), type: res.headers.get('content-type') || 'audio/wav' }
-        playChain = playChain.then(() => play(item)).catch(fail)
+        }))
+        playChain = playChain.then(() => play({ part, response })).catch(fail)
+        await response.finished
       }
     }).catch(fail)
   }

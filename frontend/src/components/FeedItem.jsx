@@ -22,7 +22,11 @@ import {
 import { playerDisplayText } from '../utils.js'
 import { speakNarration, stopNarration } from './avatar/avatarBus.js'
 import { createPcmPlayer, readAhead, readPcm16Wav } from '../pcmStream.js'
-import { LIVE_EVENT as LIVE_NARRATION, STOP_EVENT as STOP_LIVE_NARRATION } from '../liveNarration.js'
+import {
+  currentLiveAction,
+  LIVE_EVENT as LIVE_NARRATION,
+  STOP_EVENT as STOP_LIVE_NARRATION,
+} from '../liveNarration.js'
 import { emotionForLine, splitNarration } from '../ttsText.js'
 import { loosenProse } from '../prose.js'
 import { Edit2, Volume2, Square, Loader2, Eye, EyeOff } from 'lucide-react'
@@ -345,6 +349,11 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
       setState(active ? 'playing' : 'idle')
     }
     window.addEventListener(LIVE_NARRATION, onLive)
+    // Recriado no meio da fala (a lista recarrega no fim do turno).
+    if (actionId != null && String(currentLiveAction()) === String(actionId)) {
+      liveRef.current = true
+      setState('playing')
+    }
     return () => window.removeEventListener(LIVE_NARRATION, onLive)
   }, [actionId])
 
