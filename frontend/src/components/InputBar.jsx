@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { startLiveDictation } from '../liveDictation.js'
 import { api } from '../api.js'
 import { useToast } from './Toast.jsx'
 
@@ -52,6 +53,8 @@ export default function InputBar({
   const chunksRef = useRef([])
   const transcriptionControllerRef = useRef(null)
   const transcriptionTokenRef = useRef(0)
+  // Desliga o texto parcial e a parada no silêncio da gravação em curso.
+  const stopLiveRef = useRef(null)
 
   const active = normTabs.find((t) => t.id === tab) ?? normTabs[0] ?? DEFAULT_TABS[0]
 
@@ -89,6 +92,7 @@ export default function InputBar({
   // Para a gravação, cancela a transcrição e limpa stream/recorder no unmount.
   useEffect(() => {
     return () => {
+      stopLiveRef.current?.()
       transcriptionTokenRef.current += 1
       transcriptionControllerRef.current?.abort()
       if (recorderRef.current) {
@@ -163,6 +167,8 @@ export default function InputBar({
       if (e.data && e.data.size > 0) chunksRef.current.push(e.data)
     }
     rec.onstop = async () => {
+      stopLiveRef.current?.()
+      stopLiveRef.current = null
       stream.getTracks().forEach((t) => t.stop()) // solta o mic (some o indicador do SO)
       recorderRef.current = null
       setRecording(false)
@@ -219,7 +225,19 @@ export default function InputBar({
       return
     }
     setRecording(true)
-    setMicHint('Gravando… toque no microfone de novo para transcrever.')
+    setMicHint('Ouvindo… pode falar. Para sozinho quando você fizer uma pausa.')
+    // Texto parcial enquanto fala; uma pausa depois da fala encerra e transcreve.
+    stopLiveRef.current = startLiveDictation({
+      stream,
+      getChunks: () => chunksRef.current,
+      mimeType: rec.mimeType || mime,
+      onPartial: (partial) => {
+        if (recorderRef.current === rec) setMicHint(`Ouvindo: ${partial}`)
+      },
+      onSilence: () => {
+        if (recorderRef.current === rec && rec.state !== 'inactive') rec.stop()
+      },
+    })
   }
 
   // auto-resize da textarea (2..10 linhas)
