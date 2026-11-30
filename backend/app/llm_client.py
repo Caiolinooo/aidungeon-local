@@ -30,9 +30,11 @@
   a narrativa é repetida uma vez no slot de image_prompt, sem cache, tomando o
   slot de quem estiver nele. A dica em `scheduler.stall_hint_path` deixa o
   watchdog reiniciar o servidor mais cedo se o slot continuar preso.
-- `disable_thinking=true` (default; OBRIGATÓRIO p/ Qwen3.x híbrido) → toda
-  chamada inclui `chat_template_kwargs={"enable_thinking": false}`. Sem isso o
-  servidor consome os tokens como `reasoning_content` e devolve content VAZIO.
+- `disable_thinking=true` (default) → toda chamada inclui
+  `chat_template_kwargs={"enable_thinking": false}`. Com `false`, só a
+  narrativa pensa (Qwen3.x híbrido): ganha `reasoning_budget_tokens` próprio,
+  somado ao `max_tokens`, para o raciocínio não comer a narração. Auxiliares e
+  JSON seguem sem pensar: com limites curtos devolveriam content VAZIO.
 - Erros: 401/403 → `LlmAuthError` ("auth_error"); falha de conexão →
   `LlmUnreachable` ("unreachable"); prazo → `LlmTimeout`; cancelada →
   `LlmCancelled`; breaker aberto → `LlmDegraded`; demais → `LlmError`.
@@ -931,6 +933,23 @@ class _CallGuard:
 
 
 # ---------------------------------------------------------------- geração
+# Raciocínio da narrativa com o pensamento ligado: ~15-20 s a 35-57 tok/s.
+THINKING_BUDGET_TOKENS = 768
+
+
+def thinks(cfg: dict, role: str) -> bool:
+    """Só a narrativa pensa, e só com llm.disable_thinking desligado."""
+    return not cfg.get("disable_thinking", True) and role == "narrative"
+
+
+def _thinking_fields(cfg: dict, role: str, payload: dict) -> None:
+    if thinks(cfg, role):
+        payload["reasoning_budget_tokens"] = THINKING_BUDGET_TOKENS
+        payload["max_tokens"] = int(payload.get("max_tokens") or 0) + THINKING_BUDGET_TOKENS
+    else:
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+
+
 def build_chat_payload(cfg: dict, messages: list[dict], *, sampler: dict,
                        stop: list[str], model: str,
                        transport: httpx.BaseTransport | None = None,
@@ -984,8 +1003,7 @@ def build_chat_payload(cfg: dict, messages: list[dict], *, sampler: dict,
     slot = slot_for(cfg, role, transport)
     if slot is not None:
         payload["id_slot"] = slot
-    if cfg.get("disable_thinking", True):
-        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    _thinking_fields(cfg, role, payload)
     return payload
 
 
@@ -1148,6 +1166,8 @@ def _iter_content(cfg: dict, payload: dict, *, transport: httpx.BaseTransport | 
                                     yield token
                                 elif delta.get("reasoning_content"):
                                     saw_reasoning = True
+                                    # Pensando não é parado: conta como progresso.
+                                    guard.progress()
                                 if choice.get("finish_reason"):
                                     finished = True
                                 if choice.get("finish_reason") in ("length", "max_tokens"):
@@ -1172,8 +1192,9 @@ def _iter_content(cfg: dict, payload: dict, *, transport: httpx.BaseTransport | 
         # quase certeza de chat_template_kwargs.enable_thinking não aplicado.
         log.warning("LLM devolveu content vazio com reasoning_content presente; "
                     "verifique llm.disable_thinking (chat_template_kwargs.enable_thinking)")
-        raise LlmError("config_error: resposta com content vazio (só reasoning_content); "
-                       "ative llm.disable_thinking para modelos Qwen3.x híbridos")
+        raise LlmError("config_error: content vazio, o modelo só raciocinou e não escreveu "
+                       "a resposta; desligue o pensamento (llm.disable_thinking) ou aumente "
+                       "o limite de tokens")
 
 
 def _stream_attempt(cfg: dict, payload: dict, *, role: str,
@@ -1341,8 +1362,11 @@ def chat_completion(cfg: dict, messages: list[dict], *, role: str = "assistant",
         slot = slot_for(cfg, role, transport)
         if slot is not None:
             payload["id_slot"] = slot
-        if cfg.get("disable_thinking", True):
+        # JSON estruturado nunca pensa: o raciocínio comeria a resposta.
+        if response_format is not None:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
+        else:
+            _thinking_fields(cfg, role, payload)
     if response_format is not None:
         payload["response_format"] = response_format
     state.slot = slot

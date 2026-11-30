@@ -1025,7 +1025,10 @@ export default function Settings() {
                             onChange={(e) => setLlmForm({ ...llmForm, disable_thinking: e.target.checked })}
                             className="accent-accent-600 rounded"
                           />
-                          <span>Desligar o raciocínio (Qwen3)</span>
+                          <span>
+                            Desligar o raciocínio (Qwen3)
+                            <span className="block text-xs text-muted">Desmarcado: só a narração pensa antes de escrever, ~15–20 s a mais por turno.</span>
+                          </span>
                         </label>
                       </div>
                     </div>

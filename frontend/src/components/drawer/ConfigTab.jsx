@@ -219,6 +219,7 @@ export default function ConfigTab({ adventure = null }) {
             className="accent-accent-600"
           />
           Desativar raciocínio (Qwen3.x)
+          <span className="text-xs text-muted">Desmarcado: só a narração pensa antes de escrever (~15–20 s a mais por turno).</span>
         </label>
       </div>
 
