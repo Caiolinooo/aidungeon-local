@@ -37,6 +37,13 @@ test('não corta com aspas abertas nem logo depois delas', () => {
   assert.equal(out.join(' ').replace(/\s+/g, ' '), text.trim())
 })
 
+test('o primeiro pedaço pode parar na vírgula de uma frase longa', () => {
+  const text = 'A luz laranja do fim de tarde atravessa as janelas do estúdio, desenhando sombras compridas no chão '
+  const ready = takeReady(text, 0, FIRST_PIECE_MIN, { clause: true })
+  assert.equal(ready.piece, 'A luz laranja do fim de tarde atravessa as janelas do estúdio,')
+  assert.equal(takeReady(text, 0, FIRST_PIECE_MIN), null)
+})
+
 test('nenhuma palavra se perde entre os pedaços', () => {
   const text = 'O sol se põe. A luz laranja atravessa as janelas de vidro do estúdio e desenha sombras longas no chão de concreto. '
     + 'Você ouve o zumbido dos servidores! Ninguém responde ao seu chamado… O monitor pisca.\n\nLá fora a cidade acende'

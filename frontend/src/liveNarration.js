@@ -11,6 +11,9 @@ import { emotionForLine } from './ttsText.js'
 import { speakNarration, stopNarration } from './components/avatar/avatarBus.js'
 
 export const FIRST_PIECE_MIN = 40
+// O primeiro pedaço pode parar numa vírgula: a voz começa sem esperar uma
+// frase longa terminar.
+const FIRST_CLAUSE_MIN = 50
 export const PIECE_MIN = 120
 // Frase sem pontuação por muito tempo: corta no último espaço.
 const PIECE_MAX = 400
@@ -43,13 +46,14 @@ function quotesOpen(text) {
 // fim de linha), com pelo menos `min` caracteres. Não corta com aspas abertas
 // nem logo depois delas: "…", disse Marina — quem fala vem depois da fala.
 // null se ainda não há pedaço pronto.
-export function takeReady(text, start, min) {
-  const ends = /[.!?…](?=\s)|\n/g
+export function takeReady(text, start, min, { clause = false } = {}) {
+  const ends = clause ? /[.!?…,;:](?=\s)|\n/g : /[.!?…](?=\s)|\n/g
   ends.lastIndex = start
   let match
   while ((match = ends.exec(text))) {
     const cut = match.index + 1
-    if (cut - start < min) continue
+    const isClause = /[,;:]/.test(match[0])
+    if (cut - start < (isClause ? Math.max(min, FIRST_CLAUSE_MIN) : min)) continue
     if (quotesOpen(text.slice(0, cut))) continue
     const piece = text.slice(start, cut).trim()
     if (piece) return { piece, next: cut }
@@ -138,7 +142,9 @@ export function createLiveNarrator({ adventureId, onError } = {}) {
 
   const drain = () => {
     for (;;) {
-      const ready = takeReady(text, cursor, pieces === 0 ? FIRST_PIECE_MIN : PIECE_MIN)
+      const ready = pieces === 0
+        ? takeReady(text, cursor, FIRST_PIECE_MIN, { clause: true })
+        : takeReady(text, cursor, PIECE_MIN)
       if (!ready) return
       cursor = ready.next
       pieces += 1
