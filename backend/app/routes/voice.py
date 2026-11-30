@@ -189,13 +189,24 @@ async def _ensure_clone(request: Request, cfg: dict, voice: str, cloned: dict | 
                 cfg, voice, cloned["ref_text"], rvq, transport=transport),
         )
     except voice_client.VoiceError as exc:
-        raise GameError(502, exc.code, exc.message) from exc
+        raise _provider_error(exc) from exc
+
+
+AUTH_MESSAGE = ("O servidor de voz recusou a chave da API de voz. "
+                "Confira a chave em Configurações › Voz e fala.")
+
+
+def _provider_error(exc: voice_client.VoiceError) -> GameError:
+    """502 com o código do provider; chave recusada vira uma frase que diz o que fazer."""
+    message = AUTH_MESSAGE if exc.code == "auth_error" else exc.message
+    return GameError(502, exc.code, message)
 
 
 def _as_game_error(exc: voice_client.VoiceError) -> GameError:
     """clone_missing é interno: o cliente continua vendo `error`."""
-    code = "error" if exc.code == "clone_missing" else exc.code
-    return GameError(502, code, exc.message)
+    if exc.code == "clone_missing":
+        return GameError(502, "error", exc.message)
+    return _provider_error(exc)
 
 
 async def _retry_if_clone_missing(request: Request, cfg: dict, voice: str,
@@ -409,7 +420,7 @@ async def post_stt(request: Request, file: UploadFile | None = File(None),
                 data, language=lang, transport=transport),
         )
     except voice_client.VoiceError as exc:
-        raise GameError(502, exc.code, exc.message) from exc
+        raise _provider_error(exc) from exc
     return {"text": text}
 
 CLONE_MAX_BYTES = 15 * 1024 * 1024
@@ -419,7 +430,7 @@ _CLONE_CODES = {"audio_too_short", "audio_too_long", "invalid_audio"}
 def _voice_http(exc: voice_client.VoiceError) -> GameError:
     if exc.code in _CLONE_CODES:
         return GameError.bad_request(exc.code, exc.message)
-    return GameError(502, exc.code, exc.message)
+    return _provider_error(exc)
 
 
 @router.post("/voices/clone")

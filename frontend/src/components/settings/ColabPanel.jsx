@@ -199,7 +199,7 @@ export default function ColabPanel({ disabledReason, inputCls, labelCls, onChang
               <input value={client.client_id} onChange={(e) => setClient({ ...client, client_id: e.target.value })} className={inputCls} autoComplete="off" />
             </SettingField>
             <SettingField label="Client secret" labelClassName={labelCls}>
-              <input type="password" value={client.client_secret} onChange={(e) => setClient({ ...client, client_secret: e.target.value })} className={inputCls} autoComplete="off" />
+              <input type="password" value={client.client_secret} onChange={(e) => setClient({ ...client, client_secret: e.target.value })} className={inputCls} autoComplete="new-password" />
             </SettingField>
             <button
               type="button"

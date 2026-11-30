@@ -156,6 +156,7 @@ export default function ConfigTab({ adventure = null }) {
         <div className="flex gap-2">
           <input
             type="password"
+            autoComplete="new-password"
             value={form.api_key}
             onChange={(e) => setForm({ ...form, api_key: e.target.value })}
             placeholder="Leave blank to keep current key"
@@ -575,6 +576,7 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
         <div className="flex gap-2">
           <input
             type="password"
+            autoComplete="new-password"
             value={form.api_key}
             onChange={(e) => setForm({ ...form, api_key: e.target.value })}
             placeholder={loaded.api_key ? `Atual: ${loaded.api_key}` : 'Em branco mantém a chave atual'}
@@ -935,6 +937,7 @@ function ImageSettingsSection({ inputCls, labelCls }) {
             <div className="flex gap-2">
               <input
                 type="password"
+                autoComplete="new-password"
                 value={form.openai_api_key}
                 onChange={(e) => setForm({ ...form, openai_api_key: e.target.value })}
                 placeholder={loaded.openai_api_key ? `Current: ${loaded.openai_api_key}` : 'Leave blank to keep current key'}

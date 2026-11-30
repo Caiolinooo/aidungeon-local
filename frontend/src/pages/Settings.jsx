@@ -899,6 +899,7 @@ export default function Settings() {
                       >
                         <input
                           type="password"
+                          autoComplete="new-password"
                           value={llmForm.api_key || ''}
                           onChange={(e) => setLlmForm({ ...llmForm, api_key: e.target.value })}
                           placeholder={
@@ -1297,6 +1298,7 @@ export default function Settings() {
                           >
                             <input
                               type="password"
+                              autoComplete="new-password"
                               value={imageForm.openai_api_key}
                               onChange={(e) => setImageForm({ ...imageForm, openai_api_key: e.target.value })}
                               placeholder={
@@ -1444,6 +1446,7 @@ export default function Settings() {
                       <SettingField label="Chave da API de voz (opcional / oculta)" labelClassName={labelCls}>
                         <input
                           type="password"
+                          autoComplete="new-password"
                           value={voiceForm.api_key}
                           onChange={(e) => setVoiceForm({ ...voiceForm, api_key: e.target.value })}
                           placeholder={voiceSettings?.api_key ? `Atual: ${voiceSettings.api_key}` : 'Em branco mantém a chave atual'}
@@ -1650,6 +1653,7 @@ export default function Settings() {
                         >
                           <input
                             type="password"
+                            autoComplete="new-password"
                             value={embeddingsForm.api_key || ''}
                             onChange={(e) => setEmbeddingsForm({ ...embeddingsForm, api_key: e.target.value })}
                             placeholder={

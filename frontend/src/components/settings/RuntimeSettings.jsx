@@ -414,7 +414,7 @@ export default function RuntimeSettings({
       <SettingField label={label} labelClassName={labelCls}>
         <input
           type="password"
-          autoComplete="off"
+          autoComplete="new-password"
           value={keys[name]}
           onChange={(e) => setKeys({ ...keys, [name]: e.target.value })}
           placeholder={library?.keys?.[name] ? 'Salva. Digite outra para trocar.' : hint}

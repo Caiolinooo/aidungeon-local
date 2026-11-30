@@ -287,3 +287,19 @@ def test_tts_plan_gives_npc_lines_their_voice(client):
     # Sem aventura não há NPCs: um trecho só, do narrador.
     assert [(item["text"], item["voice"]) for item in alone.json()["segments"]] == [
         ('"Oi", disse Marina.', None)]
+
+
+def test_refused_voice_key_says_what_to_fix(client):
+    """401 do servidor de voz (chave errada) vira uma frase em português."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"code": "unauthorized"}})
+
+    _use(client, httpx.MockTransport(handler))
+    try:
+        spoken = client.post("/api/tts", json={"text": "Oi.", "voice": "M1"})
+    finally:
+        client.app.dependency_overrides.clear()
+    assert spoken.status_code == 502
+    error = spoken.json()["error"]
+    assert error["code"] == "auth_error"
+    assert "recusou a chave" in error["message"]

@@ -440,6 +440,7 @@ export default function ProviderProfilesTab({
             >
               <input
                 type="password"
+                autoComplete="new-password"
                 value={draft.api_key}
                 onChange={(e) =>
                   setDraft({ ...draft, api_key: e.target.value, clear_api_key: false })
