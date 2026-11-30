@@ -22,7 +22,14 @@ import { registerSpeaker } from './avatarBus.js'
 import { mentionsNpc } from './emotionDetect.js'
 import { mergedVisual, parseSheet, visualStateOf } from './avatarMotion.js'
 
-function DockAvatar({ adventureId, card, avatarRef, visual }) {
+// Selo da voz: as prontas pelo código (M1, F2…), um clone pelo nome.
+function voiceLabel(voice, clonedNames) {
+  if (!voice) return ''
+  if (!voice.startsWith('cv_')) return voice
+  return clonedNames[voice] || 'clone'
+}
+
+function DockAvatar({ adventureId, card, avatarRef, visual, voice }) {
   const status = parseSheet(card)?.status || ''
   const marked = status === 'dead' || status === 'missing' || status === 'injured'
   const caption = [visual?.emotion, visual?.action].filter(Boolean).join(' · ')
@@ -41,9 +48,12 @@ function DockAvatar({ adventureId, card, avatarRef, visual }) {
           status={status}
           className="h-full w-full"
         />
-        {card.voice && (
-          <span className="absolute right-1 top-1 rounded bg-black/70 px-1 py-0.5 text-[9px] font-bold uppercase text-accent-pri">
-            {card.voice}
+        {voice && (
+          <span
+            title={`Voz: ${voice}`}
+            className="absolute right-1 top-1 max-w-[calc(100%-0.5rem)] truncate rounded bg-black/70 px-1 py-0.5 text-[9px] font-bold uppercase text-accent-pri"
+          >
+            {voice}
           </span>
         )}
       </div>
@@ -75,6 +85,7 @@ export default function ChatAvatarDock({
   adventureId, storyText, refreshKey, spotlightIds = [], beatSeqs = [], visualHints = {},
 }) {
   const [cards, setCards] = useState([])
+  const [clonedNames, setClonedNames] = useState({})
   // No celular o retrato cobre o texto; começa fechado.
   const [collapsed, setCollapsed] = useState(dockStartsCollapsed)
   // Refs dos retratos por card.id — o speaker do bus usa o índice 0.
@@ -89,6 +100,19 @@ export default function ChatAvatarDock({
   useEffect(() => {
     reload()
   }, [reload, refreshKey, storyText])
+
+  const hasClone = cards.some((card) => String(card.voice || '').startsWith('cv_'))
+  useEffect(() => {
+    if (!hasClone) return undefined
+    let cancelled = false
+    api.voice.list()
+      .then((data) => {
+        if (cancelled) return
+        setClonedNames(Object.fromEntries((data.cloned || []).map((item) => [item.id, item.name])))
+      })
+      .catch(() => { /* sem nomes, o selo diz "clone" */ })
+    return () => { cancelled = true }
+  }, [hasClone, refreshKey])
 
   useEffect(() => {
     const onLive = (ev) => {
@@ -151,6 +175,7 @@ export default function ChatAvatarDock({
               key={c.id}
               adventureId={adventureId}
               card={c}
+              voice={voiceLabel(c.voice, clonedNames)}
               visual={mergedVisual(c, visualHints)}
               avatarRef={(el) => {
                 if (el) avatarRefs.current.set(c.id, el)

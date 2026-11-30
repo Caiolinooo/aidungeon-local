@@ -9,7 +9,8 @@
 
 Clones pertencem a quem os criou. O dono e o admin podem usá-los; participantes
 de uma aventura compartilhada podem usar, informando adventure_id, os clones
-do dono dessa aventura. Listar e apagar não expõe clones de outras pessoas.
+do dono dessa aventura. A voz do narrador que o admin escolheu vale para todos.
+Listar e apagar não expõe clones de outras pessoas.
 
 Mapeamento de erros do provider (mesmo padrão de routes/images.py):
 unreachable → 502 `unreachable`; 401/403 → 502 `auth_error`; demais → 502 `error`.
@@ -30,10 +31,11 @@ from fastapi.responses import Response, StreamingResponse
 from starlette.requests import ClientDisconnect
 
 
-from app import access, auth, db, npc_bonds, settings_store, voice_client, voice_emotion
+from app import (access, auth, db, npc_bonds, settings_store, voice_client, voice_emotion,
+                 voice_plan)
 from app.deps import get_http_transport
 from app.errors import GameError
-from app.schemas import TtsRequest, VoiceSettingsUpdate
+from app.schemas import TtsPlanRequest, TtsRequest, VoiceSettingsUpdate
 from app.users import is_admin
 
 log = logging.getLogger("aidungeon.voice")
@@ -155,8 +157,12 @@ def list_voices(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     }
 
 
-def _may_use_clone(conn, username: str, cloned: dict, adventure_id: str) -> bool:
+def _may_use_clone(conn, username: str, cloned: dict, adventure_id: str,
+                   narrator: str = "") -> bool:
     if access.can_manage(username, cloned["owner"]):
+        return True
+    # O admin pôs este clone como narrador do jogo: ele narra para todo mundo.
+    if narrator and cloned["id"] == narrator:
         return True
     if not adventure_id:
         return False
@@ -208,6 +214,39 @@ async def _retry_if_clone_missing(request: Request, cfg: dict, voice: str,
 
 
 # ----------------------------------------------------------------------- /tts
+@router.post("/tts/plan")
+def post_tts_plan(body: TtsPlanRequest,
+                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Trechos da narração na ordem: voice null é o narrador.
+
+    As falas de um NPC com voz no card saem com a voz dele e a emoção dele.
+    Uma voz que esta pessoa não pode usar fica com o narrador."""
+    adventure_id = (body.adventure_id or "").strip()
+    with db.session() as conn:
+        narrator = settings_store.effective_voice_settings(conn)["narrator_voice"] or ""
+        cards: list[dict] = []
+        if adventure_id:
+            adventure = db.get_adventure(conn, adventure_id)
+            if adventure and db.can_access_adventure(conn, adventure, info.user):
+                cards = db.list_cards(conn, adventure_id)
+
+        def usable(voice: str) -> bool:
+            if not _known_voice(conn, voice):
+                return False
+            if not voice.startswith("cv_"):
+                return True
+            cloned = db.get_cloned_voice(conn, voice)
+            return cloned is not None and _may_use_clone(
+                conn, info.user, cloned, adventure_id, narrator)
+
+        segments = voice_plan.plan(body.text, cards, usable)
+    emotions = npc_bonds.emotions_for_cards(cards, body.text) if cards else {}
+    for segment in segments:
+        card_id = segment.get("card_id")
+        segment["emotion"] = emotions.get(str(card_id)) if card_id else None
+    return {"segments": segments}
+
+
 async def _prepare_tts(request: Request, body: TtsRequest,
                        info: auth.AuthInfo, transport: Any) -> tuple[dict, str, str, str, dict | None]:
     with db.session() as conn:
@@ -225,15 +264,13 @@ async def _prepare_tts(request: Request, body: TtsRequest,
     voice = cfg["narrator_voice"] if body.voice is None else body.voice
     adventure_id = (body.adventure_id or "").strip()
     narrator = cfg["narrator_voice"] or ""
-    if adventure_id and narrator.startswith("cv_") \
-            and voice in {"M1", "M2", "M3", "F1", "F2", "F3"}:
-        voice = narrator
     with db.session() as conn:
         if not voice or not _known_voice(conn, voice):
             raise GameError.bad_request(
                 "invalid_voice", f"unknown voice {body.voice!r}")
         cloned = db.get_cloned_voice(conn, voice) if voice.startswith("cv_") else None
-        if cloned is not None and not _may_use_clone(conn, info.user, cloned, adventure_id):
+        if cloned is not None and not _may_use_clone(
+                conn, info.user, cloned, adventure_id, narrator):
             raise GameError(404, "voice_not_found", f"voice {voice} not found")
     await _ensure_clone(request, cfg, voice, cloned, transport)
     npc_emotion = None
@@ -405,7 +442,7 @@ async def post_clone(request: Request,
         cfg = settings_store.effective_voice_settings(conn)
         taken = any(
             row["name"].casefold() == clean_name.casefold()
-            for row in db.list_cloned_voices(conn)
+            for row in db.list_cloned_voices(conn, owner=info.user)
         )
     if taken:
         raise GameError.conflict("voice_name_taken", "Já existe uma voz com esse nome.")

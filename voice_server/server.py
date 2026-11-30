@@ -43,6 +43,15 @@ VOICES = Path(os.environ.get("VOICE_DIR", HERE / "voices"))
 CUSTOM = Path(os.environ.get("VOICE_CUSTOM_DIR", VOICES / "custom"))
 FIXED = ("M1", "M2", "M3", "F1", "F2", "F3")
 TIMEOUT_S = float(os.environ.get("OMNI_TIMEOUT_S", "120"))
+CLONE_MIN_S, CLONE_MAX_S = 3.0, 30.0
+# Antes de virar referência: tira o ronco grave, o silêncio das pontas e nivela
+# o volume. Uma referência limpa dá um clone mais fiel; o texto dito não muda.
+_CLEAN = ("highpass=f=70,"
+          "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.15,"
+          "areverse,"
+          "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.25,"
+          "areverse,"
+          "loudnorm=I=-18:TP=-2:LRA=11")
 _CV_ID = re.compile(r"^cv_[0-9a-f]{8}$")
 
 app = FastAPI(title="aidungeon-voice")
@@ -305,16 +314,17 @@ async def clone(voice_id: str = Form(...), name: str = Form(...), ref_text: str 
         with tempfile.TemporaryDirectory() as folder:
             source, clip = os.path.join(folder, "in.bin"), os.path.join(folder, "clip.wav")
             Path(source).write_bytes(raw)
-            conv = subprocess.run(["ffmpeg", "-y", "-i", source, "-ar", "24000", "-ac", "1", clip],
+            conv = subprocess.run(["ffmpeg", "-y", "-i", source, "-af", _CLEAN,
+                                   "-ar", "24000", "-ac", "1", clip],
                                   capture_output=True, timeout=60)
             if conv.returncode != 0 or not os.path.isfile(clip):
                 return _error(400, "invalid_audio", "ffmpeg não leu o áudio")
             with wave.open(clip, "rb") as reader:
                 seconds = reader.getnframes() / float(reader.getframerate() or 24000)
-            if seconds < 1.0:
-                return _error(400, "audio_too_short", "áudio menor que 1 segundo")
-            if seconds > 30.0:
-                return _error(400, "audio_too_long", "áudio maior que 30 segundos")
+            if seconds < CLONE_MIN_S:
+                return _error(400, "audio_too_short", "áudio com menos de 3 segundos de fala")
+            if seconds > CLONE_MAX_S:
+                return _error(400, "audio_too_long", "áudio com mais de 30 segundos de fala")
             # O codificador aborta na GPU (visto nesta build, com Q8 e BF16) e
             # leva 1 s na CPU: roda sempre com a placa escondida.
             with _omni_lock:

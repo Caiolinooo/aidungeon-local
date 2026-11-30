@@ -657,7 +657,7 @@ function NpcRow({
             />
           </label>
           <label className="flex flex-wrap items-center gap-2 text-sm text-secondary">
-            <span className="text-xs font-semibold uppercase tracking-wide text-muted">Voice</span>
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted">Voz</span>
             <select
               value={form.voice}
               onChange={(e) => setForm({ ...form, voice: e.target.value })}
@@ -690,12 +690,11 @@ function NpcRow({
                   cardId: card.id,
                   cardName: card.title || 'Personagem',
                 }}
+                onDeleted={(id) => {
+                  setForm((f) => (f.voice === id ? { ...f, voice: '' } : f))
+                  onVoiceDeleted?.(id)
+                }}
                 onClose={(result) => {
-                  if (result?.deleted) {
-                    setForm((f) => (f.voice === result.deleted ? { ...f, voice: '' } : f))
-                    onVoiceDeleted?.(result.deleted)
-                    return
-                  }
                   setCloneOpen(false)
                   if (!result?.id) return
                   setForm((f) => ({ ...f, voice: result.id }))
@@ -706,7 +705,8 @@ function NpcRow({
             <button
               onClick={previewVoice}
               disabled={form.voice === '' || previewing}
-              title={form.voice === '' ? 'Pick a voice to preview' : `Preview voice ${form.voice}`}
+              title={form.voice === '' ? 'Escolha uma voz para ouvir' : 'Ouvir esta voz'}
+              aria-label={form.voice === '' ? 'Escolha uma voz para ouvir' : 'Ouvir esta voz'}
               className="rounded-md border border-subtle px-2 py-1 text-xs text-secondary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-40"
             >
               {previewing ? '⏳' : '▶'}

@@ -491,7 +491,9 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
         timeout_seconds: Number(form.timeout_seconds),
       }
       if (form.api_key) payload.api_key = form.api_key // só envia se digitado
-      setLoaded(await api.voice.putSettings(payload))
+      const saved = await api.voice.putSettings(payload)
+      // A resposta do PUT não traz os clones: sem isso o seletor mostra o id cv_….
+      setLoaded((cur) => ({ ...saved, cloned: cur?.cloned || [] }))
       toast('Configurações de voz salvas.', 'ok')
     } catch (e) {
       toast(e.message)
@@ -503,7 +505,7 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
   const clearKey = async () => {
     try {
       await api.voice.putSettings({ api_key: '' }) // string vazia remove a chave (contrato)
-      toast('Voice API key cleared.', 'ok')
+      toast('Chave da API de voz removida.', 'ok')
       load()
     } catch (e) {
       toast(e.message)
@@ -513,7 +515,7 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
   if (loaded === null || form === null) {
     return (
       <div className="border-t border-subtle pt-4">
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Voice</h3>
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Voz</h3>
         <p className="text-sm text-muted">Carregando…</p>
       </div>
     )
@@ -531,7 +533,7 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
   return (
     <div className="flex flex-col gap-4 border-t border-subtle pt-4">
       <div>
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Voice</h3>
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Voz</h3>
         <p className="mt-0.5 text-xs text-muted">
           Narração com OmniVoice e ditado por transcrição em um provedor compatível com OpenAI.
         </p>
@@ -539,7 +541,7 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
           <p className="mt-1 text-xs text-accent-pri">Drama-3 está ligado. As falas saem com uma direção de emoção.</p>
         ) : (
           <p className="mt-1 text-xs text-muted">
-            Drama-3 está desativado nesta máquina (VRAM livre insuficiente). O OmniVoice continua narrando e cada fala envia uma etiqueta de emoção.
+            Drama-3 está desligado. O OmniVoice continua narrando e cada fala envia uma etiqueta de emoção.
           </p>
         )}
       </div>
@@ -553,7 +555,7 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
           onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
           className="accent-accent-600"
         />
-        Enabled
+        Ligada
       </label>
 
       <label className="block">
@@ -568,14 +570,14 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
 
       <label className="block">
         <span className={labelCls}>
-          API key {loaded.api_key ? `(current: ${loaded.api_key})` : '(none set)'} — write-only
+          Chave da API {loaded.api_key ? `(atual: ${loaded.api_key})` : '(nenhuma)'} — só escrita
         </span>
         <div className="flex gap-2">
           <input
             type="password"
             value={form.api_key}
             onChange={(e) => setForm({ ...form, api_key: e.target.value })}
-            placeholder={loaded.api_key ? `Current: ${loaded.api_key}` : 'Leave blank to keep current key'}
+            placeholder={loaded.api_key ? `Atual: ${loaded.api_key}` : 'Em branco mantém a chave atual'}
             className={inputCls}
           />
           {loaded.api_key && (
@@ -583,7 +585,7 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
               onClick={clearKey}
               className="shrink-0 rounded-lg border border-danger-900 px-3 text-xs text-danger-400 hover:bg-danger-950"
             >
-              Clear
+              Remover
             </button>
           )}
         </div>
@@ -634,15 +636,14 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
           <VoiceCloneModal
             open
             assign={{ kind: 'narrator' }}
+            onDeleted={(id) => {
+              setLoaded((cur) => ({
+                ...cur,
+                cloned: (cur?.cloned || []).filter((c) => c.id !== id),
+              }))
+              setForm((f) => (f && f.narrator_voice === id ? { ...f, narrator_voice: 'M1' } : f))
+            }}
             onClose={(result) => {
-              if (result?.deleted) {
-                setLoaded((cur) => ({
-                  ...cur,
-                  cloned: (cur?.cloned || []).filter((c) => c.id !== result.deleted),
-                }))
-                setForm((f) => (f && f.narrator_voice === result.deleted ? { ...f, narrator_voice: 'M1' } : f))
-                return
-              }
               setCloneOpen(false)
               if (!result?.id) return
               setForm((f) => ({ ...f, narrator_voice: result.id }))

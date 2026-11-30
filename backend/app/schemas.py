@@ -366,6 +366,12 @@ class TtsRequest(BaseModel):
     adventure_id: str | None = None
 
 
+class TtsPlanRequest(BaseModel):
+    """POST /api/tts/plan — divide a narração entre o narrador e os NPCs com voz."""
+    text: str = Field(max_length=50000)
+    adventure_id: str | None = None
+
+
 class VoiceSettingsUpdate(BaseModel):
     """Todos os campos opcionais; omitidos permanecem (api_key="" remove a chave)."""
     enabled: bool | None = None

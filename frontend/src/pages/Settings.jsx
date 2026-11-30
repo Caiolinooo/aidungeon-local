@@ -1554,19 +1554,18 @@ export default function Settings() {
                     <VoiceCloneModal
                       open
                       assign={{ kind: 'narrator' }}
+                      onDeleted={(id) => {
+                        setVoiceForm((current) => ({
+                          ...current,
+                          cloned: (current.cloned || []).filter((clone) => clone.id !== id),
+                          narrator_voice: current.narrator_voice === id ? 'M1' : current.narrator_voice,
+                        }))
+                        setVoiceSettings((current) => ({
+                          ...current,
+                          cloned: (current?.cloned || []).filter((clone) => clone.id !== id),
+                        }))
+                      }}
                       onClose={(result) => {
-                        if (result?.deleted) {
-                          setVoiceForm((current) => ({
-                            ...current,
-                            cloned: (current.cloned || []).filter((clone) => clone.id !== result.deleted),
-                            narrator_voice: current.narrator_voice === result.deleted ? 'M1' : current.narrator_voice,
-                          }))
-                          setVoiceSettings((current) => ({
-                            ...current,
-                            cloned: (current?.cloned || []).filter((clone) => clone.id !== result.deleted),
-                          }))
-                          return
-                        }
                         setCloneOpen(false)
                         if (!result?.id) return
                         setVoiceForm((current) => ({

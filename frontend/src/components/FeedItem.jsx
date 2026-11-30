@@ -26,10 +26,22 @@ import { emotionForLine, splitNarration } from '../ttsText.js'
 import { loosenProse } from '../prose.js'
 import { Edit2, Volume2, Square, Loader2, Eye, EyeOff } from 'lucide-react'
 
-// A página e o dock reutilizam a voz já vista. api.voice invalida no PUT e
-// no delete do narrador; não há evento de settings para escutar.
-async function getNarratorVoice() {
-  return api.voice.narratorVoice()
+// Trechos para falar, na ordem: o narrador (voice null, o back usa a voz do
+// narrador de agora) e as falas dos NPCs com voz no card. Sem o plano, a
+// narração inteira sai na voz do narrador, como antes.
+async function narrationParts(text, adventureId, signal) {
+  let segments = [{ text, voice: null, emotion: null }]
+  try {
+    const plan = await api.voice.plan(text, adventureId, { signal })
+    if (Array.isArray(plan?.segments) && plan.segments.length) segments = plan.segments
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err
+  }
+  return segments.flatMap((segment) => splitNarration(segment.text, 4096).map((part) => ({
+    text: part,
+    voice: segment.voice || null,
+    emotion: segment.emotion || emotionForLine(part),
+  })))
 }
 
 function playerLabel(type, actor) {
@@ -240,9 +252,8 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
     const alive = () => tokenRef.current === token
     setState('loading')
     try {
-      const voice = await getNarratorVoice()
+      const parts = await narrationParts(text, adventureId, controller.signal)
       if (!alive()) return
-      const parts = splitNarration(text, 4096)
       if (parts.length === 0) {
         setState('idle')
         return
@@ -253,8 +264,8 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
         if (!alive()) return
         const response = prefetched
           ? await prefetched
-          : await api.voice.ttsStream(parts[i], voice, {
-              emotion: emotionForLine(parts[i]),
+          : await api.voice.ttsStream(parts[i].text, parts[i].voice, {
+              emotion: parts[i].emotion,
               adventureId,
               signal: controller.signal,
             })
@@ -277,7 +288,7 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
           const playback = speakNarration({
             response,
             signal: controller.signal,
-            text: parts[i],
+            text: parts[i].text,
             interrupt: i === 0,
             onended: finish,
             onFirstSample,
@@ -294,8 +305,8 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
         }
         const release = await playPcm(response, controller.signal, onFirstSample)
         if (!last && alive() && useAvatar === false) {
-          const next = api.voice.ttsStream(parts[i + 1], voice, {
-            emotion: emotionForLine(parts[i + 1]),
+          const next = api.voice.ttsStream(parts[i + 1].text, parts[i + 1].voice, {
+            emotion: parts[i + 1].emotion,
             adventureId,
             signal: controller.signal,
           })

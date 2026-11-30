@@ -278,8 +278,8 @@ CREATE TABLE IF NOT EXISTS cloned_voices (
   owner TEXT DEFAULT '',
   created_at TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_cloned_voices_name
-  ON cloned_voices(name COLLATE NOCASE);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cloned_voices_owner_name
+  ON cloned_voices(owner, name COLLATE NOCASE);
 
 -- Log durável do mundo e revisões (migration 030).
 CREATE TABLE world_events (

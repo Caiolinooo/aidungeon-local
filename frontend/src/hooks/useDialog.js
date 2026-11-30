@@ -17,6 +17,10 @@ function focusableElements(root) {
   })
 }
 
+// Janelas abertas, a de cima por último: só ela responde a Escape e Tab
+// (a janela de clonagem abre por cima da gaveta).
+const openDialogs = []
+
 // Enquanto `open`: Escape chama onClose, foco entra no container, Tab fica preso
 // e o foco anterior volta ao fechar. O caller define role="dialog" e aria-modal.
 export function useDialog(open, onClose) {
@@ -30,6 +34,8 @@ export function useDialog(open, onClose) {
     if (!node) return undefined
 
     const previouslyFocused = document.activeElement
+    const token = {}
+    openDialogs.push(token)
 
     const focusContainer = () => {
       if (!node.hasAttribute('tabindex')) node.setAttribute('tabindex', '-1')
@@ -41,6 +47,7 @@ export function useDialog(open, onClose) {
     else focusContainer()
 
     const onKeyDown = (event) => {
+      if (openDialogs[openDialogs.length - 1] !== token) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -73,6 +80,8 @@ export function useDialog(open, onClose) {
     document.addEventListener('keydown', onKeyDown, true)
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
+      const index = openDialogs.indexOf(token)
+      if (index >= 0) openDialogs.splice(index, 1)
       if (
         previouslyFocused instanceof HTMLElement &&
         previouslyFocused.isConnected &&

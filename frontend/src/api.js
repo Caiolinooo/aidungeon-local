@@ -371,16 +371,8 @@ export const api = {
   healthVoice: () => request('/health/voice'),
   healthImage: () => request('/health/image'),
   healthEmbeddings: () => request('/health/embeddings'),
-  getVoiceSettings: async () => {
-    const data = await request('/settings/voice')
-    noteNarratorVoice(data)
-    return data
-  },
-  putVoiceSettings: async (payload) => {
-    const data = await request('/settings/voice', { method: 'PUT', body: payload })
-    noteNarratorVoice(data)
-    return data
-  },
+  getVoiceSettings: () => request('/settings/voice'),
+  putVoiceSettings: (payload) => request('/settings/voice', { method: 'PUT', body: payload }),
   getEmbeddingsSettings: () => request('/settings/embeddings'),
   putEmbeddingsSettings: (payload) => request('/settings/embeddings', { method: 'PUT', body: payload }),
   getScriptingSettings: () => request('/settings/scripting'),
@@ -594,14 +586,16 @@ export const api = {
   // ------------------------------------------------------------- voice (v0.4.0)
   // TTS (Supertonic) + STT (Whisper) via stack de voz da VM — contrato v0.4.0.
   voice: {
-    // GET /voices → {voices: [...], narrator_voice: "M1"} (config efetiva).
-    // A narração usa narratorVoice() e não repete este GET. Não há evento de
-    // settings: o cache acompanha list/get/put e o delete do narrador.
-    list: async ({ signal } = {}) => {
-      const data = await request('/voices', { signal })
-      noteNarratorVoice(data)
-      return data
-    },
+    // GET /voices → {voices: [...], cloned: [...], narrator_voice: "M1"}.
+    list: ({ signal } = {}) => request('/voices', { signal }),
+    // POST /tts/plan → {segments: [{text, voice, emotion}]}: a narração em
+    // trechos na ordem; voice null é o narrador, as falas de um NPC com voz
+    // no card saem com a voz dele.
+    plan: (text, adventureId, { signal } = {}) => request('/tts/plan', {
+      method: 'POST',
+      body: { text, adventure_id: adventureId || null },
+      signal,
+    }),
     clone: (file, name, refText, { signal } = {}) => {
       const fd = new FormData()
       fd.append('file', file, file.name || 'voice.webm')
@@ -609,33 +603,16 @@ export const api = {
       fd.append('ref_text', refText || '')
       return request('/voices/clone', { method: 'POST', body: fd, signal })
     },
-    remove: async (id, { signal } = {}) => {
-      const data = await request(`/voices/${id}`, { method: 'DELETE', signal })
-      if (narratorVoiceCache === id) narratorVoiceCache = 'M1'
-      return data
-    },
-    // Voz do narrador já vista nesta página. Um GET /voices no máximo até
-    // settings ou delete mudarem o valor.
-    narratorVoice: async () => {
-      if (narratorVoiceCache) return narratorVoiceCache
-      if (!narratorVoiceInflight) {
-        narratorVoiceInflight = request('/voices').then((data) => {
-          noteNarratorVoice(data)
-          return narratorVoiceCache
-        }).finally(() => {
-          narratorVoiceInflight = null
-        })
-      }
-      return narratorVoiceInflight
-    },
-    // POST /tts: sucesso = bytes audio/mpeg (não-JSON!) → blob; erro = envelope
+    remove: (id, { signal } = {}) => request(`/voices/${id}`, { method: 'DELETE', signal }),
+    // POST /tts: sucesso = bytes de áudio (não-JSON!) → blob; erro = envelope
     // JSON {"error": {...}} (voice inválida, texto longo, voice_disabled etc.).
     // extra: { emotion, adventureId, signal } — com NPC identificado, usa a
     // emoção atribuída a ele; sem NPC, linha global → ficha → dica.
     tts: async (text, voice, extra) => {
       const res = await postTts('/tts', text, voice, extra)
       const contentType = res.headers.get('content-type') || ''
-      if (!res.ok || !contentType.includes('audio/mpeg')) {
+      // O back devolve MP3, ou WAV/OGG/FLAC quando o provedor só fala nesses.
+      if (!res.ok || !contentType.startsWith('audio/')) {
         if (res.status === 401) notifyUnauthorized()
         throw await parseError(res)
       }
@@ -672,24 +649,7 @@ export const api = {
       if (/^[a-z]{2}$/.test(lang)) fd.append('language', lang)
       return request('/stt', { method: 'POST', body: fd, signal })
     },
-    getSettings: async () => {
-      const data = await request('/settings/voice')
-      noteNarratorVoice(data)
-      return data
-    },
-    putSettings: async (patch, { signal } = {}) => {
-      const data = await request('/settings/voice', { method: 'PUT', body: patch, signal })
-      noteNarratorVoice(data)
-      return data
-    },
+    getSettings: () => request('/settings/voice'),
+    putSettings: (patch, { signal } = {}) => request('/settings/voice', { method: 'PUT', body: patch, signal }),
   },
-}
-
-let narratorVoiceCache = ''
-let narratorVoiceInflight = null
-
-function noteNarratorVoice(data) {
-  if (data && typeof data.narrator_voice === 'string' && data.narrator_voice) {
-    narratorVoiceCache = data.narrator_voice
-  }
 }
