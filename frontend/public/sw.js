@@ -46,6 +46,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Extensões do navegador (chrome-extension://...) não cabem no Cache API:
+  // o navegador resolve sozinho.
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return;
+  }
+
   // API calls: Network first; if network fails, return friendly JSON error
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(

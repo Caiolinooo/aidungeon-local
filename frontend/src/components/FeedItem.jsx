@@ -37,12 +37,23 @@ async function narrationParts(text, adventureId, signal) {
   } catch (err) {
     if (err?.name === 'AbortError') throw err
   }
-  return segments.flatMap((segment) => splitNarration(segment.text, 4096).map((part) => ({
+  // Pedaços de poucas frases: o OmniVoice só devolve o áudio no fim e para
+  // em 90 s, então um texto inteiro deixava a pessoa um minuto sem som (ou
+  // falhava). O primeiro pedaço é menor para a voz começar logo.
+  const parts = segments.flatMap((segment) => splitNarration(segment.text).map((part) => ({
     text: part,
     voice: segment.voice || null,
     emotion: segment.emotion || emotionForLine(part),
   })))
+  if (parts[0] && parts[0].text.length > FIRST_PART_CHARS) {
+    const [head, ...rest] = splitNarration(parts[0].text, FIRST_PART_CHARS)
+    const tail = rest.join(' ')
+    parts.splice(0, 1, { ...parts[0], text: head }, ...(tail ? [{ ...parts[0], text: tail }] : []))
+  }
+  return parts
 }
+
+const FIRST_PART_CHARS = 140
 
 function playerLabel(type, actor) {
   const name = (actor || '').trim()
@@ -260,17 +271,23 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
       }
       let useAvatar = null
       let prefetched = null
+      const request = (part) => api.voice.ttsStream(part.text, part.voice, {
+        emotion: part.emotion,
+        adventureId,
+        signal: controller.signal,
+      })
       for (let i = 0; i < parts.length; i++) {
         if (!alive()) return
-        const response = prefetched
-          ? await prefetched
-          : await api.voice.ttsStream(parts[i].text, parts[i].voice, {
-              emotion: parts[i].emotion,
-              adventureId,
-              signal: controller.signal,
-            })
+        const response = prefetched ? await prefetched : await request(parts[i])
         prefetched = null
         preloadRef.current = null
+        // O próximo pedaço já entra na fila do servidor de voz, que gera um
+        // de cada vez: fica pronto enquanto este toca.
+        if (i + 1 < parts.length && alive()) {
+          prefetched = request(parts[i + 1])
+          prefetched.catch(() => {})
+          preloadRef.current = prefetched
+        }
         if (!alive()) {
           try { await response.body?.cancel() } catch { /* corpo já fechado */ }
           return
@@ -304,15 +321,6 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
           viaAvatarRef.current = false
         }
         const release = await playPcm(response, controller.signal, onFirstSample)
-        if (!last && alive() && useAvatar === false) {
-          const next = api.voice.ttsStream(parts[i + 1].text, parts[i + 1].voice, {
-            emotion: parts[i + 1].emotion,
-            adventureId,
-            signal: controller.signal,
-          })
-          prefetched = next
-          preloadRef.current = next
-        }
         await release()
         if (!alive()) return
       }

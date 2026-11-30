@@ -40,3 +40,23 @@ test('service worker não guarda o HTML da SPA como se fosse JavaScript', async 
   await responsePromise
   assert.equal(writes.length, 0)
 })
+
+test('service worker deixa pedidos de extensões do navegador passarem', () => {
+  const listeners = {}
+  const context = {
+    URL,
+    Response,
+    self: {
+      location: { origin: 'https://game.example' },
+      clients: { claim: async () => {} },
+      addEventListener(type, handler) { listeners[type] = handler },
+    },
+    caches: { open: async () => ({}), keys: async () => [], match: async () => undefined },
+    fetch: async () => { throw new Error('não deveria buscar') },
+  }
+  vm.runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), context)
+  let answered = false
+  const request = { method: 'GET', url: 'chrome-extension://abc/content.js' }
+  listeners.fetch({ request, respondWith() { answered = true } })
+  assert.equal(answered, false)
+})
