@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense, lazy } from 'react'
+import { createLiveNarrator, LIVE_EVENT as LIVE_NARRATION_EVENT } from '../liveNarration.js'
 import { Link, useParams } from 'react-router-dom'
 import { api, API_BASE } from '../api.js'
 import { getToken } from '../auth.js'
@@ -396,6 +397,8 @@ export default function Play() {
   const adventureRequestRef = useRef(0)
   const actionsRef = useRef(null)
   const generationPrefsRef = useRef({})
+  // Narração ao vivo do turno em curso (voz enquanto o texto chega).
+  const liveNarratorRef = useRef(null)
   const actionChecksRef = useRef({})
   const awaitingCheckRef = useRef(false)
   const awaitingBaselineRef = useRef(null)
@@ -977,7 +980,10 @@ export default function Play() {
     setInject({ text, nonce: Date.now() })
   }, [])
 
-  useEffect(() => () => abortRef.current?.abort(), [])
+  useEffect(() => () => {
+    abortRef.current?.abort()
+    liveNarratorRef.current?.stop()
+  }, [])
 
   // Smart feed scroll
   useEffect(() => {
@@ -1049,6 +1055,14 @@ export default function Play() {
       if (generating || needsCharacter) return
       const ctrl = new AbortController()
       abortRef.current = ctrl
+      liveNarratorRef.current?.stop()
+      liveNarratorRef.current = null
+      // Com narração automática a voz começa na primeira frase, não no fim.
+      const liveVoice = kind !== 'retry' && Boolean(generationPrefsRef.current.auto_narrate)
+      const stopLive = () => {
+        liveNarratorRef.current?.stop()
+        liveNarratorRef.current = null
+      }
       turnPhasesRef.current = []
       narratingRef.current = false
       const nextGen = { kind, text: '' }
@@ -1063,6 +1077,7 @@ export default function Play() {
       }
       const fail = (msg, meta) => {
         if (abortRef.current !== ctrl) return
+        stopLive()
         turnPhasesRef.current = []
         narratingRef.current = false
         genRef.current = null
@@ -1092,6 +1107,15 @@ export default function Play() {
           if (firstToken) {
             narratingRef.current = true
             turnPhasesRef.current = []
+          }
+          if (liveVoice) {
+            if (!liveNarratorRef.current) {
+              liveNarratorRef.current = createLiveNarrator({
+                adventureId: id,
+                onError: (err) => toast(`Narração: ${err.message}`),
+              })
+            }
+            liveNarratorRef.current.push(tok)
           }
           setGen((g) => {
             if (!g) return g
@@ -1133,6 +1157,7 @@ export default function Play() {
             }
           }
           if (name === 'refused') {
+            stopLive()
             turnPhasesRef.current = []
             narratingRef.current = false
             const actionId = data?.action_id
@@ -1194,9 +1219,21 @@ export default function Play() {
           if (Array.isArray(data.web_sources) && data.web_sources.length) {
             setWebSources(data.web_sources)
           }
+          const live = liveNarratorRef.current
+          const spokeLive = Boolean(live && data.action?.type === 'continue' && live.finish())
+          if (live && !spokeLive) stopLive()
+          if (spokeLive && data.action?.id != null) {
+            const actionId = data.action.id
+            const tell = (active) => window.dispatchEvent(new CustomEvent(LIVE_NARRATION_EVENT, {
+              detail: { actionId, active },
+            }))
+            // Depois do render: o item da ação ainda não existe neste instante.
+            window.setTimeout(() => tell(true), 0)
+            live.done.then(() => tell(false))
+          }
           if (kind !== 'retry' && data.action?.type === 'continue') {
             const preferences = generationPrefsRef.current
-            if (preferences.auto_narrate) {
+            if (preferences.auto_narrate && !spokeLive) {
               window.setTimeout(() => window.dispatchEvent(new CustomEvent('aidl:auto-narrate', {
                 detail: { actionId: data.action.id },
               })), 0)
@@ -1326,6 +1363,8 @@ export default function Play() {
       if (e?.code !== 'no_generation_in_progress') toast(e.message)
     } finally {
       abortRef.current?.abort()
+      liveNarratorRef.current?.stop()
+      liveNarratorRef.current = null
       turnPhasesRef.current = []
       narratingRef.current = false
       genRef.current = null

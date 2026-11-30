@@ -22,6 +22,7 @@ import {
 import { playerDisplayText } from '../utils.js'
 import { speakNarration, stopNarration } from './avatar/avatarBus.js'
 import { createPcmPlayer, readAhead, readPcm16Wav } from '../pcmStream.js'
+import { LIVE_EVENT as LIVE_NARRATION, STOP_EVENT as STOP_LIVE_NARRATION } from '../liveNarration.js'
 import { emotionForLine, splitNarration } from '../ttsText.js'
 import { loosenProse } from '../prose.js'
 import { Edit2, Volume2, Square, Loader2, Eye, EyeOff } from 'lucide-react'
@@ -164,6 +165,8 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
   const requestControllerRef = useRef(null)
   // Próximo WAV já pedido enquanto o atual ainda toca. stop cancela o corpo.
   const preloadRef = useRef(null)
+  // A voz ao vivo do turno (Play) está tocando esta ação.
+  const liveRef = useRef(false)
 
   const cancelPreload = () => {
     const pending = preloadRef.current
@@ -176,6 +179,10 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
   }
 
   const stop = () => {
+    if (liveRef.current) {
+      liveRef.current = false
+      window.dispatchEvent(new CustomEvent(STOP_LIVE_NARRATION))
+    }
     tokenRef.current += 1
     requestControllerRef.current?.abort()
     cancelPreload()
@@ -243,6 +250,9 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
   }
 
   const play = async () => {
+    // A narração ao vivo do turno para: este botão fala do começo.
+    liveRef.current = false
+    window.dispatchEvent(new CustomEvent(STOP_LIVE_NARRATION))
     tokenRef.current += 1
     cancelPreload()
     requestControllerRef.current?.abort()
@@ -325,6 +335,18 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
       if (e?.name !== 'AbortError') toast(e.message)
     }
   }
+
+  useEffect(() => {
+    const onLive = (event) => {
+      if (String(event.detail?.actionId) !== String(actionId)) return
+      const active = Boolean(event.detail?.active)
+      if (!active && !liveRef.current) return
+      liveRef.current = active
+      setState(active ? 'playing' : 'idle')
+    }
+    window.addEventListener(LIVE_NARRATION, onLive)
+    return () => window.removeEventListener(LIVE_NARRATION, onLive)
+  }, [actionId])
 
   useEffect(() => {
     const onAutoNarrate = (event) => {

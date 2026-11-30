@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import FastVoiceToggle from '../components/FastVoiceToggle.jsx'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { useToast } from '../components/Toast.jsx'
@@ -1429,6 +1430,11 @@ export default function Settings() {
                           onChange={(e) => setVoiceForm({ ...voiceForm, tts_model: e.target.value })}
                           placeholder="omnivoice / gpt-4o-mini-tts"
                           className={inputCls}
+                        />
+                        <FastVoiceToggle
+                          model={voiceForm.tts_model}
+                          onChange={(tts_model) => setVoiceForm({ ...voiceForm, tts_model })}
+                          className="mt-2"
                         />
                       </SettingField>
                       <SettingField label="Modelo de transcrição (STT)" labelClassName={labelCls}>

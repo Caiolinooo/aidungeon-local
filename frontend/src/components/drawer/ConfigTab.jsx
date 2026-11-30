@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import FastVoiceToggle from '../FastVoiceToggle.jsx'
 import { api } from '../../api.js'
 import { getAdventureScripts, putAdventureScripts } from '../../api/adventureScripts.js'
 import { useToast } from '../Toast.jsx'
@@ -601,6 +602,11 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
             onChange={(e) => setForm({ ...form, tts_model: e.target.value })}
             placeholder="omnivoice"
             className={inputCls}
+          />
+          <FastVoiceToggle
+            model={form.tts_model}
+            onChange={(tts_model) => setForm({ ...form, tts_model })}
+            className="mt-2"
           />
         </label>
         <label className="block">
