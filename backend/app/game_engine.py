@@ -576,7 +576,8 @@ def _action_check_state(adventure_id: str, user: str,
 def _apply_action_check(built, text: str, type_: str, state: dict | None,
                         llm_cfg: dict, transport: Any, cfg: dict, cancel=None,
                         *, allow_llm: bool = True,
-                        blockers: list[str] | None = None):
+                        blockers: list[str] | None = None,
+                        adventure_id: str = ""):
     """Injeta o bloco no contexto. None se não houve veredito; nunca propaga."""
     if state is None:
         return None
@@ -595,9 +596,25 @@ def _apply_action_check(built, text: str, type_: str, state: dict | None,
     built.messages[-1] = {
         "role": built.messages[-1]["role"],
         "content": context_builder.with_reference(
-            built.messages[-1]["content"], action_check.verdict_block(verdict)),
+            built.messages[-1]["content"],
+            action_check.verdict_block(verdict, _impossible_line(adventure_id, verdict))),
     }
     return verdict
+
+
+def _impossible_line(adventure_id: str, verdict) -> str:
+    """Instrução da faixa "impossível", com o nome e o texto que o mundo trocou."""
+    if getattr(verdict, "possible", True):
+        return ""
+    from app.sim import outcomes, state as sim_state
+    sim = None
+    if adventure_id:
+        try:
+            with db.session() as conn:
+                sim = sim_state.load(db.get_adventure(conn, adventure_id) or {})
+        except Exception:
+            log.warning("action_check: estado do mundo indisponível", exc_info=True)
+    return outcomes.narrator_line(sim, "impossible")
 
 
 def _npc_gate_world_check(adventure_id: str, player_action: dict | None,
@@ -971,7 +988,7 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
                 return _apply_action_check(
                     built, check_text, check_type, check_state, llm_cfg, transport,
                     check_cfg, cancel=cancel, allow_llm=check_type != "say",
-                    blockers=blockers)
+                    blockers=blockers, adventure_id=adventure_id)
 
             def adjudicate():
                 return _npc_gate_world_check(

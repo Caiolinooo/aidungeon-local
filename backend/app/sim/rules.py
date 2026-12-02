@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from app import stats
-from app.sim import dice
+from app.sim import dice, outcomes
 from app.sim.state import fold
 
 _ABILITY_SHORT = {
@@ -26,6 +26,8 @@ class Resolution:
     changes: list[dict] = field(default_factory=list)
     refusal: str | None = None
     card_status: dict[str, str] = field(default_factory=dict)
+    outcome: str = ""
+    outcome_kind: str = ""
 
 
 def ensure_actor(state: dict, pack: dict | None, user: str, name: str,
@@ -117,14 +119,17 @@ def resolve(state: dict, pack: dict | None, intent: dict, actor_key_: str,
 
 
 def build_block(steps: list[dict], changes: list[dict], time_info: dict | None,
-                refusal: str | None) -> str:
-    if refusal or (not steps and not changes and not time_info):
+                refusal: str | None, extra: list[str] | None = None) -> str:
+    """`extra`: linhas das outras frentes (desfecho, evento, modo), já prontas."""
+    extra_lines = [line.strip() for line in extra or [] if isinstance(line, str) and line.strip()]
+    if refusal or (not steps and not changes and not time_info and not extra_lines):
         return ""
     lines = ["[Resolução mecânica — desfecho já decidido pelo sistema]"]
     for step in steps:
         text = (step.get("text") or "").strip()
         if text:
             lines.append(text)
+    lines.extend(extra_lines)
     if changes:
         bits = [f"{row['who']} {row['what']} {row['from']}→{row['to']}" for row in changes]
         lines.append("Mudanças: " + "; ".join(bits) + ".")
@@ -207,6 +212,8 @@ def _skill_d20(out: Resolution, actor: dict, pack: dict, intent: dict,
     net_txt = "" if net == 0 else f" {_signed(net)}"
     _step(out, "skill",
           f"{skill} ({short}): d20 {dice_txt}{net_txt} = {total} vs CD {target} — {label}")
+    out.outcome = outcomes.d20_skill(die, total - target)
+    out.outcome_kind = "skill"
 
 
 def _d100_base(actor: dict, pack: dict, skill: str, ability: str) -> int:
@@ -253,6 +260,8 @@ def _skill_d100(out: Resolution, actor: dict, pack: dict, intent: dict,
     rolled = dice.roll_d100(rng)
     label = _d100_level(rolled, alvo, base)
     _step(out, "skill", f"{skill}: d100 {rolled} vs {alvo} — {label}")
+    out.outcome = outcomes.d100_skill(label, rolled, alvo)
+    out.outcome_kind = "skill"
 
 
 def _attack(out: Resolution, state: dict, actor: dict, pack: dict | None,
@@ -300,6 +309,9 @@ def _attack_d20(out, actor, pack, weapon, foe, penalty, intent, rng) -> tuple[bo
     dice_txt = str(die) if len(rolls) == 1 else "/".join(str(n) for n in rolls)
     net_txt = "" if net == 0 else f" {_signed(net)}"
     name = weapon.get("_name") or "desarmado"
+    hit = die != 1 and (die == 20 or total >= ac)
+    out.outcome = outcomes.d20_attack(die, hit, total - ac)
+    out.outcome_kind = "attack"
     if die == 1:
         _step(out, "attack", f"Ataque ({name}): d20 {dice_txt}{net_txt} = {total} vs CA {ac} — ERRO")
         return False, False
@@ -319,6 +331,8 @@ def _attack_d100(out, actor, pack, intent, weapon, penalty, rng) -> tuple[bool, 
     label = _d100_level(rolled, alvo, base)
     name = weapon.get("_name") or skill
     _step(out, "attack", f"Ataque ({name}): d100 {rolled} vs {alvo} — {label}")
+    out.outcome = outcomes.d100_attack(label)
+    out.outcome_kind = "attack"
     if label in ("DESASTRE", "FALHA"):
         return False, False
     return True, label in ("CRÍTICO", "EXTREMO")

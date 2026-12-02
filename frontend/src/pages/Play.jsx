@@ -209,13 +209,17 @@ function RulesNote({ rules, flags }) {
     ? rules.time.reactions.filter((line) => typeof line === 'string' && line.trim())
     : []
   const kind = rules?.intent?.kind
+  const outcome = rules?.outcome && typeof rules.outcome.name === 'string' ? rules.outcome : null
+  const notes = Array.isArray(rules?.notes)
+    ? rules.notes.filter((line) => typeof line === 'string' && line.trim())
+    : []
   const quality = (Array.isArray(flags) ? flags : (rules?.quality_flags || []))
     .map((flag) => FLAG_LABELS[flag] || flag)
     .filter(Boolean)
   const showKind = Boolean(kind && kind !== 'none')
   if (
     steps.length === 0 && changes.length === 0 && reactions.length === 0
-    && !showKind && quality.length === 0
+    && !showKind && quality.length === 0 && !outcome && notes.length === 0
   ) return null
   return (
     <div className="mt-1 flex max-w-full flex-col gap-1 px-4 text-[11px] leading-snug">
@@ -229,9 +233,17 @@ function RulesNote({ rules, flags }) {
           {step?.text || ''}
         </p>
       ))}
+      {outcome && (
+        <p className={`font-semibold ${outcome.success ? 'text-info' : 'text-warn-200'}`}>
+          Desfecho: {outcome.name}
+        </p>
+      )}
       {changes.length > 0 && (
         <p className="break-words text-secondary">{changes.map(changeLabel).join('; ')}</p>
       )}
+      {notes.map((line, i) => (
+        <p key={`n${i}`} className="break-words text-secondary">{line}</p>
+      ))}
       {reactions.length > 0 && (
         <p className="break-words text-warn-200">
           <span className="font-semibold">Consequências: </span>

@@ -149,8 +149,12 @@ def check_action(action_text: str, action_type: str, state: dict, *,
     return verdict
 
 
-def verdict_block(verdict: Verdict) -> str:
-    """Bloco injetado no contexto do narrador. Não é texto para o jogador."""
+def verdict_block(verdict: Verdict, impossible_line: str = "") -> str:
+    """Bloco injetado no contexto do narrador. Não é texto para o jogador.
+
+    `impossible_line`: instrução da faixa "impossível" da escala de desfechos,
+    usada só quando a ação não é possível.
+    """
     label = "POSSIVEL" if verdict.possible else "NAO E POSSIVEL"
     blockers = "; ".join(verdict.blockers) if verdict.blockers else "nenhum"
     risks = "; ".join(verdict.risks) if verdict.risks else "nenhum"
@@ -169,7 +173,8 @@ def verdict_block(verdict: Verdict) -> str:
         f"Custo esperado: {cost}\n"
         f"Consequência: {consequence}\n"
         f"Nota: {notes}\n"
-        "Regra: narra a tentativa e o que a impede. "
+        + (f"{impossible_line}\n" if impossible_line and not verdict.possible else "")
+        + "Regra: narra a tentativa e o que a impede. "
         "Nao mencione esta verificacao ao jogador."
     )
 

@@ -7,7 +7,7 @@ import logging
 import re
 
 from app import db, npc_assets
-from app.sim import intent, life, packs, rng as sim_rng, rules, state, triggers
+from app.sim import intent, life, outcomes, packs, rng as sim_rng, rules, state, triggers
 
 log = logging.getLogger("aidungeon.sim.engine")
 
@@ -74,6 +74,7 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
     pack = packs.load_pack(pack_id) if pack_id else None
     sim_rng.ensure(loaded)
     before = state.snapshot(loaded)
+    loaded["turn"] = int(loaded.get("turn") or 0) + 1
     with db.session() as conn:
         cards = db.list_cards(conn, adventure_id)
         character = db.player_character(conn, adventure_id, user) if user else None
@@ -104,6 +105,13 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
     resolution = rules.resolve(loaded, pack, classified, key, cards, penalty, rng)
     if resolution.refusal:
         return {"refusal": resolution.refusal}
+    extra: list[str] = []
+    outcome = None
+    if resolution.outcome:
+        outcome = outcomes.record(loaded, resolution.outcome, resolution.outcome_kind)
+        extra.append(outcomes.narrator_line(loaded, resolution.outcome))
+    else:
+        loaded["last_outcome"] = None
     with db.session() as trig_conn:
         triggers.refresh(trig_conn, adventure_id, loaded, user=user or "", cards=cards)
     time_info = None
@@ -114,10 +122,11 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         )
         with db.session() as trig_conn:
             triggers.refresh(trig_conn, adventure_id, loaded, user=user or "", cards=cards)
-    block = rules.build_block(resolution.steps, resolution.changes, time_info, None)
+    block = rules.build_block(resolution.steps, resolution.changes, time_info, None, extra)
     payload = {
         "pack": pack_id,
         "intent": classified,
+        "outcome": outcome,
         "steps": resolution.steps,
         "changes": resolution.changes,
         "time": time_info,

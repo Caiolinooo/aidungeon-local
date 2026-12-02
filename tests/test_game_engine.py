@@ -134,7 +134,9 @@ def test_action_check_and_gate_overlap_before_narrator(adventure, monkeypatch):
     assert _done(events)["action_check"] == verdict.to_dict()
     narrator = next(call for call in captured if call.get("stream"))
     prompt = narrator["messages"][-1]["content"]
-    assert action_check.verdict_block(verdict) in prompt
+    from app.sim import outcomes
+    assert action_check.verdict_block(
+        verdict, outcomes.narrator_line(None, "impossible")) in prompt
     assert npc_gate.cue_block(adjudication, []) in prompt
 
 
