@@ -1469,7 +1469,14 @@ def handle_undo(adventure_id: str) -> dict:
                 removed.append(prev)
         else:
             removed.append(last)
+        pre_restore = (db.get_adventure(conn, adventure_id) or {}).get("sim_state")
         restored = canon.restore(conn, adventure_id, [action["id"] for action in removed])
+        if restored:
+            from app.sim import engine as sim_engine
+            sim_engine.undo_after_restore(
+                conn, adventure_id,
+                [action["id"] for action in removed if action["type"] in db.PLAYER_TYPES], pre_restore,
+            )
         if not restored:
             if last["type"] == "continue":
                 _restore_body_from_action(conn, adventure_id, last)

@@ -12,7 +12,7 @@ from app import llm_client, npc_assets
 
 log = logging.getLogger("aidungeon.sim.intent")
 
-INTENT_KINDS = ("attack", "skill", "save", "use_item", "equip", "buy", "take", "rest", "none")
+INTENT_KINDS = ("attack", "skill", "save", "use_item", "equip", "buy", "sell", "take", "rest", "none")
 TOUGHNESS = ("weak", "normal", "tough", "boss")
 DIFFICULTY = ("trivial", "easy", "medium", "hard", "very_hard")
 ACTIVITIES = ("eat", "sleep", "rest", "wash", "social", "fun", "work", "bladder", "other")
@@ -22,7 +22,7 @@ _ADV = ("adv", "dis", "")
 
 _SYSTEM = """Classifique a ação do jogador em JSON estrito, sem markdown e sem texto fora do objeto.
 Chaves obrigatórias:
-{"kind":"attack|skill|save|use_item|equip|buy|take|rest|none","ability":"str|dex|con|int|wis|cha|","skill":"","target":"","toughness":"weak|normal|tough|boss","hostile":false,"weapon":"","item":"","gold":0,"difficulty":"trivial|easy|medium|hard|very_hard","advantage":"adv|dis|","minutes":30,"activity":"eat|sleep|rest|wash|social|fun|work|bladder|other","shock":"none|minor|major|severe","heal":false,"power":""}
+{"kind":"attack|skill|save|use_item|equip|buy|sell|take|rest|none","ability":"str|dex|con|int|wis|cha|","skill":"","target":"","toughness":"weak|normal|tough|boss","hostile":false,"weapon":"","item":"","gold":0,"difficulty":"trivial|easy|medium|hard|very_hard","advantage":"adv|dis|","minutes":30,"activity":"eat|sleep|rest|wash|social|fun|work|bladder|other","shock":"none|minor|major|severe","heal":false,"power":"","creature":""}
 Regras:
 - kind "none" para fala, exploração sem risco ou ação sem resultado incerto.
 - minutes é o tempo realista da ação, inteiro de 1 a 720.
@@ -33,11 +33,13 @@ Regras:
 - shock só para horror cósmico ou trauma; nos outros casos "none".
 - heal true só se a ação é claramente de curar.
 - advantage "adv" ou "dis" só se a própria ação descreve vantagem ou desvantagem; senão "".
-- ability é a habilidade d20 mais próxima (força, destreza, constituição, inteligência, sabedoria, carisma). Vazio se não couber.
+- ability é a habilidade d20 mais próxima (força, destreza, constituição, inteligência, sabedoria, carisma). Vazio se não couber. Se vier nomes_dos_atributos, o mundo chama a habilidade pelo nome dado; responda com a chave.
 - skill é um nome curto de perícia (Atletismo, Furtividade, Luta) ou "".
 - weapon e item são o texto do objeto citado, ou "".
 - kind "equip" quando o jogador veste, empunha ou equipa um item do inventário (item = o item).
 - power é o nome de um poder de personagem.poderes que a ação usa de forma clara, ou "".
+- creature é o tipo de tipos_de_criatura que melhor descreve o alvo de um ataque novo, ou "".
+- kind "sell" quando o jogador vende um item do inventário (item = o item, gold = o preço pedido ou 0).
 """
 
 
@@ -91,11 +93,14 @@ def normalize(raw: dict | None) -> dict:
         "shock": shock,
         "heal": heal,
         "power": _clip(data.get("power"), 60),
+        "creature": _clip(data.get("creature"), 60),
     }
 
 
 def classify(text: str, actor_view: dict, foes: list[str], pack: dict | None,
-             llm_cfg: dict, transport, cfg: dict, cancel=None) -> dict | None:
+             llm_cfg: dict, transport, cfg: dict, cancel=None,
+             creature_types: list[str] | None = None,
+             attribute_names: dict | None = None) -> dict | None:
     messages = [
         {"role": "system", "content": _SYSTEM},
         {"role": "user", "content": json.dumps({
@@ -103,6 +108,8 @@ def classify(text: str, actor_view: dict, foes: list[str], pack: dict | None,
             "personagem": actor_view,
             "inimigos_conhecidos": foes,
             "habilidades": pack.get("abilities") if isinstance(pack, dict) else None,
+            **({"tipos_de_criatura": creature_types} if creature_types else {}),
+            **({"nomes_dos_atributos": attribute_names} if attribute_names else {}),
         }, ensure_ascii=False)},
     ]
     try:

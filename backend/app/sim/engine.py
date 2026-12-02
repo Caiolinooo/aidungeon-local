@@ -8,8 +8,8 @@ import re
 
 from app import db, npc_assets
 from app.sim import (
-    combat, ending, gear, intent, life, outcomes, packs, progress, rng as sim_rng, rules, society,
-    state, story, traits, triggers,
+    combat, creatures, ending, gear, intent, learning, life, outcomes, packs, progress, rng as sim_rng, rules, society,
+    state, story, traits, triggers, world,
 )
 
 log = logging.getLogger("aidungeon.sim.engine")
@@ -114,12 +114,23 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         ]
         classified = intent.classify(
             text, _actor_view(view_actor, scratch, pack), foes, pack, llm_cfg, transport, settings,
-            cancel=cancel,
+            cancel=cancel, creature_types=creatures.type_names(peek),
+            attribute_names={k: v["name"] for k, v in world.attribute_names(peek).items()},
         )
         if classified is None:
             classified = intent.normalize({})
     else:
         classified = intent.normalize({})
+    # Façanha do turno anterior: o modelo cria o poder aqui, fora do lock.
+    learned = None
+    me = (peek.get("actors") or {}).get(key)
+    pending = me.get("power_pending") if isinstance(me, dict) else None
+    if pack and mechanics and isinstance(pending, dict):
+        scratch = state.snapshot(peek)
+        view_actor = rules.ensure_actor(scratch, pack, user, name, stats_raw)
+        learned = learning.generate(
+            pending, _actor_view(view_actor, scratch, pack), llm_cfg, transport, settings, cancel=cancel,
+        )
     plans = None
     if pack and mechanics:
         own = peek.get("npc_tactics_llm")
@@ -144,6 +155,14 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         )
         if payload.get("refusal"):
             return {"refusal": payload["refusal"]}
+        actor = (loaded.get("actors") or {}).get(key) if pack and mechanics else None
+        if isinstance(actor, dict):
+            if isinstance(actor.get("power_pending"), dict):
+                note = learning.apply(loaded, actor, key, learned, pack)
+                if note:
+                    payload["notes"].append(note)
+            if player_action.get("type") == "do":
+                learning.mark(loaded, actor, key, payload.get("outcome"), text, classified.get("skill") or "")
         for card_id, status in payload.pop("_card_status", {}).items():
             card = db.get_card(conn, adventure_id, card_id)
             if not card:
@@ -160,7 +179,8 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
             jobs.enqueue_day_tick(conn, adventure_id, reason="clock")
         db.set_sim_state(conn, adventure_id, loaded)
         db.set_action_rules(conn, int(player_action["id"]), {
-            "before": before,
+            "before": _lean(before),
+            "after": _lean(state.snapshot(loaded)),
             "cards": cards_before,
             "resolution": payload,
         })
@@ -242,13 +262,47 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
     return payload, before, {}, time_info
 
 
+# A configuração do mundo não muda no turno e pesa até 120 KB: fica fora das
+# fotos do turno (rules_json) e volta do estado atual no desfazer.
+_STATIC_KEYS = ("world",)
+# Restaurados inteiros: a fila do narrador e o relógio do turno são do turno.
+_TURN_KEYS = ("story_queue", "turn", "last_outcome")
+# Mudam juntos (comprar mexe no ouro e no inventário): ou voltam os dois ou nenhum.
+_COUPLED = ("resources", "inventory")
+
+
+def _lean(snapshot: dict) -> dict:
+    return {key: value for key, value in snapshot.items() if key not in _STATIC_KEYS}
+
+
+def undo_state(before: dict, after: dict | None, current: dict | None) -> dict:
+    """O estado depois de desfazer um turno, guardando o que veio depois dele."""
+    current = current if isinstance(current, dict) else {}
+    if not isinstance(after, dict):
+        out = dict(before)
+    else:
+        out = merge_back(before, after, current)
+        for key in _TURN_KEYS:
+            if key in before:
+                out[key] = before[key]
+            else:
+                out.pop(key, None)
+    for key in _STATIC_KEYS:
+        if key not in before and key in current:
+            out[key] = current[key]
+    return out
+
+
 def revert(conn, adventure_id: str, action_id: int) -> bool:
     payload = db.get_action_rules(conn, action_id)
     if not isinstance(payload, dict) or "before" not in payload:
         return False
     before = payload.get("before")
+    after = payload.get("after")
     if isinstance(before, dict):
-        db.set_sim_state(conn, adventure_id, before)
+        adventure = db.get_adventure(conn, adventure_id) or {}
+        current = adventure.get("sim_state") if isinstance(adventure.get("sim_state"), dict) else {}
+        db.set_sim_state(conn, adventure_id, undo_state(before, after, current))
     for card_id, previous in (payload.get("cards") or {}).items():
         card = db.get_card(conn, adventure_id, str(card_id))
         if not card:
@@ -263,6 +317,74 @@ def revert(conn, adventure_id: str, action_id: int) -> bool:
         })
     db.clear_action_rules(conn, action_id)
     return True
+
+
+_MISSING = object()
+
+
+def merge_back(before, after, current, depth: int = 3):
+    """Desfaz só o que o turno mudou. O que mudou depois dele (viagem, item
+    equipado, traço escolhido) fica: onde o estado atual ainda é o que o turno
+    deixou, volta ao de antes; onde já é outro, fica como está."""
+    if depth > 0 and all(isinstance(v, dict) for v in (before, after, current)):
+        out = {}
+        coupled = [key for key in _COUPLED if key in current or key in after]
+        if len(coupled) > 1 and any(current.get(k, _MISSING) != after.get(k, _MISSING) for k in coupled):
+            # Um dos dois mudou depois do turno: os dois ficam como estão.
+            out.update({k: current[k] for k in coupled if k in current})
+            skip = set(coupled)
+        else:
+            skip = set()
+        for key in (set(before) | set(after) | set(current)) - skip:
+            value = merge_back(
+                before.get(key, _MISSING), after.get(key, _MISSING), current.get(key, _MISSING), depth - 1,
+            )
+            if value is not _MISSING:
+                out[key] = value
+        return out
+    return before if current == after else current
+
+
+def undo_after_restore(conn, adventure_id: str, action_ids: list[int], pre_restore: dict | None) -> None:
+    """O desfazer restaurou a foto inteira do turno (canon). Devolve o que
+    mudou depois do turno (equipar, viajar, traço) usando before/after do turno."""
+    if not isinstance(pre_restore, dict):
+        return
+    for action_id in action_ids:
+        payload = db.get_action_rules(conn, int(action_id)) or {}
+        after = payload.get("after")
+        if not isinstance(after, dict):
+            continue
+        adventure = db.get_adventure(conn, adventure_id) or {}
+        restored = adventure.get("sim_state") if isinstance(adventure.get("sim_state"), dict) else {}
+        before = payload.get("before") if isinstance(payload.get("before"), dict) else _lean(restored)
+        merged = undo_state(before, after, pre_restore)
+        # A foto do canon é a fonte do mundo e do que não estava no turno.
+        for key in _STATIC_KEYS:
+            if key in restored:
+                merged[key] = restored[key]
+        db.set_sim_state(conn, adventure_id, merged)
+        return
+
+
+def touch_after(conn, adventure_id: str, sim: dict, keys: tuple[str, ...]) -> None:
+    """Uma mudança que pertence ao último turno (a crônica dele pôs alguém no
+    grupo) entra no `after` desse turno, para o desfazer levá-la junto."""
+    row = conn.execute(
+        f"SELECT id FROM actions WHERE adventure_id=? AND type IN ({','.join('?' for _ in db.PLAYER_TYPES)}) "
+        "ORDER BY seq DESC LIMIT 1",
+        (adventure_id, *db.PLAYER_TYPES),
+    ).fetchone()
+    if row is None:
+        return
+    payload = db.get_action_rules(conn, int(row["id"])) or {}
+    if not isinstance(payload.get("after"), dict):
+        return
+    after = dict(payload["after"])
+    for key in keys:
+        if key in sim:
+            after[key] = state.snapshot({key: sim[key]})[key]
+    db.merge_action_rules(conn, int(row["id"]), {"after": after})
 
 
 def reuse_block(actions: list[dict], retry_of: dict) -> str | None:

@@ -960,6 +960,8 @@ def filter_chronicle_payload(payload: dict, assessment: Assessment) -> dict:
             if name.casefold() in {item.casefold() for item in assessment.absent} and not row.get("existing_title"):
                 continue
             if name.casefold() in people:
+                if row.get("party") == "joins":
+                    row = {**row, "party": ""}
                 facts = row.get("facts") or []
                 if isinstance(facts, list):
                     row = dict(row)

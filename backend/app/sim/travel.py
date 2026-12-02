@@ -80,6 +80,7 @@ def normalize_encounter(raw: dict) -> dict:
         "hostile": raw.get("hostile") is True,
         "toughness": band,
         "weight": weight,
+        "creature": " ".join(str(raw.get("creature") or "").split())[:60],
     }
 
 
@@ -132,6 +133,10 @@ def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict) -> di
     # Aventura sem motor nenhum: só a distância, nada gravado.
     if ending.ended(sim) or not (active or actors):
         return info
+    place = world_map.location_hierarchy(dest)
+    sim["here"] = {"card_id": dest.get("id"), "title": dest.get("title") or "",
+                   "region": place.get("region") or "", "realm": place.get("world") or ""}
+    sim.pop("area", None)
     visited = sim.get("visited")
     if not isinstance(visited, list):
         # Saves antigos: os lugares do diário de viagem já foram visitados.
@@ -164,7 +169,9 @@ def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict) -> di
                 if row["hostile"] and pack:
                     cards = db.list_cards(conn, adventure_id)
                     foe = rules._find_or_create_foe(
-                        sim, pack, {"target": row["name"], "toughness": row["toughness"]}, cards,
+                        sim, pack, {"target": row["name"], "toughness": row["toughness"], "creature": row["creature"],
+                         "_world": True},
+                        cards, rng,
                     )
                     combat.engage(sim, foe)
             else:

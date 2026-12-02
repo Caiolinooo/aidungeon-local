@@ -74,6 +74,7 @@ const EFFECT_LABEL = {
   party_add: (row) => `${row.name || row.card_id} entra no grupo`,
   party_remove: (row) => `${row.name || row.card_id} sai do grupo`,
   end_game: (row) => `fim de jogo (${{ win: 'vitória', lose: 'derrota', end: 'fim' }[row.result] || row.result})`,
+  realm_reveal: (row) => `revela o reino ${row.name}`,
 }
 
 function effectLabel(row) {

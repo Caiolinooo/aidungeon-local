@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { getWorldMap, revealLocation, travelTo } from '../api/worldMap.js'
 import { useToast } from './Toast.jsx'
+import { setArea } from '../api/character.js'
 
 function LocationImage({ location, onLoad }) {
   const [src, setSrc] = useState(null)
@@ -32,14 +33,53 @@ function LocationImage({ location, onLoad }) {
   return <img src={src} alt={location.title} className="h-32 w-full rounded-lg bg-black object-contain" />
 }
 
-function LocationCard({ location, current, onTravel, onReveal, onImage, busy }) {
+function Areas({ location, area, onArea, busy }) {
+  const rows = location.areas || []
+  if (!location.current || !rows.length) return null
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1">
+      <span className="text-[11px] text-muted">Áreas:</span>
+      {rows.map((row) => (
+        <button
+          key={row.name}
+          type="button"
+          title={row.description || ''}
+          onClick={() => onArea(area === row.name ? '' : row.name)}
+          disabled={busy}
+          className={`rounded-full border px-2 py-0.5 text-[11px] disabled:opacity-40 ${area === row.name ? 'border-accent-pri bg-accent-pri/20 text-accent-pri' : 'border-subtle text-secondary hover:bg-elevated'}`}
+        >
+          {row.name}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function groupByRegion(locations) {
+  const groups = new Map()
+  for (const location of locations) {
+    const realm = location.hierarchy?.world || ''
+    const region = location.hierarchy?.region || ''
+    const label = [realm, region].filter(Boolean).join(' · ') || 'Sem região'
+    if (!groups.has(label)) groups.set(label, [])
+    groups.get(label).push(location)
+  }
+  return [...groups.entries()]
+}
+
+function LocationCard({ location, current, onTravel, onReveal, onImage, busy, area, onArea }) {
   return (
     <article className={`rounded-xl border p-3 ${current ? 'border-accent-pri bg-accent-pri/10' : 'border-subtle bg-surface'}`}>
       <LocationImage location={location} />
       <div className="mt-2 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="truncate text-sm font-semibold text-primary">{location.title}</h3>
-          {current && <span className="text-[10px] uppercase tracking-wide text-accent-pri">Local atual</span>}
+          {current && (
+            <span className="text-[10px] uppercase tracking-wide text-accent-pri">
+              Local atual{area ? ` · ${area}` : ''}
+            </span>
+          )}
+          {location.locked && <span className="text-[10px] uppercase tracking-wide text-muted">Reino desconhecido</span>}
         </div>
         <button
           type="button"
@@ -51,6 +91,7 @@ function LocationCard({ location, current, onTravel, onReveal, onImage, busy }) 
         </button>
       </div>
       <p className="mt-1 line-clamp-3 text-xs text-secondary">{location.entry}</p>
+      <Areas location={location} area={area} onArea={onArea} busy={busy} />
       <div className="mt-2 flex flex-wrap gap-1">
         {(location.links || []).map((link) => (
           link.hidden ? (
@@ -176,6 +217,19 @@ export default function WorldMap({ adventure, open = true, onClose }) {
     }
   }
 
+  const changeArea = async (areaName) => {
+    setBusy(true)
+    try {
+      const result = await setArea(adventure.id, areaName)
+      setData(result)
+      if (result?.note) toast(result.note, 'ok')
+    } catch (e) {
+      toast(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const reveal = async (cardId) => {
     setBusy(true)
     try {
@@ -271,9 +325,16 @@ export default function WorldMap({ adventure, open = true, onClose }) {
         {loading && <p className="text-xs text-muted">Carregando mapa…</p>}
         {!loading && tab === 'map' && (
           locations.length ? (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {locations.map((location) => (
-                <LocationCard key={location.id} location={location} current={location.current} onTravel={travel} onReveal={reveal} onImage={generateImage} busy={busy} />
+            <div className="flex flex-col gap-4">
+              {groupByRegion(locations).map(([label, rows]) => (
+                <section key={label} className="flex flex-col gap-2">
+                  <h2 className="text-[11px] uppercase tracking-wide text-muted">{label}</h2>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    {rows.map((location) => (
+                      <LocationCard key={location.id} location={location} current={location.current} onTravel={travel} onReveal={reveal} onImage={generateImage} busy={busy} area={data?.area || ''} onArea={changeArea} />
+                    ))}
+                  </div>
+                </section>
               ))}
             </div>
           ) : (

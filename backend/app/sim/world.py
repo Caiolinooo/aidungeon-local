@@ -21,6 +21,11 @@ Formato do JSON (todas as chaves opcionais):
     traits, powers, trait_categories   traços, poderes com recarga (traits.py)
     location_settings, encounters      viagem e encontros (travel.py)
     death, end_game     morte permanente e finais (ending.py)
+    premade_characters, character_creation   personagens prontos (premade.py)
+    power_learning      {enabled, interval, max}: poderes aprendidos (learning.py)
+    npc_types, regions  tipos de criatura e nível de NPC por região (creatures.py)
+    realms              reinos conhecidos ou fechados (realms.py)
+    attribute_names     {chave: nome | {name, short}} renomeia os atributos
     factions, arcs, events, quests, triggers   listas no formato das rotas /sim
     flags               {nome: valor}
 """
@@ -70,6 +75,8 @@ _TABLE_KEYS = (
     "skill_settings", "game_modes", "default_mode",
     "level_progression", "items", "item_settings", "resources", "traits", "powers",
     "trait_categories", "location_settings", "encounters", "death", "end_game",
+    "premade_characters", "character_creation", "power_learning", "npc_types", "regions", "realms",
+    "attribute_names",
 )
 # Seções de personagem e viagem: (forma, normalizador de cada linha, limite).
 _LIST_SECTIONS = {
@@ -79,8 +86,13 @@ _LIST_SECTIONS = {
     "powers": ("traits", "normalize_power", 80),
     "trait_categories": ("traits", "normalize_category", 10),
     "encounters": ("travel", "normalize_encounter", 60),
+    "premade_characters": ("premade", "normalize", 20),
+    "npc_types": ("creatures", "normalize_type", 40),
+    "regions": ("creatures", "normalize_region", 60),
+    "realms": ("realms", "normalize_realm", 20),
 }
-_DICT_SECTIONS = ("level_progression", "item_settings", "location_settings", "death", "end_game")
+_DICT_SECTIONS = ("level_progression", "item_settings", "location_settings", "death", "end_game",
+                  "character_creation", "power_learning", "attribute_names")
 _CONTENT_KEYS = ("factions", "arcs", "events", "quests", "triggers", "flags")
 KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS
 MAX_CHARS = 120_000
@@ -95,6 +107,31 @@ def raw(sim: dict | None) -> dict:
 def section(sim: dict | None, name: str):
     """A seção crua do mundo, ou None. Quem lê aplica os próprios padrões."""
     return raw(sim).get(name)
+
+
+def attribute_names(sim: dict | None) -> dict:
+    """{chave: {name, short}} dos atributos renomeados pelo mundo."""
+    raw_names = section(sim, "attribute_names")
+    out = {}
+    for key, value in (raw_names.items() if isinstance(raw_names, dict) else []):
+        if not isinstance(key, str) or not re.fullmatch(r"[a-z_]{2,12}", key):
+            continue
+        if isinstance(value, str):
+            name, short = value, ""
+        elif isinstance(value, dict):
+            name, short = value.get("name"), value.get("short")
+        else:
+            continue
+        name = " ".join(name.split())[:30] if isinstance(name, str) else ""
+        if not name:
+            continue
+        short = " ".join(short.split())[:6] if isinstance(short, str) and short.strip() else name[:3].upper()
+        out[key] = {"name": name, "short": short}
+    return out
+
+
+def attribute_short(sim: dict | None, key: str) -> str:
+    return (attribute_names(sim).get(key) or {}).get("short") or ""
 
 
 # --- modos de jogo ---------------------------------------------------------
@@ -480,6 +517,20 @@ TEMPLATE = {
         {"name": "Velha do sino", "description": "Uma velha cega cantarola a melodia do sino."}
     ],
     "location_settings": {"encounter_chance": 0.2},
+    "premade_characters": [
+        {"name": "Ilsa do Cais", "description": "Contrabandista que ouve o sino.",
+         "backstory": "Cresceu entre redes e caixas molhadas; deve favores a metade do porto.",
+         "traits": ["Filho do cais"], "attributes": {"dex": 15, "cha": 13},
+         "items": [{"name": "Carta selada"}]}
+    ],
+    "npc_types": [
+        {"name": "Afogado", "description": "Morto que a maré devolveu.",
+         "resistances": ["físico"], "vulnerabilities": ["fogo"], "immunities": ["veneno"]}
+    ],
+    "regions": [{"name": "Porto", "npc_level": [1, 3]}],
+    "realms": [{"name": "Reino Submerso", "known": False,
+                "description": "O que existe abaixo da maré."}],
+    "attribute_names": {"wis": {"name": "Maré", "short": "MAR"}},
     "death": {"permadeath": False,
               "instructions": "O jogador não morre: a maré o devolve à praia, sem uma lembrança."},
     "end_game": {"win": {"instructions": "O sino silencia. Mostre o porto em paz e o preço pago."}},

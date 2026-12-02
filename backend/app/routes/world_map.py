@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app import auth, db, events, image_client, jobs, settings_store, world_map
 from app.deps import get_http_transport
 from app.errors import GameError
+from app.routes.adventures import _visible_adventure
 
 router = APIRouter()
 
@@ -28,8 +29,7 @@ class LocationImageRequest(BaseModel):
 def get_map(adventure_id: str,
             info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
-        if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found("adventure not found")
+        _visible_adventure(conn, adventure_id, info.user)
         return world_map.map_payload(conn, adventure_id, viewer=info.user)
 
 
@@ -37,8 +37,7 @@ def get_map(adventure_id: str,
 def get_journal(adventure_id: str, limit: int = 40,
                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
-        if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found("adventure not found")
+        _visible_adventure(conn, adventure_id, info.user)
         return {"entries": world_map.visible_journal(
             conn, adventure_id, limit=limit, viewer=info.user)}
 
@@ -49,11 +48,12 @@ def post_travel(adventure_id: str, card_id: str,
     from app import game_engine
     # A viagem grava o sim_state (XP, encontro): mesmo lock do turno.
     with game_engine.appending(adventure_id) as conn:
-        if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found("adventure not found")
+        _visible_adventure(conn, adventure_id, info.user)
         try:
             result = world_map.travel(conn, adventure_id, card_id, user=info.user)
         except ValueError as exc:
+            if str(exc) == "realm_unknown":
+                raise GameError(409, "realm_unknown", "Esse lugar fica num reino que você ainda não conhece.") from exc
             raise GameError(409, "travel_not_allowed", str(exc)) from exc
         if result.get("travelled"):
             events.record(conn, adventure_id, "travel_completed", {"from": result["from"]["id"], "to": card_id},
@@ -61,12 +61,32 @@ def post_travel(adventure_id: str, card_id: str,
         return result
 
 
+class AreaRequest(BaseModel):
+    name: str = Field(default="", max_length=80)
+
+
+@router.post("/adventures/{adventure_id}/map/area")
+def post_area(adventure_id: str, body: AreaRequest,
+              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    from app import game_engine
+    from app.sim import quests
+    with game_engine.appending(adventure_id) as conn:
+        _visible_adventure(conn, adventure_id, info.user)
+        try:
+            result = world_map.set_area(conn, adventure_id, body.name)
+        except quests.QuestError as exc:
+            raise GameError(404, exc.code, exc.message) from exc
+        except ValueError as exc:
+            raise GameError(409, "area_not_allowed", str(exc)) from exc
+        events.record(conn, adventure_id, "area_changed", {"area": result["area"]}, actor=info.user)
+        return {**world_map.map_payload(conn, adventure_id, viewer=info.user), "note": result["note"]}
+
+
 @router.post("/adventures/{adventure_id}/map/reveal/{card_id}")
 def post_reveal(adventure_id: str, card_id: str,
                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
-        if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found("adventure not found")
+        _visible_adventure(conn, adventure_id, info.user)
         try:
             world_map.reveal_location(conn, adventure_id, card_id)
         except ValueError as exc:
@@ -83,10 +103,10 @@ class WorldTypeRequest(BaseModel):
 
 
 @router.post("/adventures/{adventure_id}/map/world-type")
-def post_world_type(adventure_id: str, body: WorldTypeRequest) -> dict:
+def post_world_type(adventure_id: str, body: WorldTypeRequest,
+                    info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
-        if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found("adventure not found")
+        _visible_adventure(conn, adventure_id, info.user)
         try:
             world_map.set_world_type(conn, adventure_id, body.world_type)
         except ValueError as exc:
@@ -96,10 +116,10 @@ def post_world_type(adventure_id: str, body: WorldTypeRequest) -> dict:
 
 @router.post("/adventures/{adventure_id}/map/locations")
 def post_generate_location(adventure_id: str, body: LocationGenerateRequest,
-                           transport: Any = Depends(get_http_transport)) -> dict:
+                           transport: Any = Depends(get_http_transport),
+                           info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
-        if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found("adventure not found")
+        _visible_adventure(conn, adventure_id, info.user)
         llm_cfg = settings_store.effective_llm_settings(conn)
         try:
             result = world_map.generate_location(
@@ -114,9 +134,11 @@ def post_generate_location(adventure_id: str, body: LocationGenerateRequest,
 @router.post("/adventures/{adventure_id}/map/locations/{card_id}/image")
 def post_location_image(adventure_id: str, card_id: str,
                         body: LocationImageRequest,
-                        transport: Any = Depends(get_http_transport)) -> dict:
+                        transport: Any = Depends(get_http_transport),
+                        info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
-        adventure = db.get_adventure(conn, adventure_id)
+        # Só quem participa da aventura vê o mapa ou mexe nele.
+        adventure = _visible_adventure(conn, adventure_id, info.user)
         card = db.get_card(conn, adventure_id, card_id)
         if not adventure or not card or (card.get("type") or "") != "location":
             raise GameError.not_found("location not found")

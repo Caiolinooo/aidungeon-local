@@ -100,6 +100,8 @@ def normalize_power(raw: dict) -> dict:
         "kinds": [k for k in _list(raw.get("kinds")) if k in _KINDS] or ["any"],
         "min_level": max(1, min(100, _int(raw.get("min_level"), 1))),
     }
+    if _text(raw.get("damage_type"), 40):
+        power["damage_type"] = _text(raw.get("damage_type"), 40)
     for key in ("damage", "heal"):
         expr = raw.get(key)
         if isinstance(expr, str) and expr.strip():
@@ -193,6 +195,9 @@ def choose(sim: dict, actor: dict, pack: dict | None, name: str) -> str:
         raise _qerr("trait_not_found", f"traço desconhecido: {name}")
     if any(fold(row) == fold(trait["name"]) for row in chosen(actor)):
         raise _qerr("trait_taken", f"{trait['name']} já foi escolhido")
+    from app.sim import premade
+    if not actor.get("premade") and not premade.custom_allowed(sim) and premade.catalog(sim):
+        raise _qerr("premade_required", "este mundo pede escolher um personagem pronto primeiro")
     if int(actor.get("level") or 1) < trait["min_level"]:
         raise _qerr("trait_locked", f"{trait['name']} pede nível {trait['min_level']}")
     mine = actor_traits(sim, actor, pack)
@@ -241,11 +246,15 @@ def bonuses(sim: dict | None, actor: dict, pack: dict | None) -> list[dict]:
 
 def powers(sim: dict | None, actor: dict, pack: dict | None) -> list[dict]:
     """Poderes que o actor tem: dos traços e os aprendidos, com o nível pedido."""
-    table = power_catalog(sim, pack)
+    from app.sim import learning
+    table = dict(power_catalog(sim, pack))
     names: list[str] = []
     for trait in actor_traits(sim, actor, pack):
         names.extend(trait["powers"])
     names.extend(row for row in (actor.get("learned_powers") or []) if isinstance(row, str))
+    for row in learning.defs(actor):
+        table.setdefault(fold(row["name"]), row)
+        names.append(row["name"])
     level = int(actor.get("level") or 1)
     out, seen = [], set()
     for name in names:

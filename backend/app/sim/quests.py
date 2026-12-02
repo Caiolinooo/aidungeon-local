@@ -25,7 +25,7 @@ FACTS = (
 OPS = ("eq", "ne", "lt", "lte", "gt", "gte")
 EFFECT_TYPES = (
     "quest", "story", "flag", "event_start", "quest_add", "arc_reveal", "arc_status", "faction",
-    "xp", "item", "resource", "party_add", "party_remove", "end_game",
+    "xp", "item", "resource", "party_add", "party_remove", "end_game", "realm_reveal",
 )
 # Fatos cujo valor é texto (status, faixa de desfecho) e não número.
 _TEXT_FACTS = ("outcome", "quest", "event", "arc")
@@ -430,6 +430,11 @@ def _world_effect(kind: str, raw: dict) -> dict:
         if kind == "party_add" and raw.get("band") in ("weak", "normal", "tough"):
             effect["band"] = raw["band"]
         return effect
+    if kind == "realm_reveal":
+        name = _text(raw.get("name") or "", 80, "reino")
+        if not name:
+            raise QuestError("invalid_trigger", "realm_reveal precisa do nome do reino")
+        return {"type": kind, "name": name}
     if kind == "end_game":
         result = raw.get("result") or "end"
         if result not in ("win", "lose", "end"):

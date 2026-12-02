@@ -25,3 +25,12 @@ export const removeCompanion = (id, key) =>
 
 export const setEnding = (id, body) =>
   request(`${base(id)}/ending`, { method: 'POST', body })
+
+export const choosePremade = (id, name) =>
+  request(`${base(id)}/actor/premade`, { method: 'POST', body: { name } })
+
+export const forgetPower = (id, name) =>
+  request(`${base(id)}/actor/powers/${encodeURIComponent(name)}`, { method: 'DELETE' })
+
+export const setArea = (id, name) =>
+  request(`/adventures/${id}/map/area`, { method: 'POST', body: { name } })

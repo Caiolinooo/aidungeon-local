@@ -247,6 +247,13 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
                     {(itemInfo[row.name]?.bonuses || []).length > 0 && (
                       <span className="text-muted"> ({itemInfo[row.name].bonuses.map(bonusLabel).join(', ')})</span>
                     )}
+                    {itemInfo[row.name]?.tier && <span className="text-warn-200"> · {itemInfo[row.name].tier}</span>}
+                    {itemInfo[row.name]?.value != null && (
+                      <span className="text-muted"> · vale {itemInfo[row.name].value}</span>
+                    )}
+                    {itemInfo[row.name]?.damage_type && (
+                      <span className="text-muted"> · dano {itemInfo[row.name].damage_type}</span>
+                    )}
                   </span>
                   <span className="flex items-center gap-2">
                     {itemInfo[row.name]?.slot && (

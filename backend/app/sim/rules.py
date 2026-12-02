@@ -17,7 +17,7 @@ _D100_FROM = {
     "for": "str", "con": "con", "des": "dex", "int": "int",
     "pod": "wis", "app": "cha", "edu": "int",
 }
-_KINDS_WITHOUT_PACK = ("buy", "take", "use_item", "equip", "none")
+_KINDS_WITHOUT_PACK = ("buy", "sell", "take", "use_item", "equip", "none")
 
 
 @dataclass
@@ -121,7 +121,9 @@ def resolve(state: dict, pack: dict | None, intent: dict, actor_key_: str,
     elif kind == "equip":
         _equip(out, state, actor, pack, intent)
     elif kind == "buy":
-        _buy(out, actor, intent)
+        _buy(out, actor, intent, state, pack)
+    elif kind == "sell":
+        _sell(out, actor, intent, state, pack)
     elif kind == "take":
         _take(out, actor, intent)
     elif kind == "rest":
@@ -217,7 +219,7 @@ def _skill_d20(out: Resolution, actor: dict, pack: dict, intent: dict,
     tier = outcomes.d20_skill(die, total - target)
     label = outcomes.label(tier)
     skill = (intent.get("skill") or "").strip() or ability
-    short = _ABILITY_SHORT.get(ability, ability.upper())
+    short = world.attribute_short(state, ability) or _ABILITY_SHORT.get(ability, ability.upper())
     net = modifier + prof - int(penalty or 0)
     dice_txt = str(die) if len(rolls) == 1 else "/".join(str(n) for n in rolls)
     net_txt = "" if net == 0 else f" {_signed(net)}"
@@ -290,7 +292,7 @@ def _attack(out: Resolution, state: dict, actor: dict, pack: dict | None,
     if actor.get("down"):
         out.refusal = "Seu personagem está caído e não pode atacar."
         return
-    foe = _find_or_create_foe(state, pack, intent, cards)
+    foe = _find_or_create_foe(state, pack, intent, cards, rng)
     if foe.get("dead"):
         out.refusal = f"{foe.get('name') or 'O alvo'} já está morto."
         return
@@ -303,13 +305,20 @@ def _attack(out: Resolution, state: dict, actor: dict, pack: dict | None,
         combat.engage(state, foe)
     if not hit:
         return
-    damage = _weapon_damage(actor, weapon, pack, crit, rng)
+    from app.sim import creatures
+    damage, note = creatures.apply_damage(
+        state, foe, _weapon_damage(actor, weapon, pack, crit, rng), creatures.damage_type(weapon),
+    )
     if power and power.get("damage"):
-        damage += max(0, dice.roll(power["damage"], rng).total)
+        extra, extra_note = creatures.apply_damage(
+            state, foe, max(0, dice.roll(power["damage"], rng).total), creatures.damage_type(power),
+        )
+        damage += extra
+        note += extra_note
     before = int(foe.get("hp") or 0)
     foe["hp"] = before - damage
     _change(out, foe.get("name") or "Inimigo", "PV", before, max(0, int(foe["hp"])))
-    _step(out, "damage", f"Dano {damage}. {foe.get('name')} PV {before}→{max(0, int(foe['hp']))}.")
+    _step(out, "damage", f"Dano {damage}{note}. {foe.get('name')} PV {before}→{max(0, int(foe['hp']))}.")
     if int(foe["hp"]) <= 0:
         foe["hp"] = 0
         foe["dead"] = True
@@ -383,7 +392,7 @@ def _pick_weapon(state: dict, actor: dict, pack: dict, text: str) -> dict:
     if text.strip():
         item = gear.lookup(state, pack, text)
         if item and item.get("dice"):
-            spec = {key: item[key] for key in ("dice", "ability", "skill") if item.get(key)}
+            spec = {key: item[key] for key in ("dice", "ability", "skill", "damage_type") if item.get(key)}
             spec.setdefault("ability", "str")
             spec["_name"] = item["name"]
             return spec
@@ -411,7 +420,7 @@ def _weapon(pack: dict, text: str) -> dict:
     return data
 
 
-def _find_or_create_foe(state: dict, pack: dict, intent: dict, cards: list[dict]) -> dict:
+def _find_or_create_foe(state: dict, pack: dict, intent: dict, cards: list[dict], rng=None) -> dict:
     target = (intent.get("target") or "").strip()
     slug = re.sub(r"\s+", "-", fold(target) or "inimigo") or "inimigo"
     foes = state.setdefault("foes", {})
@@ -440,6 +449,16 @@ def _find_or_create_foe(state: dict, pack: dict, intent: dict, cards: list[dict]
         "card_id": card.get("id") if card else None,
         "dead": False,
     }
+    from app.sim import creatures, rng as sim_rng
+    # Tipo: a ficha do card ou o encontro do mundo mandam; o palpite tirado da
+    # frase do jogador só vale como último recurso e nunca encolhe a vida.
+    sheet_type = creatures.card_type(card)
+    kind = creatures.find_type(state, sheet_type or intent.get("creature") or "")
+    if kind and not sheet_type and not intent.get("_world"):
+        kind = {**kind, "hp_mult": max(1.0, kind["hp_mult"])}
+    level = creatures.level_for(state, card, rng or sim_rng.gameplay_rng(state))
+    if kind or level > 1:
+        creatures.scale(foe, level, kind)
     foes[slug] = foe
     _prune_foes(foes)
     return foe
@@ -560,13 +579,19 @@ def _equip(out: Resolution, state: dict, actor: dict, pack: dict | None, intent:
         out.refusal = exc.message
 
 
-def _buy(out: Resolution, actor: dict, intent: dict) -> None:
+def _buy(out: Resolution, actor: dict, intent: dict, state: dict | None = None,
+         pack: dict | None = None) -> None:
     item = (intent.get("item") or "").strip()
     if not item:
         return
     resources = actor.setdefault("resources", {"gold": 0, "san": None})
     have = int(resources.get("gold") or 0)
-    cost = int(intent.get("gold") or 0)
+    # Item do catálogo com valor: o preço é o do catálogo, não o palpite do modelo.
+    known = gear.lookup(state, pack, item) if state is not None else None
+    if known and known.get("value") is not None:
+        item, cost = known["name"], int(known["value"])
+    else:
+        cost = int(intent.get("gold") or 0)
     if cost > have:
         out.refusal = f"Ouro insuficiente: precisa de {cost}, tem {have}."
         return
@@ -574,6 +599,40 @@ def _buy(out: Resolution, actor: dict, intent: dict) -> None:
     _change(out, actor.get("name") or "Jogador", "Ouro", have, resources["gold"])
     _add_item(actor, item, 1)
     _step(out, "buy", f"Compra {item} por {cost}. Ouro {have}→{resources['gold']}.")
+
+
+def _sell(out: Resolution, actor: dict, intent: dict, state: dict, pack: dict | None) -> None:
+    """Vende uma unidade do inventário. Valor do catálogo × `item_settings.sell_ratio`
+    (padrão 0,5). Item fora do catálogo vale o preço pedido até `sell_cap`
+    (padrão 5): pegar algo de graça e vender não pode virar fonte de ouro."""
+    name = (intent.get("item") or "").strip()
+    if not name:
+        return
+    row = _find_item(actor.get("inventory") or [], name)
+    if row is None:
+        out.refusal = f"Você não tem {name} para vender."
+        return
+    cfg = world.section(state, "item_settings")
+    cfg = cfg if isinstance(cfg, dict) else {}
+    ratio = cfg.get("sell_ratio", 0.5)
+    ratio = float(ratio) if isinstance(ratio, (int, float)) and not isinstance(ratio, bool) else 0.5
+    cap = cfg.get("sell_cap", 5)
+    cap = max(0, int(cap)) if isinstance(cap, int) and not isinstance(cap, bool) else 5
+    # Só o nome exato do catálogo: "espada quebrada" não vale o preço de "espada".
+    known = gear.catalog(state, pack).get(fold(row.get("name") or ""))
+    if known and known.get("value") is not None:
+        price = int(int(known["value"]) * max(0.0, min(1.0, ratio)))
+    else:
+        price = max(0, min(cap, int(intent.get("gold") or 0)))
+    if int(row.get("qty") or 1) <= 1:
+        row.pop("equipped", None)
+    _consume(actor, row)
+    gear.refresh(state, actor, pack)
+    resources = actor.setdefault("resources", {"gold": 0, "san": None})
+    have = int(resources.get("gold") or 0)
+    resources["gold"] = have + price
+    _change(out, actor.get("name") or "Jogador", "Ouro", have, resources["gold"])
+    _step(out, "sell", f"Vende {row.get('name')} por {price}. Ouro {have}→{resources['gold']}.")
 
 
 def _take(out: Resolution, actor: dict, intent: dict) -> None:

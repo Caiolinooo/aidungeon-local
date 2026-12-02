@@ -75,6 +75,14 @@ def _actor_line(actor: dict, currency: str, sim: dict | None = None, pack: dict 
     if extra:
         bits.append(extra)
     line = f"{name}: " + ", ".join(bits) + "."
+    from app.sim import world
+    names = world.attribute_names(sim)
+    abilities = actor.get("abilities") if isinstance(actor.get("abilities"), dict) else {}
+    if names and abilities:
+        line += " Atributos: " + ", ".join(
+            f"{(names.get(key) or {}).get('name') or key.upper()} {value}"
+            for key, value in abilities.items()
+        ) + "."
     inventory = actor.get("inventory") if isinstance(actor.get("inventory"), list) else []
     if inventory:
         items = ", ".join(
@@ -119,6 +127,10 @@ def render_block(adventure: dict, conn, actions: list[dict]) -> str:
         fighting = [foe.get("name") for _key, foe in combat.active_foes(state)]
         if fighting:
             lines.append("Em combate agora: " + ", ".join(str(name) for name in fighting) + ".")
+        from app.sim import creatures
+        kinds = creatures.narrator_line(state)
+        if kinds:
+            lines.append(kinds)
     from app.sim import party
     group = party.narrator_line(state)
     if group:
@@ -137,11 +149,11 @@ def render_block(adventure: dict, conn, actions: list[dict]) -> str:
 
 def render_world(adventure: dict) -> str:
     """Arcos, eventos, facções e modo para o <lore>. Vazio sem mundo."""
-    from app.sim import gear, society, story, world
+    from app.sim import gear, realms, society, story, world
     loaded = load(adventure)
     parts = [
         world.narrator_block(loaded), story.world_block(loaded), society.factions_block(loaded),
-        gear.narrator_block(loaded),
+        gear.narrator_block(loaded), realms.narrator_line(loaded),
     ]
     return "\n".join(part for part in parts if part)
 

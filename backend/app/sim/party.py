@@ -78,6 +78,43 @@ def leave(sim: dict, ident: str) -> str:
     return f"{row.get('name')} deixou o grupo."
 
 
+def apply_moves(adventure_id: str, moves: list[dict], source_action_id: int | None = None) -> list[str]:
+    """Entradas e saídas que a crônica leu na história. Roda depois do commit
+    dela, sob o lock da aventura, só quando o motor está ligado."""
+    from app import canon, db, events, game_engine
+    from app.sim import engine, packs, quests, state
+    notes: list[str] = []
+    with game_engine.appending(adventure_id) as conn:
+        # O turno foi desfeito entre a crônica e aqui: nada a fazer.
+        if source_action_id and canon.chronicle_gate(conn, adventure_id, source_action_id) == "stale":
+            return []
+        adventure = db.get_adventure(conn, adventure_id) or {}
+        sim = state.load(adventure)
+        life_on = isinstance(sim.get("life"), dict) and sim["life"].get("enabled")
+        if not (sim.get("pack") or life_on or sim.get("party")):
+            return []
+        pack = packs.load_pack(sim["pack"]) if sim.get("pack") else None
+        for move in moves[:4]:
+            card_id = str(move.get("card_id") or "")
+            name = move.get("name") or ""
+            try:
+                if move.get("move") == "joins":
+                    note = join(sim, pack, card_id=card_id, name=name)
+                elif find(sim, card_id) or find(sim, name):
+                    note = leave(sim, card_id if find(sim, card_id) else name)
+                else:
+                    note = ""
+            except quests.QuestError:
+                note = ""
+            if note:
+                notes.append(note)
+        if notes:
+            db.set_sim_state(conn, adventure_id, sim)
+            engine.touch_after(conn, adventure_id, sim, ("party",))
+            events.record(conn, adventure_id, "party_changed", {"notes": notes})
+    return notes
+
+
 def card_ids(sim: dict) -> set[str]:
     return {str(row.get("card_id")) for row in members(sim).values() if isinstance(row, dict) and row.get("card_id")}
 
@@ -111,11 +148,15 @@ def act(out, sim: dict, actor: dict, pack: dict, rng) -> None:
         out.steps.append({"label": "ally", "text": text})
         if not hit:
             continue
-        damage = max(1, dice.roll(str(member.get("dmg") or "1d4"), rng).total)
+        from app.sim import creatures
+        damage, note = creatures.apply_damage(
+            sim, foe, max(1, dice.roll(str(member.get("dmg") or "1d4"), rng).total),
+            creatures.damage_type(member),
+        )
         before = int(foe.get("hp") or 0)
         foe["hp"] = max(0, before - damage)
         out.changes.append({"who": foe.get("name") or "Inimigo", "what": "PV", "from": before, "to": foe["hp"]})
-        out.steps.append({"label": "ally-damage", "text": f"Dano {damage}. {foe.get('name')} PV {before}→{foe['hp']}."})
+        out.steps.append({"label": "ally-damage", "text": f"Dano {damage}{note}. {foe.get('name')} PV {before}→{foe['hp']}."})
         if foe["hp"] <= 0:
             foe["dead"] = True
             rules._on_kill(out, actor, pack, foe, rng, sim)

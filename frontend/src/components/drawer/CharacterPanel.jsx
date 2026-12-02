@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import {
-  addCompanion, chooseTrait, dropTrait, removeCompanion, setEnding, spendAttribute,
+  addCompanion, choosePremade, chooseTrait, dropTrait, forgetPower, removeCompanion, setEnding, spendAttribute,
 } from '../../api/character.js'
 
 const INPUT = 'rounded-lg border border-subtle bg-surface px-2 py-1 text-xs outline-none focus:border-accent-pri'
@@ -18,6 +18,10 @@ function Bar({ value, max, color }) {
       <div className="h-full bg-accent-pri" style={{ width: `${pct}%`, ...(color ? { background: color } : {}) }} />
     </div>
   )
+}
+
+function abilityLabel(view, key) {
+  return view?.attribute_names?.[key]?.short || ABILITY_LABEL[key] || key.toUpperCase()
 }
 
 function bonusLabel(bonus) {
@@ -70,7 +74,7 @@ function Progress({ adventureId, view, actor, busy, onRun }) {
               <button key={key} type="button" disabled={busy}
                 className="rounded-full border border-subtle px-2 py-0.5 text-[11px] hover:bg-elevated disabled:opacity-40"
                 onClick={() => onRun(() => spendAttribute(adventureId, key))}>
-                {ABILITY_LABEL[key] || key.toUpperCase()} {actor.abilities[key]} +
+                {abilityLabel(view, key)} {actor.abilities[key]} +
               </button>
             ))}
           </div>
@@ -165,7 +169,47 @@ function Traits({ adventureId, view, busy, onRun }) {
   )
 }
 
-function Powers({ view }) {
+function Premade({ adventureId, view, busy, onRun }) {
+  const data = view?.premade
+  const [pick, setPick] = useState('')
+  if (!data || !(data.options || []).length) return null
+  if (data.chosen) {
+    return <div className="text-[11px] text-muted">Personagem pronto: <span className="text-primary">{data.chosen}</span></div>
+  }
+  if (!data.can_choose) return null
+  const detail = data.options.find((row) => row.name === pick)
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="text-[11px] text-muted">
+        {data.custom_allowed ? 'Começar com um personagem pronto (opcional)' : 'Escolha seu personagem'}
+      </div>
+      <div className="flex gap-1">
+        <select value={pick} onChange={(e) => setPick(e.target.value)} className={`${INPUT} min-w-0 flex-1`}>
+          <option value="">Personagens prontos…</option>
+          {data.options.map((row) => (
+            <option key={row.name} value={row.name}>{row.name}</option>
+          ))}
+        </select>
+        <button type="button" disabled={busy || !pick} className={BUTTON}
+          onClick={() => onRun(() => choosePremade(adventureId, pick))}>
+          Usar
+        </button>
+      </div>
+      {detail && (
+        <p className="text-[11px] text-muted">
+          {detail.description}
+          {detail.backstory && ` ${detail.backstory}`}
+          {detail.traits?.length > 0 && ` Traços: ${detail.traits.join(', ')}.`}
+          {Object.keys(detail.attributes || {}).length > 0 &&
+            ` Atributos: ${Object.entries(detail.attributes).map(([k, v]) => `${abilityLabel(view, k)} ${v}`).join(', ')}.`}
+          {detail.items?.length > 0 && ` Itens: ${detail.items.map((item) => item.name).join(', ')}.`}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function Powers({ adventureId, view, busy, onRun }) {
   const rows = view?.traits?.powers || []
   if (!rows.length) return null
   return (
@@ -175,7 +219,10 @@ function Powers({ view }) {
         {rows.map((power) => (
           <li key={power.name} className="rounded-lg bg-elevated p-2">
             <div className="flex justify-between">
-              <span className="font-semibold">{power.name}</span>
+              <span className="font-semibold">
+                {power.name}
+                {power.learned && <span className="font-normal text-[11px] text-info"> · aprendido</span>}
+              </span>
               <span className={power.ready_in ? 'text-[11px] text-muted' : 'text-[11px] text-info'}>
                 {power.ready_in ? `recarrega em ${power.ready_in}` : 'pronto'}
               </span>
@@ -188,8 +235,15 @@ function Powers({ view }) {
                 power.heal ? `cura ${power.heal}` : '',
                 power.cooldown ? `recarga ${power.cooldown} turnos` : '',
                 power.cost ? `custa ${power.cost.amount} de ${power.cost.resource}` : '',
+                power.damage_type ? `dano ${power.damage_type}` : '',
               ].filter(Boolean).join(' · ')}
             </div>
+            {power.learned && (
+              <button type="button" disabled={busy} className={LINK}
+                onClick={() => onRun(() => forgetPower(adventureId, power.name))}>
+                esquecer
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -280,17 +334,26 @@ function EndControls({ adventureId, view, busy, onRun }) {
 
 export default function CharacterPanel({ adventureId, view, busy, onRun }) {
   const actor = view?.actor
-  if (!actor) return null
+  if (!actor) {
+    // Sem personagem ainda (nenhum turno): só a escolha de um pronto, se o mundo tiver.
+    if (!(view?.pack || view?.life?.enabled) || !view?.premade?.can_choose) return null
+    return (
+      <section className="flex flex-col gap-3 rounded-xl border border-subtle p-3">
+        <Premade adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
+      </section>
+    )
+  }
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-subtle p-3">
+      <Premade adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
       <Progress adventureId={adventureId} view={view} actor={actor} busy={busy} onRun={onRun} />
       <Resources view={view} />
       <Traits adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
-      <Powers view={view} />
+      <Powers adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
       <Party adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
       <EndControls adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
     </section>
   )
 }
 
-export { bonusLabel }
+export { abilityLabel, bonusLabel }

@@ -10,7 +10,8 @@ from app.sim import outcomes, quests, society, state as sim_state, story
 log = logging.getLogger("app.sim.triggers")
 
 # Chaves que um gatilho pode mudar; voltam ao que eram se um efeito falha.
-_TOUCHED = ("quests", "flags", "story_queue", "events", "arcs", "factions", "actors", "party", "ended")
+_TOUCHED = ("quests", "flags", "story_queue", "events", "arcs", "factions", "actors", "party", "ended",
+            "realms_known")
 
 _OPS = {
     "eq": lambda left, right: left == right,
@@ -351,6 +352,9 @@ def apply_effect(sim: dict, effect: dict, actor_key: str = "") -> str:
         from app.sim import party
         ident = effect.get("card_id") or effect.get("name") or ""
         return party.leave(sim, ident) if party.find(sim, ident) else ""
+    if kind == "realm_reveal":
+        from app.sim import realms
+        return realms.reveal(sim, effect.get("name") or "")
     if kind == "end_game":
         from app.sim import ending
         return ending.finish(sim, effect.get("result") or "end", effect.get("text") or "")

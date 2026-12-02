@@ -236,7 +236,7 @@ def _view(adventure: dict, user: str, conn=None) -> dict:
 
 
 def _character_view(sim: dict, actor: dict | None) -> dict:
-    from app.sim import party as party_mod
+    from app.sim import party as party_mod, premade, realms
     pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
     return {
         "progress": progress.view(sim, actor, pack),
@@ -247,6 +247,9 @@ def _character_view(sim: dict, actor: dict | None) -> dict:
         "traits": traits.public(sim, actor, pack),
         "party": party_mod.public(sim),
         "ended": ending.ended(sim),
+        "premade": premade.public(sim, actor),
+        "attribute_names": world.attribute_names(sim),
+        "realms": realms.public(sim),
     }
 
 
@@ -350,6 +353,27 @@ def delete_trait(adventure_id: str, name: str,
         _managed_adventure(conn, adventure_id, info.user)
     return _mutate_actor(adventure_id, info.user,
                          lambda sim, actor, pack: traits.drop(sim, actor, pack, name))
+
+
+@router.post("/{adventure_id}/sim/actor/premade")
+def post_premade(adventure_id: str, body: NameBody,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    from app.sim import premade
+    return _mutate_actor(adventure_id, info.user,
+                         lambda sim, actor, pack: premade.choose(sim, actor, pack, body.name))
+
+
+@router.delete("/{adventure_id}/sim/actor/powers/{name}")
+def delete_learned_power(adventure_id: str, name: str,
+                         info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    from app.sim import learning
+
+    # Cada jogador esquece os próprios poderes aprendidos.
+    def forget(sim, actor, pack):
+        if not learning.forget(actor, name):
+            raise quests.QuestError("power_not_found", f"{name} não é um poder aprendido")
+        return f"{name} esquecido."
+    return _mutate_actor(adventure_id, info.user, forget)
 
 
 def _factions_view(sim: dict) -> list[dict]:
@@ -693,6 +717,8 @@ def _raise_quest(exc: quests.QuestError) -> None:
         "item_not_found": 404, "trait_not_found": 404, "no_points": 409, "trait_taken": 409,
         "trait_locked": 409, "trait_excluded": 409, "attribute_cap": 409, "not_equippable": 409,
         "party_not_found": 404, "party_full": 409, "invalid_end": 422,
+        "premade_not_found": 404, "premade_locked": 409, "premade_required": 409,
+        "power_not_found": 404, "area_not_found": 404, "realm_not_found": 404,
     }.get(exc.code, 422)
     raise GameError(status, exc.code, exc.message) from exc
 

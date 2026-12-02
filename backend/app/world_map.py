@@ -352,6 +352,11 @@ def travel(conn, adventure_id: str, to_card_id: str, user: str = "") -> dict:
     options = links_for(conn, adventure_id, current["id"], include_undiscovered=True)
     if not any(item["to_card_id"] == to_card_id for item in options):
         raise ValueError("location_not_connected")
+    from app.sim import realms, state as sim_state
+    target = db.get_card(conn, adventure_id, to_card_id)
+    sim = sim_state.load(db.get_adventure(conn, adventure_id) or {})
+    if target and not realms.known(sim, location_hierarchy(target).get("world") or ""):
+        raise ValueError("realm_unknown")
     reveal_location(conn, adventure_id, to_card_id)
     destination = set_current_location(conn, adventure_id, to_card_id)
     from app.sim import travel as sim_travel
@@ -384,17 +389,22 @@ def map_payload(conn, adventure_id: str, *, viewer: str | None = None) -> dict:
         include_unlinked=_viewer_sees_unlinked(adventure, viewer),
     )
     revealed_cards = [card for card in cards if card["id"] in revealed]
+    from app.sim import realms, state as sim_state
+    sim = sim_state.load(adventure)
     nodes = []
     for card in revealed_cards:
         image = latest_location_image(conn, adventure_id, card["id"])
+        place = location_hierarchy(card)
         nodes.append({
+            "areas": realms.areas_of(card),
+            "locked": not realms.known(sim, place.get("world") or ""),
             "id": card["id"],
             "title": card.get("title") or "",
             "entry": card.get("entry") or "",
             "current": bool(current_id and current_id == card["id"]),
             "image": image,
             "links": _public_links(conn, adventure_id, card["id"], revealed),
-            "hierarchy": location_hierarchy(card),
+            "hierarchy": place,
         })
     player = db.player_character(conn, adventure_id, adventure.get("owner") or "")
     from app import progression
@@ -414,7 +424,24 @@ def map_payload(conn, adventure_id: str, *, viewer: str | None = None) -> dict:
         "journal": visible_journal(conn, adventure_id, viewer=viewer),
         "progression": progression.progression_of(sheet),
         "npc_relations": progression.relationship_context(revealed_cards),
+        "area": (realms.current_area(sim, current_id) or {}).get("name") or "",
+        "realms": realms.public(sim),
     }
+
+
+def set_area(conn, adventure_id: str, name: str) -> dict:
+    """Muda a área dentro do local atual (sim_state). Só dentro de `appending`."""
+    from app.sim import realms, state as sim_state
+    current = current_location(conn, adventure_id)
+    if current is None:
+        raise ValueError("no_current_location")
+    sim = sim_state.load(db.get_adventure(conn, adventure_id) or {})
+    place = location_hierarchy(current)
+    sim["here"] = {"card_id": current["id"], "title": current.get("title") or "",
+                   "region": place.get("region") or "", "realm": place.get("world") or ""}
+    note = realms.set_area(sim, current, name)
+    db.set_sim_state(conn, adventure_id, sim)
+    return {"note": note, "area": (sim.get("area") or {}).get("name") or ""}
 
 
 def add_journal(conn, adventure_id: str, *, kind: str, title: str, text: str,

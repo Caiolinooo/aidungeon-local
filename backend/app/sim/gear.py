@@ -70,7 +70,7 @@ def normalize_item(raw: dict) -> dict:
         value = raw.get(key)
         if isinstance(value, str) and value.strip():
             item[key] = " ".join(value.split())[:limit] if key != "text" else value.strip()[:limit]
-    for key in ("dice", "ability", "skill", "heal"):
+    for key in ("dice", "ability", "skill", "heal", "damage_type"):
         value = raw.get(key)
         if isinstance(value, str) and value.strip():
             item[key] = value.strip()[:40]
@@ -196,7 +196,7 @@ def equipped_weapon(sim: dict | None, actor: dict, pack: dict | None) -> dict | 
     for row in equipped(actor):
         item = lookup(sim, pack, row.get("name") or "")
         if item and item.get("dice") and fold(item.get("category") or "") in ("weapon", "arma"):
-            spec = {key: item[key] for key in ("dice", "ability", "skill") if item.get(key)}
+            spec = {key: item[key] for key in ("dice", "ability", "skill", "damage_type") if item.get(key)}
             spec.setdefault("ability", "str")
             spec["_name"] = row.get("name") or item["name"]
             return spec
@@ -410,5 +410,8 @@ def public_items(sim: dict | None, actor: dict | None, pack: dict | None) -> lis
             "description": item.get("description") or "",
             "text": item.get("text") or "",
             "dice": item.get("dice") or "",
+            "tier": item.get("tier") or "",
+            "value": item.get("value"),
+            "damage_type": item.get("damage_type") or "",
         })
     return out

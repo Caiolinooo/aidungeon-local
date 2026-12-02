@@ -42,6 +42,7 @@ Read the recent passage and the existing cards. Return STRICT JSON only:
       "personality": "traits actually shown, empty if unknown",
       "look_changed": false,
       "real": false,
+      "party": "joins, leaves, or empty",
       "stat_delta": {"str": 0, "dex": 0, "con": 0, "int": 0, "wis": 0, "cha": 0}
     }
   ],
@@ -92,6 +93,9 @@ Rules:
 - A death, a relative's death, a wound, a new title, allegiance, or a decision that changes their life is a fact and must be recorded.
 - stat_delta is an integer from -2 to 2 and only for a clear consequence in the passage (a wound, training, a hard choice). Otherwise every value is 0.
 - facts are short and new. Do not repeat a fact already on the card.
+- party is "joins" only when the canon passage shows this character agreeing to travel or fight
+  alongside the protagonist from now on; "leaves" only when they clearly part ways or stop
+  following. A request, an offer or a plan is not enough. Otherwise "".
 - real is true only when the passage treats them as a living public figure who is themselves, never for a fictional character.
 - If nobody qualifies, return empty arrays.
 - bodies is the ONLY authority on injuries, pain and expression. Read the canon
@@ -614,6 +618,7 @@ def apply_chronicle(conn, adventure_id: str, payload: dict, plot: str, *,
 
     characters = [card for card in all_cards if card.get("type") == "character"]
     items = payload.get("characters")
+    party_moves: list[dict] = []
     if isinstance(items, list):
         for item in items[:8]:
             kind = apply_character(conn, adventure_id, characters, item, protagonists)
@@ -621,6 +626,9 @@ def apply_chronicle(conn, adventure_id: str, payload: dict, plot: str, *,
                 created += 1
             elif kind == "updated":
                 updated += 1
+            move = _party_move(characters, item) if kind else None
+            if move:
+                party_moves.append(move)
 
     for type_, key in _WORLD_KEYS:
         pool = [card for card in all_cards if card.get("type") == type_]
@@ -646,7 +654,21 @@ def apply_chronicle(conn, adventure_id: str, payload: dict, plot: str, *,
         db.update_adventure_memory(conn, adventure_id, plot_essentials=incoming)
     if source_action_id and db.get_action(conn, int(source_action_id)) is not None:
         db.merge_action_rules(conn, int(source_action_id), {"chronicle_applied": True})
-    return {"created": created, "updated": updated, "bodies": body_count}
+    result = {"created": created, "updated": updated, "bodies": body_count}
+    if party_moves:
+        result["party"] = party_moves
+    return result
+
+
+def _party_move(cards: list[dict], item: dict) -> dict | None:
+    """joins/leaves do passe, ligado ao card (já criado ou atualizado)."""
+    move = str((item or {}).get("party") or "").strip().lower()
+    if move not in ("joins", "leaves"):
+        return None
+    card = _match_card(cards, item)
+    if card is None or card.get("player_username"):
+        return None
+    return {"card_id": str(card.get("id") or ""), "name": card.get("title") or item.get("name") or "", "move": move}
 
 
 def _turn_has_entity_signal(recent_text: str, cards: list[dict], plot: str) -> bool:
@@ -839,6 +861,12 @@ def update_from_turn(adventure_id: str, transport: Any = None) -> dict:
                 turn_seq=(latest or {}).get("seq"),
                 idempotency_key=f"chronicle:{source_action_id}:ui",
             )
+    if result.get("party"):
+        try:
+            from app.sim import party as sim_party
+            sim_party.apply_moves(adventure_id, result["party"], source_action_id)
+        except Exception:
+            log.warning("npc_chronicle: grupo não atualizado", exc_info=True)
     log.info("npc_chronicle: aventura %s → %s", adventure_id, result)
     return result
 
