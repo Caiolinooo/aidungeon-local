@@ -105,8 +105,12 @@ def render_block(adventure: dict, conn, actions: list[dict]) -> str:
     foes = state.get("foes") if isinstance(state.get("foes"), dict) else {}
     alive = [foe for foe in foes.values() if isinstance(foe, dict) and not foe.get("dead")]
     if alive:
-        bits = ", ".join(f"{foe.get('name')} {foe.get('hp')}/{foe.get('hp_max')} PV" for foe in alive)
+        from app.sim import combat
+        bits = ", ".join(combat.foe_label(foe) for foe in alive)
         lines.append(f"Inimigos: {bits}.")
+        fighting = [foe.get("name") for _key, foe in combat.active_foes(state)]
+        if fighting:
+            lines.append("Em combate agora: " + ", ".join(str(name) for name in fighting) + ".")
     if life_on:
         from app import db, npc_bonds
         from app.sim import life as life_mod

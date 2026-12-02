@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import { useToast } from '../Toast.jsx'
 import QuestPanel from './QuestPanel.jsx'
+import { setSimOptions } from '../../api/quests.js'
 import WorldPanel from './WorldPanel.jsx'
 
 const PACKS = [
@@ -154,6 +155,23 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
         />
         Modo Vida
       </label>
+
+      {view?.owner && view?.pack && (
+        <label className="flex items-start gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={!!view?.options?.npc_tactics_llm}
+            disabled={busy}
+            onChange={(e) => run(() => setSimOptions(id, { npc_tactics_llm: e.target.checked }))}
+          />
+          <span>
+            Inimigos escolhem táticas com a IA
+            <span className="block text-[11px] text-muted">
+              Lutas mais variadas (fugir, recuar, truques), mas cada turno de combate fica alguns segundos mais lento.
+            </span>
+          </span>
+        </label>
+      )}
 
       {view && (
         <QuestPanel

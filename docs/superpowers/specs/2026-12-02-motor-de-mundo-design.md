@@ -104,13 +104,13 @@ Sucesso a partir de `mixed` (objetivo alcançado com custo).
 
 ## Frente 3 — NPCs agem em combate
 
-- Um inimigo fica `engaged` quando é atacado ou quando um NPC em cena está
+- Um inimigo fica engajado por 2 turnos quando é atacado e revida (`hostile`), ou quando um NPC em cena está
   com postura `attack` (`npc_bonds.stance_of`).
-- Por turno de combate, cada inimigo engajado e vivo recebe intenções pelo
-  porte: fraco 1, normal 2, forte 2, chefe 3. A primeira é ataque.
+- Por turno de combate, cada inimigo engajado e vivo age pelo porte: fraco 1,
+  normal 1, forte 2, chefe 3 ações (1 e 1 mantêm o pack d20 equilibrado).
 - Política determinística: com PV ≤ 25 %, fraco foge, normal se rende com
   50 % de chance; chefe nunca. Dano e vida já escalados pelo modo (F5).
-- Opcional (`sim.npc_tactics_llm`, padrão desligado): uma chamada ao modelo
+- Opcional (caixa na aba Sim ou `sim.npc_tactics_llm`, padrão desligado): uma chamada ao modelo
   escolhe táticas variadas no lugar da política; falha volta à política.
 - Substitui o contra-ataque único atual.
 

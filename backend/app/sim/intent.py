@@ -28,6 +28,7 @@ Regras:
 - minutes é o tempo realista da ação, inteiro de 1 a 720.
 - Nunca invente um alvo que a ação não citou. target vazio se não houver alvo.
 - toughness só quando o ataque é contra uma criatura que ainda não está em inimigos_conhecidos.
+- hostile true quando o alvo luta de volta (inimigo, guarda, fera, rival armado); false para alvo indefeso, rendido, adormecido, treino ou objeto.
 - gold é o preço plausível em moedas quando kind é buy; 0 nos outros casos.
 - shock só para horror cósmico ou trauma; nos outros casos "none".
 - heal true só se a ação é claramente de curar.

@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from app import stats
-from app.sim import dice, outcomes
+from app.sim import combat, dice, outcomes
 from app.sim.state import fold
 
 _ABILITY_SHORT = {
@@ -115,6 +115,8 @@ def resolve(state: dict, pack: dict | None, intent: dict, actor_key_: str,
         _rest(out, actor, intent)
     if out.refusal is None:
         _sanity(out, actor, pack, intent, rng)
+        if pack is not None:
+            combat.npc_turn(out, state, actor, pack, rng, _counter)
     return out
 
 
@@ -280,9 +282,9 @@ def _attack(out: Resolution, state: dict, actor: dict, pack: dict | None,
         hit, crit = _attack_d100(out, actor, pack, intent, weapon, penalty, rng)
     else:
         hit, crit = _attack_d20(out, actor, pack, weapon, foe, penalty, intent, rng)
+    if intent.get("hostile"):
+        combat.engage(state, foe)
     if not hit:
-        if intent.get("hostile"):
-            _counter(out, actor, pack, foe, rng)
         return
     damage = _weapon_damage(actor, weapon, pack, crit, rng)
     before = int(foe.get("hp") or 0)
@@ -293,9 +295,6 @@ def _attack(out: Resolution, state: dict, actor: dict, pack: dict | None,
         foe["hp"] = 0
         foe["dead"] = True
         _on_kill(out, actor, pack, foe, rng)
-        return
-    if intent.get("hostile"):
-        _counter(out, actor, pack, foe, rng)
 
 
 def _attack_d20(out, actor, pack, weapon, foe, penalty, intent, rng) -> tuple[bool, bool]:
@@ -477,8 +476,8 @@ def _counter(out: Resolution, actor: dict, pack: dict, foe: dict, rng) -> None:
         hit = rolled <= int(foe.get("atk") or 0)
         crit = rolled == 1 and hit
         _step(out, "counter",
-              f"Contra-ataque: d100 {rolled} vs {int(foe.get('atk') or 0)} — "
-              f"{'ACERTO' if hit else 'ERRO'}")
+              f"Ataque de {foe.get('name') or 'Inimigo'}: d100 {rolled} vs "
+              f"{int(foe.get('atk') or 0)} — {'ACERTO' if hit else 'ERRO'}")
     else:
         die, _rolls = dice.roll_d20(rng, "")
         total = die + int(foe.get("atk") or 0)
@@ -489,7 +488,9 @@ def _counter(out: Resolution, actor: dict, pack: dict, foe: dict, rng) -> None:
             hit = die == 20 or total >= ac
             crit = die == 20 and hit
         label = "CRÍTICO" if crit else ("ACERTO" if hit else "ERRO")
-        _step(out, "counter", f"Contra-ataque: d20 {die} +{int(foe.get('atk') or 0)} = {total} vs CA {ac} — {label}")
+        _step(out, "counter",
+              f"Ataque de {foe.get('name') or 'Inimigo'}: d20 {die} "
+              f"+{int(foe.get('atk') or 0)} = {total} vs CA {ac} — {label}")
     if not hit:
         return
     expr = str(foe.get("dmg") or "1d4")

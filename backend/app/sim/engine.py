@@ -7,7 +7,7 @@ import logging
 import re
 
 from app import db, npc_assets
-from app.sim import intent, life, outcomes, packs, rng as sim_rng, rules, state, story, triggers
+from app.sim import combat, intent, life, outcomes, packs, rng as sim_rng, rules, state, story, triggers
 
 log = logging.getLogger("aidungeon.sim.engine")
 
@@ -30,6 +30,8 @@ def _sim_settings(cfg: dict | None) -> dict:
         "timeout_seconds": raw.get("timeout_seconds", 20),
         "min_words": int(raw.get("min_words", 3) or 3),
         "npc_colocation_chance": float(raw.get("npc_colocation_chance", 0.25) or 0),
+        # Uma chamada a mais por turno de luta: desligado por padrão.
+        "npc_tactics_llm": raw.get("npc_tactics_llm") is True,
     }
 
 
@@ -107,10 +109,23 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         classified = intent.normalize({})
     penalty = life.penalty(actor, pack) if life_on else 0
     rng = sim_rng.gameplay_rng(loaded)
+    pre_notes: list[str] = []
+    if pack:
+        recent = "\n".join((row.get("text") or "") for row in (actions or [])[-2:])
+        for name in combat.stance_aggressors(loaded, pack, cards, recent):
+            pre_notes.append(f"{name} parte para a briga.")
+        tactics = settings["npc_tactics_llm"] or loaded.get("npc_tactics_llm") is True
+        if tactics and combat.active_foes(loaded):
+            plans = combat.llm_plans(
+                loaded, recent + "\n" + text, llm_cfg, transport, settings, cancel=cancel,
+            )
+            if plans:
+                loaded["npc_plans"] = plans
     resolution = (
         rules.resolve(loaded, pack, classified, key, cards, penalty, rng)
         if mechanics else rules.Resolution()
     )
+    loaded.pop("npc_plans", None)
     if resolution.refusal:
         return {"refusal": resolution.refusal}
     extra: list[str] = []
@@ -133,6 +148,7 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
             trig_conn, adventure_id, loaded, user=user or "", cards=cards,
         )
     extra.extend(world_lines)
+    notes = pre_notes + notes
     block = rules.build_block(resolution.steps, resolution.changes, time_info, None, extra)
     payload = {
         "pack": pack_id,

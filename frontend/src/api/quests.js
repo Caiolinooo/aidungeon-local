@@ -55,3 +55,7 @@ export function setArcStatus(id, arcId, status) {
 export function deleteArc(id, arcId) {
   return request(`/adventures/${id}/sim/arcs/${arcId}`, { method: 'DELETE' })
 }
+
+export function setSimOptions(id, body) {
+  return request(`/adventures/${id}/sim/options`, { method: 'PUT', body })
+}

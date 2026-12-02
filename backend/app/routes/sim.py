@@ -67,6 +67,11 @@ class ActorBody(BaseModel):
     xp: int | None = None
 
 
+class OptionsBody(BaseModel):
+    """Opções do motor por aventura. Campo ausente fica como está."""
+    npc_tactics_llm: bool | None = None
+
+
 class RollBody(BaseModel):
     expr: str
     mode: str = ""
@@ -195,6 +200,7 @@ def _view(adventure: dict, user: str, conn=None) -> dict:
         "events": listed["events"],
         "flags": listed["flags"],
         "owner": db.is_adventure_owner(adventure, user),
+        "options": {"npc_tactics_llm": sim.get("npc_tactics_llm") is True},
     }
 
 
@@ -589,6 +595,15 @@ def post_trigger(adventure_id: str, body: QuestTriggerCreate,
 def delete_trigger(adventure_id: str, trigger_id: str,
                    info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     return _mutate_quests(adventure_id, info.user, lambda sim: quests.delete_trigger(sim, trigger_id))
+
+
+@router.put("/{adventure_id}/sim/options")
+def put_options(adventure_id: str, body: OptionsBody,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    def apply(sim: dict) -> None:
+        if body.npc_tactics_llm is not None:
+            sim["npc_tactics_llm"] = body.npc_tactics_llm
+    return _mutate_quests(adventure_id, info.user, apply)
 
 
 @router.post("/{adventure_id}/sim/events")
