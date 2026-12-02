@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import {
   adjustFaction, createArc, createEvent, createFaction, deleteArc, deleteEvent, deleteFaction,
-  revealArc, setArcStatus, startEvent,
+  revealArc, setArcStatus, setSimOptions, startEvent,
 } from '../../api/quests.js'
+import { applyAdventureWorld } from '../../api/world.js'
 
 const INPUT = 'rounded-lg border border-subtle bg-surface px-2 py-1 text-xs outline-none focus:border-accent-pri'
 const BUTTON = 'rounded-lg bg-accent-pri px-2 py-0.5 text-[11px] font-semibold text-canvas disabled:opacity-40'
@@ -142,6 +143,10 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
   const [factionName, setFactionName] = useState('')
   const [factionDescription, setFactionDescription] = useState('')
   const [factionMembers, setFactionMembers] = useState('')
+  const [worldText, setWorldText] = useState('')
+  const [worldOpen, setWorldOpen] = useState(false)
+  const [worldError, setWorldError] = useState('')
+  const modes = Array.isArray(view?.modes) ? view.modes : []
   const [arcTitle, setArcTitle] = useState('')
   const [arcTheme, setArcTheme] = useState('')
   const [arcSecrets, setArcSecrets] = useState('')
@@ -151,6 +156,23 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
   const [eventTurns, setEventTurns] = useState('3')
 
   if (!owner && arcs.length === 0 && events.length === 0 && factions.length === 0) return null
+
+  const applyWorld = () => {
+    let config
+    try {
+      config = JSON.parse(worldText || '{}')
+    } catch (err) {
+      setWorldError(`JSON inválido: ${err.message}`)
+      return
+    }
+    setWorldError('')
+    onRun(async () => {
+      const next = await applyAdventureWorld(adventureId, config)
+      setWorldText('')
+      setWorldOpen(false)
+      return next
+    })
+  }
 
   const addFaction = (e) => {
     e.preventDefault()
@@ -208,6 +230,26 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
         serem revelados. Eventos conduzem a cena por alguns turnos e podem ser disparados por gatilhos.
       </p>
 
+      {modes.length > 0 && (
+        <label className="flex flex-col gap-1 text-[11px] text-muted">
+          Modo de jogo
+          <select
+            value={view?.mode || ''}
+            disabled={busy || !owner}
+            onChange={(e) => onRun(() => setSimOptions(adventureId, { mode: e.target.value }))}
+            className={INPUT}
+          >
+            {modes.map((row) => (
+              <option key={row.id} value={row.id}>{row.name}</option>
+            ))}
+          </select>
+          {modes.find((row) => row.id === view?.mode)?.description && (
+            <span>{modes.find((row) => row.id === view?.mode).description}</span>
+          )}
+          <span>Vale para inimigos que surgirem daqui em diante.</span>
+        </label>
+      )}
+
       {factions.length === 0 && <p className="text-[11px] text-muted">Nenhuma facção.</p>}
       <ul className="flex flex-col gap-2">
         {factions.map((faction) => (
@@ -256,6 +298,28 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
           </label>
           <button type="submit" disabled={busy || !arcTitle.trim()} className={BUTTON}>Criar arco</button>
         </form>
+      )}
+
+      {owner && (
+        <div className="flex flex-col gap-2">
+          <button type="button" className="self-start text-[11px] text-info hover:underline"
+            onClick={() => setWorldOpen((v) => !v)}>
+            {worldOpen ? 'Fechar JSON de mundo' : 'Aplicar JSON de mundo a esta aventura'}
+          </button>
+          {worldOpen && (
+            <>
+              <textarea value={worldText} onChange={(e) => setWorldText(e.target.value)} rows={8}
+                spellCheck={false} placeholder="{ }" className={`${INPUT} font-mono`} />
+              <p className="text-[11px] text-muted">
+                Mesmo formato das regras do mundo no cenário. O que já existe não é duplicado.
+              </p>
+              {worldError && <p className="text-[11px] text-danger-300">{worldError}</p>}
+              <button type="button" disabled={busy || !worldText.trim()} className={BUTTON} onClick={applyWorld}>
+                Aplicar
+              </button>
+            </>
+          )}
+        </div>
       )}
 
       {owner && (

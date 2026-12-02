@@ -511,3 +511,4 @@ BEGIN
   SELECT RAISE(ABORT, 'mod_versions are immutable');
 END;
 
+ALTER TABLE scenarios ADD COLUMN world_config TEXT DEFAULT '{}';

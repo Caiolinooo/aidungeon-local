@@ -124,20 +124,33 @@ def publish(body: PublishRequest, response: Response,
     return result
 
 
+def _hide_world(result: dict, viewer: str) -> dict:
+    """O JSON de mundo tem segredos de arco: só o dono da publicação o lê.
+    Quem joga recebe o mundo instalado na aventura, sem ver o JSON."""
+    snapshot = result.get("snapshot")
+    if isinstance(snapshot, dict) and "world_config" in snapshot and result.get("owner") != viewer:
+        snapshot = dict(snapshot)
+        snapshot.pop("world_config", None)
+        snapshot["has_world"] = True
+        result = {**result, "snapshot": snapshot}
+    return result
+
+
 @router.get("/{publication_id}", response_model=PublicationDetail)
 def get_publication(publication_id: str,
                     info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
-        return publications.get_publication(conn, publication_id, viewer=info.user)
+        return _hide_world(
+            publications.get_publication(conn, publication_id, viewer=info.user), info.user)
 
 
 @router.get("/{publication_id}/versions/{version}", response_model=PublicationDetail)
 def get_publication_version(publication_id: str, version: int,
                             info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
-        return publications.get_publication(
+        return _hide_world(publications.get_publication(
             conn, publication_id, viewer=info.user, version=version,
-        )
+        ), info.user)
 
 
 @router.delete("/{publication_id}", response_model=DeleteResult)

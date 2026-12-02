@@ -2,10 +2,71 @@
 
 Única porta de configuração das frentes do motor de mundo. Cada frente lê sua
 seção com `section(sim, nome)`; o JSON do cenário fica copiado em
-`sim_state["world"]` quando a aventura nasce.
+`sim_state["world"]` quando a aventura nasce (`install`), e o conteúdo dele
+(facções, arcos, eventos, missões, gatilhos, flags) vira estado de jogo.
+
+Formato do JSON (todas as chaves opcionais):
+
+    narrator            instrução fixa do mundo ao narrador
+    summary_focus       o que o resumo da memória não pode perder
+    success_levels      {faixa: {name, prompt}} (ver outcomes.TIERS)
+    relationship_stages [{name, min}] sobre o vínculo 0–100
+    faction_stages      [{name, min}] sobre a reputação -100..100
+    skill_settings      ver society.SKILL_DEFAULTS
+    game_modes          [{id, name, description, instructions, npc_instructions, difficulty}]
+    default_mode        id do modo inicial
+    factions, arcs, events, quests, triggers   listas no formato das rotas /sim
+    flags               {nome: valor}
 """
 
 from __future__ import annotations
+
+import copy
+import re
+
+DIFFICULTY = {
+    "very easy": {"hp": 0.5, "dmg": 0.7},
+    "easy": {"hp": 0.75, "dmg": 0.85},
+    "medium": {"hp": 1.0, "dmg": 1.0},
+    "hard": {"hp": 1.25, "dmg": 1.15},
+    "very hard": {"hp": 1.5, "dmg": 1.3},
+}
+DEFAULT_MODES = (
+    {
+        "id": "padrao",
+        "name": "Padrão",
+        "description": "A aventura como o mundo foi pensado.",
+        "instructions": "",
+        "npc_instructions": "",
+        "difficulty": "medium",
+    },
+    {
+        "id": "historia",
+        "name": "História",
+        "description": "Foco em narrativa e relações; combate mais leve.",
+        "instructions": "Priorize personagens, relações e descobertas. Falhas atrasam ou "
+                        "complicam, mas raramente ferem gravemente.",
+        "npc_instructions": "Inimigos preferem ameaçar, negociar ou recuar a lutar até a morte.",
+        "difficulty": "easy",
+    },
+    {
+        "id": "brutal",
+        "name": "Brutal",
+        "description": "O mundo não perdoa.",
+        "instructions": "Recursos são escassos e erros custam caro. Não alivie consequências; "
+                        "NPCs perseguem os próprios interesses sem favorecer o jogador.",
+        "npc_instructions": "Inimigos lutam com inteligência: cercam, miram o mais fraco e não se rendem fácil.",
+        "difficulty": "hard",
+    },
+)
+_TABLE_KEYS = (
+    "narrator", "summary_focus", "success_levels", "relationship_stages", "faction_stages",
+    "skill_settings", "game_modes", "default_mode",
+)
+_CONTENT_KEYS = ("factions", "arcs", "events", "quests", "triggers", "flags")
+KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS
+MAX_CHARS = 120_000
+_ID = re.compile(r"^[a-z0-9_-]{1,40}$")
 
 
 def raw(sim: dict | None) -> dict:
@@ -16,3 +77,288 @@ def raw(sim: dict | None) -> dict:
 def section(sim: dict | None, name: str):
     """A seção crua do mundo, ou None. Quem lê aplica os próprios padrões."""
     return raw(sim).get(name)
+
+
+# --- modos de jogo ---------------------------------------------------------
+
+def modes(sim: dict | None) -> list[dict]:
+    custom = section(sim, "game_modes")
+    if isinstance(custom, list) and custom:
+        return [row for row in custom if isinstance(row, dict) and row.get("id")]
+    return [dict(row) for row in DEFAULT_MODES]
+
+
+def mode(sim: dict | None) -> dict:
+    rows = modes(sim)
+    wanted = (sim or {}).get("mode") or section(sim, "default_mode") or rows[0]["id"]
+    return next((row for row in rows if row["id"] == wanted), rows[0])
+
+
+def multipliers(sim: dict | None) -> dict:
+    return DIFFICULTY.get(mode(sim).get("difficulty") or "medium", DIFFICULTY["medium"])
+
+
+def set_mode(sim: dict, mode_id: str) -> dict:
+    from app.sim.quests import QuestError
+    row = next((row for row in modes(sim) if row["id"] == mode_id), None)
+    if row is None:
+        raise QuestError("invalid_mode", f"modo desconhecido: {mode_id}")
+    sim["mode"] = mode_id
+    return row
+
+
+def narrator_block(sim: dict | None) -> str:
+    """Modo de jogo e instrução fixa do mundo, para o <lore>."""
+    lines = []
+    current = mode(sim)
+    if current.get("instructions"):
+        lines.append(f"[Modo de jogo: {current.get('name')}] {current['instructions']}")
+    text = section(sim, "narrator")
+    if isinstance(text, str) and text.strip():
+        lines.append("[Regras deste mundo] " + " ".join(text.split()))
+    return "\n".join(lines)
+
+
+def summary_focus(sim: dict | None) -> str:
+    text = section(sim, "summary_focus")
+    return " ".join(text.split())[:1000] if isinstance(text, str) else ""
+
+
+# --- validação -------------------------------------------------------------
+
+def _text(value, limit: int) -> str:
+    return " ".join(value.split())[:limit] if isinstance(value, str) else ""
+
+
+def _stages(value, path: str, errors: list[str]) -> list[dict] | None:
+    if not isinstance(value, list) or len(value) < 2 or len(value) > 12:
+        errors.append(f"{path}: lista de 2 a 12 estágios {{name, min}}")
+        return None
+    out = []
+    for i, row in enumerate(value):
+        name = _text((row or {}).get("name") if isinstance(row, dict) else None, 40)
+        low = row.get("min") if isinstance(row, dict) else None
+        if not name or not isinstance(low, int) or isinstance(low, bool):
+            errors.append(f"{path}[{i}]: precisa de name e min inteiro")
+            continue
+        out.append({"name": name, "min": low})
+    return out
+
+
+def _modes(value, errors: list[str]) -> list[dict] | None:
+    if not isinstance(value, list) or not 1 <= len(value) <= 8:
+        errors.append("game_modes: lista de 1 a 8 modos")
+        return None
+    out, seen = [], set()
+    for i, row in enumerate(value):
+        if not isinstance(row, dict):
+            errors.append(f"game_modes[{i}]: modo inválido")
+            continue
+        mode_id = str(row.get("id") or "").strip().lower()
+        if not _ID.match(mode_id) or mode_id in seen:
+            errors.append(f"game_modes[{i}].id: use letras minúsculas, números, - ou _, sem repetir")
+            continue
+        difficulty = row.get("difficulty") or "medium"
+        if difficulty not in DIFFICULTY:
+            errors.append(f"game_modes[{i}].difficulty: use {', '.join(DIFFICULTY)}")
+            continue
+        name = _text(row.get("name"), 60)
+        if not name:
+            errors.append(f"game_modes[{i}].name: obrigatório")
+            continue
+        seen.add(mode_id)
+        out.append({
+            "id": mode_id,
+            "name": name,
+            "description": _text(row.get("description"), 300),
+            "instructions": _text(row.get("instructions"), 1500),
+            "npc_instructions": _text(row.get("npc_instructions"), 800),
+            "difficulty": difficulty,
+        })
+    return out
+
+
+def validate(config) -> tuple[dict, list[str], list[str]]:
+    """(config limpo, erros, avisos). Com erros, o config não deve ser salvo."""
+    from app.sim import outcomes, quests, society, state, story
+    errors: list[str] = []
+    warnings: list[str] = []
+    if not isinstance(config, dict):
+        return {}, ["o JSON do mundo precisa ser um objeto"], []
+    clean: dict = {}
+    for key in config:
+        if key not in KNOWN_KEYS:
+            warnings.append(f"{key}: chave desconhecida, ignorada")
+    for key in ("narrator", "summary_focus"):
+        if key in config:
+            if not isinstance(config[key], str):
+                errors.append(f"{key}: precisa ser texto")
+            else:
+                clean[key] = _text(config[key], 2000)
+    if "success_levels" in config:
+        levels = config["success_levels"]
+        if not isinstance(levels, dict):
+            errors.append("success_levels: objeto {faixa: {name, prompt}}")
+        else:
+            clean["success_levels"] = {}
+            for tier, row in levels.items():
+                if tier not in outcomes.TIERS:
+                    errors.append(f"success_levels.{tier}: faixa desconhecida ({', '.join(outcomes.TIERS)})")
+                elif not isinstance(row, dict):
+                    errors.append(f"success_levels.{tier}: objeto {{name, prompt}}")
+                else:
+                    clean["success_levels"][tier] = {
+                        key: _text(row.get(key), 600) for key in ("name", "prompt") if _text(row.get(key), 600)
+                    }
+    for key in ("relationship_stages", "faction_stages"):
+        if key in config:
+            stages = _stages(config[key], key, errors)
+            if stages is not None:
+                clean[key] = stages
+    if "skill_settings" in config:
+        if not isinstance(config["skill_settings"], dict):
+            errors.append("skill_settings: precisa ser objeto")
+        else:
+            clean["skill_settings"] = society.skill_settings({"world": {"skill_settings": config["skill_settings"]}})
+    if "game_modes" in config:
+        rows = _modes(config["game_modes"], errors)
+        if rows is not None:
+            clean["game_modes"] = rows
+    if "default_mode" in config:
+        known = {row["id"] for row in clean.get("game_modes") or DEFAULT_MODES}
+        if config["default_mode"] not in known:
+            errors.append(f"default_mode: {config['default_mode']!r} não está em game_modes")
+        else:
+            clean["default_mode"] = config["default_mode"]
+    # Conteúdo: passa pelos mesmos normalizadores das rotas, num estado de rascunho.
+    probe = state.empty()
+    content = {
+        "factions": (society.define_faction, 20),
+        "arcs": (story.define_arc, 12),
+        "events": (story.define_event, 40),
+        "quests": (lambda sim, row: quests.create(sim, row), 60),
+        "triggers": (lambda sim, row: quests.add_trigger(sim, row), 120),
+    }
+    for key, (fn, limit) in content.items():
+        if key not in config:
+            continue
+        rows = config[key]
+        if not isinstance(rows, list) or len(rows) > limit:
+            errors.append(f"{key}: lista de até {limit} itens")
+            continue
+        clean[key] = []
+        for i, row in enumerate(rows):
+            try:
+                fn(probe, copy.deepcopy(row))
+                clean[key].append(row)
+            except quests.QuestError as exc:
+                errors.append(f"{key}[{i}]: {exc.message}")
+            except (TypeError, ValueError, AttributeError) as exc:
+                errors.append(f"{key}[{i}]: {exc}")
+    if "flags" in config:
+        flags = config["flags"]
+        if not isinstance(flags, dict) or len(flags) > 100:
+            errors.append("flags: objeto {nome: valor} com até 100 entradas")
+        else:
+            clean["flags"] = {}
+            for name, value in flags.items():
+                if not isinstance(value, (str, int, float, bool)):
+                    errors.append(f"flags.{name}: valor precisa ser texto, número ou booleano")
+                else:
+                    clean["flags"][_text(name, 60)] = value
+    _check_references(probe, warnings)
+    return clean, errors, warnings
+
+
+def _check_references(probe: dict, warnings: list[str]) -> None:
+    """Ids citados em gatilhos e eventos que o próprio mundo não define."""
+    events = set((probe.get("events") or {}))
+    arcs = set((probe.get("arcs") or {}))
+    factions = set((probe.get("factions") or {}))
+    effects = []
+    for trigger in probe.get("triggers") or []:
+        effects.extend(trigger.get("apply") or [])
+    for event in (probe.get("events") or {}).values():
+        effects.extend(event.get("on_complete") or [])
+    for effect in effects:
+        kind = effect.get("type")
+        if kind == "event_start" and effect.get("event_id") not in events:
+            warnings.append(f"evento citado e não definido: {effect.get('event_id')}")
+        if kind in ("arc_reveal", "arc_status") and effect.get("arc_id") not in arcs:
+            warnings.append(f"arco citado e não definido: {effect.get('arc_id')}")
+        if kind == "faction" and effect.get("faction_id") not in factions:
+            warnings.append(f"facção citada e não definida: {effect.get('faction_id')}")
+
+
+# --- instalação ------------------------------------------------------------
+
+def install(sim: dict, config: dict) -> list[str]:
+    """Copia as tabelas para `sim["world"]` e cria o conteúdo que ainda não existe.
+
+    Reaplicar o mesmo mundo não duplica: facção, arco e evento com id já
+    presente ficam como estão; missão com o mesmo título também.
+    """
+    from app.sim import quests, society, state, story
+    clean, errors, _warnings = validate(config)
+    if errors:
+        raise quests.QuestError("invalid_world", "; ".join(errors[:5]))
+    sim["world"] = {key: clean[key] for key in _TABLE_KEYS if key in clean}
+    notes = []
+    for row in clean.get("factions") or []:
+        probe = society.normalize_faction(copy.deepcopy(row), set())
+        if probe["id"] not in society.factions_of(sim):
+            society.define_faction(sim, row)
+            notes.append(f"Facção: {probe['name']}")
+    for row in clean.get("arcs") or []:
+        probe = story.normalize_arc(copy.deepcopy(row), set())
+        if probe["id"] not in story.arcs_of(sim):
+            story.define_arc(sim, row)
+            notes.append(f"Arco: {probe['title']}")
+    for row in clean.get("events") or []:
+        probe = story.normalize_event(copy.deepcopy(row), set())
+        if probe["id"] not in story.events_of(sim):
+            story.define_event(sim, row)
+    titles = {state.fold(q.get("title") or "") for q in quests.quests_of(sim) if isinstance(q, dict)}
+    for row in clean.get("quests") or []:
+        if state.fold(row.get("title") or "") not in titles:
+            quests.create(sim, copy.deepcopy(row))
+    trigger_ids = {t.get("id") for t in quests.triggers_of(sim) if isinstance(t, dict)}
+    for row in clean.get("triggers") or []:
+        if row.get("id") and row["id"] in trigger_ids:
+            continue
+        quests.add_trigger(sim, copy.deepcopy(row))
+    for name, value in (clean.get("flags") or {}).items():
+        story.flags_of(sim).setdefault(name, value)
+    if not sim.get("mode") or sim["mode"] not in {row["id"] for row in modes(sim)}:
+        sim["mode"] = mode({"world": sim["world"]})["id"]
+    return notes
+
+
+TEMPLATE = {
+    "narrator": "Magia cobra um preço em memórias. Ninguém fala o nome do Rei Afogado.",
+    "summary_focus": "Quem deve favores a quem, e cada memória que o jogador perdeu para a magia.",
+    "default_mode": "padrao",
+    "success_levels": {
+        "mixed": {"name": "Sucesso com preço", "prompt": "Funciona, mas a magia leva uma lembrança."}
+    },
+    "factions": [
+        {"id": "guarda", "name": "Guarda do Porto", "description": "Mantém a ordem e cobra pedágio.",
+         "members": ["Capitã Ilsa"]}
+    ],
+    "arcs": [
+        {"id": "sino", "title": "O sino afogado", "theme": "A maré responde a algo sob o porto.",
+         "min_quests": 1, "conclusion": "O sino silencia, ou o santuário desperta.",
+         "secrets": ["A Capitã Ilsa abafa o sino há anos.", "O sino é uma prisão."]}
+    ],
+    "events": [
+        {"id": "mensageiro", "title": "O mensageiro ferido", "target_turns": 2,
+         "beats": "Um mensageiro ensanguentado cai aos pés do jogador e entrega uma carta selada.",
+         "on_complete": [{"type": "quest_add", "title": "Entregar a carta", "arc_id": "sino"}]}
+    ],
+    "triggers": [
+        {"id": "abertura", "when": [{"fact": "turn", "value": 3}],
+         "apply": [{"type": "event_start", "event_id": "mensageiro"}]},
+        {"id": "pista", "when": [{"fact": "outcome", "op": "gte", "value": "great_success"}],
+         "apply": [{"type": "arc_reveal", "arc_id": "sino"}]}
+    ],
+}

@@ -13,6 +13,7 @@ import {
 import { useToast } from '../components/Toast.jsx'
 import TagInput from '../components/TagInput.jsx'
 import StoryCardsEditor from '../components/StoryCardsEditor.jsx'
+import WorldConfigEditor from '../components/WorldConfigEditor.jsx'
 import { useConfirm } from '../confirm.jsx'
 
 // Editor de Scenario.
@@ -653,6 +654,8 @@ export default function ScenarioEditor() {
           Third person narration (default is 2nd person, like AI Dungeon)
         </label>
       </fieldset>
+
+      {isEdit && <WorldConfigEditor scenarioId={id} />}
 
       {isEdit ? (
         <div className="mt-6 flex flex-wrap items-center justify-end gap-2">

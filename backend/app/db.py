@@ -316,6 +316,7 @@ def scenario_to_dict(row: sqlite3.Row) -> dict:
         "tags": _loads(row["tags"], []),
         "story_cards": _loads(row["story_cards"], []),
         "character_rules": (row["character_rules"] if "character_rules" in keys else "") or "",
+        "world_config": _loads(row["world_config"], {}) if "world_config" in keys else {},
         "third_person": bool(row["third_person"]),
         "owner": (row["owner"] if "owner" in keys else "") or "",
         "created_at": row["created_at"],
@@ -531,6 +532,15 @@ def insert_scenario(conn: sqlite3.Connection, *, title: str, description: str = 
          owner or "", created_at or now, updated_at or now),
     )
     return scenario_to_dict(conn.execute("SELECT * FROM scenarios WHERE id=?", (sid,)).fetchone())
+
+
+def set_scenario_world(conn: sqlite3.Connection, scenario_id: str, config: dict) -> dict | None:
+    """Grava o JSON de mundo já validado (sim.world.validate)."""
+    conn.execute(
+        "UPDATE scenarios SET world_config=?, updated_at=? WHERE id=?",
+        (_dumps(config, {}), utcnow(), scenario_id),
+    )
+    return get_scenario(conn, scenario_id)
 
 
 def get_scenario(conn: sqlite3.Connection, scenario_id: str) -> dict | None:

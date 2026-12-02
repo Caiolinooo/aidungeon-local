@@ -140,8 +140,11 @@ def llm_plans(state: dict, recent: str, llm_cfg: dict, transport, cfg: dict,
         "porte": foe.get("toughness"),
         "pv": f"{foe.get('hp')}/{foe.get('hp_max')}",
     } for key, foe in rows]
+    from app.sim import world
+    npc_rules = world.mode(state).get("npc_instructions") or ""
+    system = _SYSTEM + (f"- Neste modo de jogo: {npc_rules}\n" if npc_rules else "")
     messages = [
-        {"role": "system", "content": _SYSTEM},
+        {"role": "system", "content": system},
         {"role": "user", "content": json.dumps(
             {"inimigos": foes, "cena_recente": recent[-1500:]}, ensure_ascii=False)},
     ]

@@ -125,9 +125,9 @@ def render_block(adventure: dict, conn, actions: list[dict]) -> str:
 
 def render_world(adventure: dict) -> str:
     """Arcos, eventos, facções e modo para o <lore>. Vazio sem mundo."""
-    from app.sim import society, story
+    from app.sim import society, story, world
     loaded = load(adventure)
-    parts = [story.world_block(loaded), society.factions_block(loaded)]
+    parts = [world.narrator_block(loaded), story.world_block(loaded), society.factions_block(loaded)]
     return "\n".join(part for part in parts if part)
 
 

@@ -17,7 +17,7 @@ from app.schemas import (
 )
 from app.sim import (
     dice, intent, life, packs, quests, rng as sim_rng, rules, runtime, society, state, story,
-    triggers,
+    triggers, world,
 )
 
 router = APIRouter()
@@ -71,6 +71,11 @@ class ActorBody(BaseModel):
 class OptionsBody(BaseModel):
     """Opções do motor por aventura. Campo ausente fica como está."""
     npc_tactics_llm: bool | None = None
+    mode: str | None = None
+
+
+class WorldApplyBody(BaseModel):
+    config: dict
 
 
 class RollBody(BaseModel):
@@ -202,6 +207,11 @@ def _view(adventure: dict, user: str, conn=None) -> dict:
         "flags": listed["flags"],
         "owner": db.is_adventure_owner(adventure, user),
         "options": {"npc_tactics_llm": sim.get("npc_tactics_llm") is True},
+        "modes": [
+            {key: row.get(key) for key in ("id", "name", "description", "difficulty")}
+            for row in world.modes(sim)
+        ],
+        "mode": world.mode(sim)["id"],
         "factions": _factions_view(sim),
         "skills": society.public_skills(actor if isinstance(actor, dict) else None, sim),
     }
@@ -537,6 +547,7 @@ def _raise_quest(exc: quests.QuestError) -> None:
     status = {
         "quest_not_found": 404, "trigger_not_found": 404, "event_not_found": 404,
         "arc_not_found": 404, "faction_not_found": 404, "invalid_transition": 409,
+        "invalid_mode": 422, "invalid_world": 422,
     }.get(exc.code, 422)
     raise GameError(status, exc.code, exc.message) from exc
 
@@ -614,7 +625,16 @@ def put_options(adventure_id: str, body: OptionsBody,
     def apply(sim: dict) -> None:
         if body.npc_tactics_llm is not None:
             sim["npc_tactics_llm"] = body.npc_tactics_llm
+        if body.mode is not None:
+            world.set_mode(sim, body.mode)
     return _mutate_quests(adventure_id, info.user, apply)
+
+
+@router.post("/{adventure_id}/sim/world")
+def post_world(adventure_id: str, body: WorldApplyBody,
+               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Aplica um JSON de mundo a uma aventura já em curso (sem duplicar o que existe)."""
+    return _mutate_quests(adventure_id, info.user, lambda sim: world.install(sim, body.config))
 
 
 @router.post("/{adventure_id}/sim/factions")

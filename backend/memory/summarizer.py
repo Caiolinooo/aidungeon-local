@@ -453,6 +453,10 @@ def _update_story_summary(conn: sqlite3.Connection, adventure_id: str, *,
     temperature = float(_mem_cfg(cfg).get("summary_temperature",
                                           DEFAULT_SUMMARY_TEMPERATURE))
     prompt = ROLLING_SUMMARY_PROMPT.format(summary=current, text=excerpt)
+    from app.sim import state as sim_state, world
+    focus = world.summary_focus(sim_state.load(adventure))
+    if focus:
+        prompt += f"\n\nNeste mundo, o resumo nunca pode perder: {focus}"
     text = _summarize(llm, _llm_cfg(conn, cfg), prompt, temperature=temperature,
                       max_tokens=ROLLING_MAX_TOKENS, transport=transport, cancel=cancel)
     text = (text or "").strip()

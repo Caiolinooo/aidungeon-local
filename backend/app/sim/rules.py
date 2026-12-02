@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from app import stats
-from app.sim import combat, dice, outcomes, society
+from app.sim import combat, dice, outcomes, society, world
 from app.sim.state import fold
 
 _ABILITY_SHORT = {
@@ -388,11 +388,14 @@ def _find_or_create_foe(state: dict, pack: dict, intent: dict, cards: list[dict]
     band = intent.get("toughness") if intent.get("toughness") in ("weak", "normal", "tough", "boss") else "normal"
     stats_row = (pack.get("toughness") or {}).get(band) or (pack.get("toughness") or {}).get("normal") or {}
     card = _matching_card(cards, target)
+    mult = world.multipliers(state)
+    hp = max(1, round(int(stats_row.get("hp") or 1) * mult["hp"]))
     foe = {
         "name": target or "Inimigo",
         "toughness": band,
-        "hp": int(stats_row.get("hp") or 1),
-        "hp_max": int(stats_row.get("hp") or 1),
+        "hp": hp,
+        "hp_max": hp,
+        "dmg_mult": mult["dmg"],
         "ac": stats_row.get("ac"),
         "atk": int(stats_row.get("atk") or 0),
         "dmg": stats_row.get("dmg") or "1d4",
@@ -500,7 +503,7 @@ def _counter(out: Resolution, actor: dict, pack: dict, foe: dict, rng) -> None:
     damage = rolled.total
     if crit:
         damage += dice.roll(expr, rng).total - rolled.modifier
-    damage = max(1, damage)
+    damage = max(1, round(damage * float(foe.get("dmg_mult") or 1.0)))
     before = int(actor.get("hp") or 0)
     actor["hp"] = max(0, before - damage)
     who = actor.get("name") or "Jogador"

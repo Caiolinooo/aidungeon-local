@@ -185,6 +185,21 @@ def _bind_ruleset(conn, adventure_id: str, ruleset_id: str, username: str) -> No
     db.set_sim_state(conn, adventure_id, sim)
 
 
+def _install_world(conn, adventure_id: str, config) -> None:
+    """JSON de mundo do cenário vira estado de jogo. Mundo inválido não barra a aventura."""
+    if not isinstance(config, dict) or not config:
+        return
+    from app.sim import quests as sim_quests, state as sim_state, world
+    adventure = db.get_adventure(conn, adventure_id)
+    sim = sim_state.load(adventure or {})
+    try:
+        world.install(sim, config)
+    except sim_quests.QuestError as exc:
+        log.warning("adventures: mundo do cenário ignorado (%s): %s", adventure_id, exc.message)
+        return
+    db.set_sim_state(conn, adventure_id, sim)
+
+
 @router.post("", status_code=201)
 def create_adventure(body: AdventureCreate,
                      info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
@@ -233,6 +248,7 @@ def create_adventure(body: AdventureCreate,
                 _copy_publication_assets(conn, adv["id"], sc)
             else:
                 _copy_scenario_cards(conn, adv["id"], sc["story_cards"])
+            _install_world(conn, adv["id"], sc.get("world_config"))
         else:
             adv = db.insert_adventure(
                 conn, owner=info.user,

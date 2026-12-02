@@ -363,6 +363,8 @@ def remix(conn, publication_id: str, *, actor: str,
             "UPDATE scenarios SET character_rules=? WHERE id=?",
             (_text(snapshot.get("character_rules")), scenario["id"]),
         )
+    if isinstance(snapshot.get("world_config"), dict) and snapshot["world_config"]:
+        db.set_scenario_world(conn, scenario["id"], snapshot["world_config"])
     scenario = db.get_scenario(conn, scenario["id"]) or scenario
     log.info(
         "publications: %s remixed %s v%s into scenario %s",
@@ -397,7 +399,7 @@ def _snapshot_scenario(source: dict) -> dict:
     opening = starts[0]["text"] if starts else _text(source.get("opening_text")).strip()
     if not starts and opening:
         starts = [{"id": "opening", "title": "Opening", "text": opening}]
-    return _pack(
+    packed = _pack(
         title=_text(source.get("title")).strip(),
         description=_text(source.get("description")),
         ai_instructions=_text(source.get("ai_instructions")),
@@ -413,6 +415,11 @@ def _snapshot_scenario(source: dict) -> dict:
         links=[],
         scripts={hook: "" for hook in SCRIPT_HOOKS},
     )
+    # Só entra quando existe: snapshots antigos mantêm o mesmo hash.
+    world_config = source.get("world_config")
+    if isinstance(world_config, dict) and world_config:
+        packed["world_config"] = world_config
+    return packed
 
 
 def _snapshot_adventure(conn, source: dict) -> dict:

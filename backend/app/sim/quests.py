@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 
 from app.sim import state as sim_state
@@ -467,7 +468,13 @@ def create(sim: dict, payload: dict) -> dict:
     if target is not None and not 1 <= target <= 999:
         raise QuestError("invalid_quest", "progresso alvo inválido")
     quest_rows = quests_of(sim)
-    quest_id = _new_id("q", _ids(quest_rows))
+    taken_ids = _ids(quest_rows)
+    # Missão de um JSON de mundo pode trazer id próprio para gatilhos a citarem.
+    wanted = (payload or {}).get("id")
+    if isinstance(wanted, str) and re.fullmatch(r"[a-z0-9_-]{1,40}", wanted) and wanted not in taken_ids:
+        quest_id = wanted
+    else:
+        quest_id = _new_id("q", taken_ids)
     quest = {
         "id": quest_id,
         "title": title,
