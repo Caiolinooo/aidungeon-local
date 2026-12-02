@@ -1,0 +1,131 @@
+{
+  "scenario": {
+    "title": "O Sertão das Sete Luas",
+    "description": "Faroeste assombrado no sertão. Numa terra onde sete luas sobem em noites de seca, bandos de cangaceiros, coronéis e assombrações disputam a última fonte d'água. Você chega a Pedra Furada com uma dívida e um nome que alguém quer apagar.",
+    "tags": ["faroeste", "folclore", "mundo", "d20", "sertão", "sobrenatural"],
+    "ai_instructions": "Narre em português do Brasil, segunda pessoa, com a fala e o ritmo do sertão sem caricatura. O calor pesa, a água vale mais que ouro, a palavra dada vale mais que a água. Assombrações seguem regras antigas: sal, reza e ferro frio funcionam; bala comum não. Coronéis mandam, cangaceiros cobram, beatas sabem. Nunca resolva um duelo sem rolagem do motor.",
+    "plot_essentials": "Pedra Furada é uma vila de taipa ao redor do último açude que não secou. O Coronel Aristeu Lobo controla a água. O bando de Maria Faca cerca a região. Nas noites de sete luas, a Mula Sem Cabeça corre a caatinga e os mortos do Cemitério Velho saem para beber.",
+    "authors_note": "Poeira, mandacaru, rabeca ao longe. Cada favor tem preço.",
+    "story_starts": [
+      {"id": "chegada", "title": "Chegada a Pedra Furada", "text": "O cavalo bebe o último gole do cantil e cai de joelhos na entrada de Pedra Furada. A vila inteira para para olhar você. Na porta da venda, um homem de chapéu de couro cospe no chão e diz: — O Coronel sabe que você chegou. Ele manda dizer que água aqui tem dono."},
+      {"id": "noite", "title": "Noite de sete luas", "text": "Você acorda no chão do cemitério velho sem lembrar como chegou. No céu, contando de leste para oeste, há sete luas. Ao longe, na caatinga, um relincho sem cabeça corta o silêncio, e as covas começam a se mexer."}
+    ],
+    "story_cards": [
+      {"title": "Pedra Furada", "type": "location", "triggers": ["Pedra Furada", "vila"], "entry": "Vila de taipa e telha em volta do açude. Igreja pequena, venda, delegacia sem delegado.", "sheet": {"world": "Sertão", "region": "Vila", "coordinates": {"x": 0, "y": 0}, "areas": [{"name": "Venda do Zé Pequeno", "description": "Cachaça, rapadura, munição e fofoca."}, {"name": "Igreja de Santa Luzia", "description": "Velas acesas dia e noite; a beata nunca dorme."}, {"name": "Açude", "description": "Água verde e vigiada por capangas do Coronel."}]}},
+      {"title": "Fazenda Lobo", "type": "location", "triggers": ["Fazenda Lobo", "fazenda"], "entry": "Casa-grande caiada, curral cheio, capangas na varanda. O Coronel recebe sentado numa rede.", "sheet": {"world": "Sertão", "region": "Vila", "coordinates": {"x": 5, "y": 2}, "areas": [{"name": "Varanda", "description": "Rede, espingarda e um bule de café que não esfria."}, {"name": "Porão", "description": "Trancado. Ninguém fala do porão."}]}},
+      {"title": "Cemitério Velho", "type": "location", "triggers": ["Cemitério Velho", "cemitério"], "entry": "Cruzes tortas de madeira fora da vila. Terra revirada demais para um lugar tão antigo.", "sheet": {"world": "Sertão", "region": "Caatinga", "coordinates": {"x": -4, "y": 3}}},
+      {"title": "Grota do Bando", "type": "location", "triggers": ["Grota", "acampamento"], "entry": "Acampamento de Maria Faca numa grota de pedra, com fogueira baixa e vigias nas rochas.", "sheet": {"world": "Sertão", "region": "Caatinga", "coordinates": {"x": -10, "y": 14}}},
+      {"title": "Serra das Almas", "type": "location", "triggers": ["Serra das Almas", "serra"], "entry": "Serra onde dizem que nasce a água do açude e onde ninguém sobe em noite de lua.", "sheet": {"world": "Sertão", "region": "Serra", "coordinates": {"x": 2, "y": 25}}},
+      {"title": "Encanto", "type": "location", "triggers": ["Encanto", "o outro lado"], "entry": "O sertão do outro lado: o mesmo chão, mas tudo molhado e silencioso, e as sete luas sempre cheias.", "sheet": {"world": "Encanto", "region": "Outro Lado", "coordinates": {"x": 2, "y": 26}}},
+      {"title": "Coronel Aristeu Lobo", "type": "character", "triggers": ["Aristeu", "Coronel", "Lobo"], "entry": "Dono da água e de quase todo mundo em Pedra Furada. Generoso com quem obedece. Fez um trato antigo na Serra das Almas.", "sheet": {"personality": "afável, cruel, supersticioso", "status": "alive"}},
+      {"title": "Maria Faca", "type": "character", "triggers": ["Maria Faca", "Maria"], "entry": "Chefe do bando que cerca a região. Quer a água para o povo das vilas secas, e não se importa com o custo.", "sheet": {"personality": "justa à própria maneira, impiedosa, carismática", "status": "alive"}},
+      {"title": "Beata Conceição", "type": "character", "triggers": ["Conceição", "beata"], "entry": "Velha rezadeira da Igreja de Santa Luzia. Conhece as regras das assombrações e cobra em promessa.", "sheet": {"personality": "mansa, enigmática, teimosa", "status": "alive"}}
+    ]
+  },
+  "world": {
+    "rules": "d20",
+    "narrator": "No sertão, sal, reza e ferro frio ferem assombração; bala comum não. Promessa feita é cobrada.",
+    "summary_focus": "Promessas feitas pelo jogador, quem controla a água, e o que ele deve a cada lado.",
+    "default_mode": "padrao",
+    "game_modes": [
+      {"id": "padrao", "name": "Causo", "description": "O sertão é duro, mas dá segunda chance.", "instructions": "Consequências reais, mas o jogador sempre tem uma saída, ainda que cara.", "difficulty": "medium"},
+      {"id": "cabra-macho", "name": "Cabra da Peste", "description": "Inimigos mais fortes e a morte é de verdade.", "instructions": "Ninguém alivia. Um tiro mal dado custa a vida.", "npc_instructions": "Capangas e cangaceiros cercam, emboscam e não negociam com quem está fraco.", "difficulty": "hard", "permadeath": true}
+    ],
+    "level_progression": {
+      "quest_xp": 150, "discovery_xp": 40,
+      "titles": [{"level": 3, "title": "Conhecido na Feira"}, {"level": 6, "title": "Nome de Cordel"}, {"level": 10, "title": "Lenda do Sertão"}]
+    },
+    "resources": [
+      {"name": "Água", "max": 5, "initial": 3, "recharge": 0, "usage": "Cada dia de viagem no sol gasta Água. Sem Água, o personagem enfraquece."},
+      {"name": "Fé", "max": 3, "initial": 1, "recharge": 0, "gain_per_level": 1, "usage": "Rezas e simpatias gastam Fé."}
+    ],
+    "trait_categories": [{"id": "sina", "name": "Sina", "start": 1}],
+    "traits": [
+      {"name": "Vaqueiro", "category": "sina", "description": "Gente de gibão e laço.", "narrative": "Lê a caatinga e os bichos como um livro.", "attributes": {"con": 2}, "skills": {"Sobrevivência": 2, "Lidar com Animais": 2}, "items": [{"name": "Gibão de couro"}, {"name": "Peixeira"}], "powers": ["Aboio"]},
+      {"name": "Cangaceiro", "category": "sina", "description": "Ex-bandoleiro.", "narrative": "Atira rápido e conhece o código do bando.", "attributes": {"dex": 2}, "items": [{"name": "Rifle papo-amarelo"}], "powers": ["Tiro de Lampião"]},
+      {"name": "Rezadeiro", "category": "sina", "description": "Benzedor das vilas.", "narrative": "Tem reza para cobreiro, mau-olhado e alma penada.", "attributes": {"wis": 2}, "items": [{"name": "Rosário de sal"}], "powers": ["Reza Forte"]},
+      {"name": "Cantador", "category": "sina", "description": "Repentista de feira.", "narrative": "Faz verso na hora e abre porta com conversa.", "attributes": {"cha": 2}, "skills": {"Persuasão": 2, "Atuação": 2}, "items": [{"name": "Viola"}], "powers": ["Desafio de Viola"]}
+    ],
+    "powers": [
+      {"name": "Aboio", "description": "Um canto de vaqueiro que acalma ou espanta bicho.", "bonus": 3, "cooldown": 4, "kinds": ["skill"]},
+      {"name": "Tiro de Lampião", "description": "Saca e atira antes de o outro piscar.", "bonus": 3, "damage": "1d6", "cooldown": 3, "kinds": ["attack"]},
+      {"name": "Reza Forte", "description": "Reza que queima assombração.", "bonus": 2, "damage": "2d6", "damage_type": "sagrado", "cooldown": 3, "kinds": ["attack", "save"], "cost": {"resource": "Fé", "amount": 1}},
+      {"name": "Desafio de Viola", "description": "Um repente que vira a plateia a seu favor.", "bonus": 3, "cooldown": 5, "kinds": ["skill"]}
+    ],
+    "items": [
+      {"name": "Peixeira", "category": "weapon", "slot": "arma", "dice": "1d6", "ability": "dex", "damage_type": "corte", "tier": "comum", "value": 8},
+      {"name": "Rifle papo-amarelo", "category": "weapon", "slot": "arma", "dice": "1d10", "ability": "dex", "damage_type": "perfuração", "tier": "incomum", "value": 60},
+      {"name": "Facão de ferro frio", "category": "weapon", "slot": "arma", "dice": "1d8", "ability": "str", "damage_type": "ferro frio", "tier": "raro", "value": 90, "description": "Forjado sem fogo, numa noite sem lua. Corta o que não tem corpo."},
+      {"name": "Gibão de couro", "category": "armor", "slot": "armadura", "tier": "comum", "value": 20, "bonuses": [{"type": "armor", "value": 2}]},
+      {"name": "Rosário de sal", "category": "accessory", "slot": "acessório", "tier": "incomum", "value": 25, "bonuses": [{"type": "resource_max", "target": "Fé", "value": 1}]},
+      {"name": "Viola", "category": "tool", "tier": "comum", "value": 15},
+      {"name": "Moringa", "category": "consumable", "tier": "comum", "value": 5, "description": "Uma moringa de barro com água fresca."},
+      {"name": "Garrafada", "category": "consumable", "tier": "comum", "value": 10, "heal": "1d6", "description": "Raiz, cachaça e reza."}
+    ],
+    "npc_types": [
+      {"name": "Assombração", "description": "Alma penada ou bicho encantado.", "resistances": ["corte", "perfuração", "físico"], "vulnerabilities": ["sagrado", "ferro frio"], "immunities": ["veneno"]},
+      {"name": "Mula Sem Cabeça", "description": "Égua de fogo que corre em noite de lua.", "resistances": ["perfuração", "físico"], "vulnerabilities": ["sagrado"], "immunities": ["fogo"], "hp_mult": 2},
+      {"name": "Cristão", "description": "Gente de carne e osso."}
+    ],
+    "regions": [
+      {"name": "Vila", "npc_level": [1, 2], "realm": "Sertão"},
+      {"name": "Caatinga", "npc_level": [2, 4], "realm": "Sertão"},
+      {"name": "Serra", "npc_level": [4, 6], "realm": "Sertão"},
+      {"name": "Outro Lado", "npc_level": [7, 9], "realm": "Encanto"}
+    ],
+    "realms": [
+      {"name": "Sertão", "description": "Pedra Furada e arredores."},
+      {"name": "Encanto", "known": false, "description": "O sertão do outro lado, onde a água nasce."}
+    ],
+    "map": {
+      "start": "Pedra Furada",
+      "links": [
+        {"from": "Pedra Furada", "to": "Fazenda Lobo", "travel_text": "Estrada de terra entre cercas de arame."},
+        {"from": "Pedra Furada", "to": "Cemitério Velho", "travel_text": "Trilha de bode fora da vila."},
+        {"from": "Cemitério Velho", "to": "Grota do Bando", "travel_text": "Um dia de caatinga fechada.", "hidden": true},
+        {"from": "Pedra Furada", "to": "Serra das Almas", "travel_text": "Dois dias de subida no sol."},
+        {"from": "Serra das Almas", "to": "Encanto", "travel_text": "Uma fenda na pedra que só se vê em noite de sete luas.", "hidden": true}
+      ]
+    },
+    "location_settings": {"encounter_chance": 0.3, "speed_kmh": 6},
+    "encounters": [
+      {"name": "Capangas do Coronel", "hostile": true, "toughness": "weak", "creature": "Cristão", "region": "Vila", "description": "Três homens de chapéu querem saber o que você faz tão longe da vila."},
+      {"name": "Batedores do bando", "hostile": true, "toughness": "normal", "creature": "Cristão", "region": "Caatinga", "weight": 2, "description": "Cangaceiros de chapéu meia-lua surgem atrás dos mandacarus."},
+      {"name": "Alma penada", "hostile": true, "toughness": "normal", "creature": "Assombração", "region": "Caatinga", "description": "Uma mulher de branco pede água e não tem pés."},
+      {"name": "Mula Sem Cabeça", "hostile": true, "toughness": "tough", "creature": "Mula Sem Cabeça", "region": "Serra", "description": "Fogo onde devia haver cabeça, ferradura de prata batendo na pedra."},
+      {"name": "Romeiro perdido", "region": "Caatinga", "description": "Um romeiro sozinho segue para uma igreja que não existe mais."}
+    ],
+    "factions": [
+      {"id": "coronel", "name": "Gente do Coronel", "description": "Capangas e devedores de Aristeu Lobo.", "members": ["Coronel Aristeu Lobo"]},
+      {"id": "bando", "name": "Bando de Maria Faca", "description": "Cangaceiros que querem a água para as vilas secas.", "members": ["Maria Faca"]},
+      {"id": "igreja", "name": "Devotos de Santa Luzia", "description": "Beatas e romeiros que conhecem as regras do encanto.", "members": ["Beata Conceição"]}
+    ],
+    "arcs": [
+      {"id": "trato", "title": "O trato da Serra das Almas", "theme": "O açude não seca porque o Coronel paga a água com almas do Encanto.", "min_quests": 2, "conclusion": "O trato é quebrado, renovado ou herdado pelo jogador.", "secrets": ["O Coronel Aristeu entrega um morto por lua ao Encanto em troca de água.", "Os mortos do Cemitério Velho são os pagamentos que fugiram.", "Maria Faca é filha de um dos pagamentos."]}
+    ],
+    "quests": [
+      {"id": "divida", "title": "A dívida com o Coronel", "description": "O Coronel diz que você deve água. Descubra por quê, e se vai pagar.", "status": "accepted", "xp": 100},
+      {"id": "covas", "title": "As covas reviradas", "description": "A Beata Conceição quer saber por que o Cemitério Velho não sossega.", "status": "available", "xp": 150},
+      {"id": "serra", "title": "Subir a Serra das Almas", "description": "Ver de onde nasce a água do açude.", "status": "planned", "xp": 250}
+    ],
+    "events": [
+      {"id": "sete-luas", "title": "Noite de sete luas", "target_turns": 3, "beats": "O céu escurece cedo e sete luas sobem uma a uma. Os cachorros da vila uivam juntos, o açude borbulha e alguém grita no Cemitério Velho.", "on_complete": [{"type": "quest", "quest_id": "serra", "status": "available"}]}
+    ],
+    "triggers": [
+      {"id": "luas", "when": [{"fact": "turn", "value": 6}], "apply": [{"type": "event_start", "event_id": "sete-luas"}]},
+      {"id": "na-serra", "when": [{"fact": "location", "title": "Serra das Almas"}], "apply": [{"type": "quest", "quest_id": "serra", "status": "completed"}, {"type": "realm_reveal", "name": "Encanto"}, {"type": "story", "text": "Na pedra da serra há uma fenda que brilha com a luz das sete luas. Água corre de dentro dela, subindo em vez de descer."}]},
+      {"id": "pista", "when": [{"fact": "outcome", "op": "gte", "value": "great_success"}], "apply": [{"type": "arc_reveal", "arc_id": "trato"}]},
+      {"id": "fim", "when": [{"fact": "arc", "arc_id": "trato", "value": "concluded"}], "apply": [{"type": "xp", "amount": 500}, {"type": "end_game", "result": "win"}]}
+    ],
+    "premade_characters": [
+      {"name": "Severino Gibão", "description": "Vaqueiro calado que segue rastro de bicho e de gente.", "backstory": "Perdeu a boiada numa noite de sete luas e jurou descobrir o que a espantou.", "traits": ["Vaqueiro"], "attributes": {"con": 16, "wis": 14, "str": 14}},
+      {"name": "Rosa Papo-Amarelo", "description": "Ex-cangaceira com preço pela cabeça.", "backstory": "Saiu do bando de Maria Faca depois de uma briga que ninguém conta. O Coronel paga bem por ela, viva.", "traits": ["Cangaceiro"], "attributes": {"dex": 17, "cha": 12}, "items": [{"name": "Moringa"}]},
+      {"name": "Zé da Reza", "description": "Benzedor jovem, aprendiz da Beata Conceição.", "backstory": "Fez uma promessa a Santa Luzia que ainda não cumpriu e sonha toda noite com a Serra.", "traits": ["Rezadeiro"], "attributes": {"wis": 17, "cha": 13, "str": 10}}
+    ],
+    "death": {"permadeath": false, "instructions": "O personagem não morre: a Beata Conceição o traz de volta com reza forte, mas cobra uma promessa que pesa (uma viagem, um sacrifício, um segredo contado)."},
+    "end_game": {
+      "win": {"instructions": "A água corre limpa para todas as vilas. Mostre o sertão em festa e o que ficou devendo ao Encanto."},
+      "lose": {"instructions": "O açude seca ou o trato engole o jogador. Narre o fim como um cordel triste, sem salvação de última hora."}
+    }
+  }
+}

@@ -26,6 +26,8 @@ Formato do JSON (todas as chaves opcionais):
     npc_types, regions  tipos de criatura e nível de NPC por região (creatures.py)
     realms              reinos conhecidos ou fechados (realms.py)
     attribute_names     {chave: nome | {name, short}} renomeia os atributos
+    rules               "d20" ou "d100": liga o sistema de regras quando a aventura nasce
+    map                 {start, links: [{from, to, travel_text, hidden}]} entre cards de local
     factions, arcs, events, quests, triggers   listas no formato das rotas /sim
     flags               {nome: valor}
 """
@@ -94,7 +96,9 @@ _LIST_SECTIONS = {
 _DICT_SECTIONS = ("level_progression", "item_settings", "location_settings", "death", "end_game",
                   "character_creation", "power_learning", "attribute_names")
 _CONTENT_KEYS = ("factions", "arcs", "events", "quests", "triggers", "flags")
-KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS
+# Só na criação da aventura (routes/adventures._install_world): não viram tabela.
+_SETUP_KEYS = ("rules", "map")
+KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS + _SETUP_KEYS
 MAX_CHARS = 120_000
 _ID = re.compile(r"^[a-z0-9_-]{1,40}$")
 
@@ -229,6 +233,7 @@ def _modes(value, errors: list[str]) -> list[dict] | None:
             "instructions": _text(row.get("instructions"), 600),
             "npc_instructions": _text(row.get("npc_instructions"), 400),
             "difficulty": difficulty,
+            **({"permadeath": True} if row.get("permadeath") is True else {}),
         })
     return out
 
@@ -288,6 +293,7 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
         else:
             clean["default_mode"] = config["default_mode"]
     _check_sections(config, clean, errors)
+    _check_setup(config, clean, errors)
     # Conteúdo: passa pelos mesmos normalizadores das rotas, num estado de rascunho.
     probe = state.empty()
     content = {
@@ -342,6 +348,83 @@ def _check_outcomes(config: dict, clean: dict, warnings: list[str]) -> None:
             value = clause.get("value")
             if value not in (None, "") and not outcomes.resolve_name(probe, str(value)):
                 warnings.append(f"triggers[{i}]: desfecho desconhecido: {value}")
+
+
+def _check_setup(config: dict, clean: dict, errors: list[str]) -> None:
+    if "rules" in config:
+        if config["rules"] not in ("", "d20", "d100"):
+            errors.append("rules: use \"d20\", \"d100\" ou \"\"")
+        else:
+            clean["rules"] = config["rules"]
+    if "map" not in config:
+        return
+    raw_map = config["map"]
+    if not isinstance(raw_map, dict):
+        errors.append("map: precisa ser objeto {start, links}")
+        return
+    links = raw_map.get("links", [])
+    if not isinstance(links, list) or len(links) > 200:
+        errors.append("map.links: lista de até 200 rotas")
+        return
+    good = []
+    for i, link in enumerate(links):
+        if not isinstance(link, dict) or not _text(link.get("from"), 80) or not _text(link.get("to"), 80):
+            errors.append(f"map.links[{i}]: precisa de from e to (títulos de cards de local)")
+            continue
+        good.append({
+            "from": _text(link["from"], 80), "to": _text(link["to"], 80),
+            "travel_text": _text(link.get("travel_text"), 300),
+            "hidden": link.get("hidden") is True,
+            "one_way": link.get("one_way") is True,
+        })
+    start = raw_map.get("start")
+    if start is not None and not isinstance(start, str):
+        errors.append("map.start: título de um card de local")
+    clean["map"] = {"start": _text(start, 80) if isinstance(start, str) else "", "links": good}
+
+
+def summary(config: dict | None) -> dict:
+    """O que um mundo traz, para a galeria. Sem segredos: arcos e gatilhos só
+    entram como contagem; personagens prontos e classes com nome e descrição."""
+    config = config if isinstance(config, dict) else {}
+
+    def names(key: str, limit: int = 12, field: str = "name") -> list[str]:
+        rows = config.get(key)
+        return [_text(row.get(field), 60) for row in rows if isinstance(row, dict) and _text(row.get(field), 60)][
+            :limit] if isinstance(rows, list) else []
+
+    def count(key: str) -> int:
+        rows = config.get(key)
+        return len(rows) if isinstance(rows, (list, dict)) else 0
+
+    premade = [
+        {"name": _text(row.get("name"), 80), "description": _text(row.get("description"), 200)}
+        for row in config.get("premade_characters") or [] if isinstance(row, dict) and _text(row.get("name"), 80)
+    ][:8] if isinstance(config.get("premade_characters"), list) else []
+    death = config.get("death") if isinstance(config.get("death"), dict) else {}
+    modes_rows = config.get("game_modes") if isinstance(config.get("game_modes"), list) else []
+    return {
+        "rules": config.get("rules") if config.get("rules") in ("d20", "d100") else "",
+        "premade": premade,
+        "classes": names("traits"),
+        "powers": count("powers"),
+        "items": count("items"),
+        "creatures": names("npc_types"),
+        "regions": names("regions"),
+        "realms": names("realms"),
+        "encounters": count("encounters"),
+        "factions": names("factions"),
+        "quests": count("quests"),
+        "arcs": count("arcs"),
+        "triggers": count("triggers"),
+        "modes": [_text(row.get("name"), 40) for row in modes_rows if isinstance(row, dict) and row.get("name")][:6],
+        "permadeath": death.get("permadeath") is True,
+        "places": len({*(link.get("from") for link in ((config.get("map") or {}).get("links") or [])
+                          if isinstance(link, dict)),
+                       *(link.get("to") for link in ((config.get("map") or {}).get("links") or [])
+                         if isinstance(link, dict))} - {None})
+        if isinstance(config.get("map"), dict) else 0,
+    }
 
 
 def _check_sections(config: dict, clean: dict, errors: list[str]) -> None:
@@ -414,6 +497,8 @@ def install(sim: dict, config: dict) -> list[str]:
     if errors:
         raise quests.QuestError("invalid_world", "; ".join(errors[:5]))
     sim["world"] = {**raw(sim), **{key: clean[key] for key in _TABLE_KEYS if key in clean}}
+    if clean.get("rules") and not sim.get("pack"):
+        sim["pack"] = clean["rules"]
     notes = []
     for row in clean.get("factions") or []:
         probe = society.normalize_faction(copy.deepcopy(row), set())
@@ -439,11 +524,13 @@ def install(sim: dict, config: dict) -> list[str]:
     existing = [t for t in quests.triggers_of(sim) if isinstance(t, dict)]
     trigger_ids = {t.get("id") for t in existing}
     shapes = {shape(t) for t in existing}
+    # Rascunho com as missões já criadas: gatilho que cita uma missão normaliza.
+    probe = {**state.empty(), "quests": copy.deepcopy(quests.quests_of(sim))}
     for row in clean.get("triggers") or []:
         if row.get("id") and row["id"] in trigger_ids:
             continue
         # Sem id, compara já normalizado: o mesmo gatilho reaplicado não duplica.
-        normalized = quests.add_trigger(state.empty(), copy.deepcopy(row))
+        normalized = quests.add_trigger(probe, copy.deepcopy(row))
         if not row.get("id") and shape(normalized) in shapes:
             continue
         added = quests.add_trigger(sim, copy.deepcopy(row))

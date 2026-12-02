@@ -58,6 +58,7 @@ class PublicationSummary(BaseModel):
     latest_version: int
     selected_version: int
     like_count: int = 0
+    has_world: bool = False
     liked: bool = False
     content_hash: str = ""
     created_at: str
@@ -127,12 +128,16 @@ def publish(body: PublishRequest, response: Response,
 def _hide_world(result: dict, viewer: str) -> dict:
     """O JSON de mundo tem segredos de arco: só o dono da publicação o lê.
     Quem joga recebe o mundo instalado na aventura, sem ver o JSON."""
+    from app.sim import world
     snapshot = result.get("snapshot")
-    if isinstance(snapshot, dict) and "world_config" in snapshot and result.get("owner") != viewer:
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("world_config"), dict):
         snapshot = dict(snapshot)
-        snapshot.pop("world_config", None)
+        # O resumo (o que o mundo traz) é público; o JSON, só do dono.
+        snapshot["world_summary"] = world.summary(snapshot["world_config"])
         snapshot["has_world"] = True
-        result = {**result, "snapshot": snapshot}
+        if result.get("owner") != viewer:
+            snapshot.pop("world_config", None)
+        result = {**result, "snapshot": snapshot, "has_world": True}
     return result
 
 

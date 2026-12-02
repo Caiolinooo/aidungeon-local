@@ -198,6 +198,28 @@ def _install_world(conn, adventure_id: str, config) -> None:
         log.warning("adventures: mundo do cenário ignorado (%s): %s", adventure_id, exc.message)
         return
     db.set_sim_state(conn, adventure_id, sim)
+    _install_map(conn, adventure_id, world.validate(config)[0].get("map"))
+
+
+def _install_map(conn, adventure_id: str, plan: dict | None) -> None:
+    """Rotas do mapa do mundo, ligando cards de local pelo título."""
+    if not isinstance(plan, dict):
+        return
+    from app.sim.state import fold
+    by_title = {
+        fold(card.get("title") or ""): card["id"]
+        for card in db.list_cards(conn, adventure_id) if (card.get("type") or "") == "location"
+    }
+    for link in plan.get("links") or []:
+        from_id, to_id = by_title.get(fold(link["from"])), by_title.get(fold(link["to"]))
+        if from_id and to_id and from_id != to_id:
+            world_map.ensure_link(
+                conn, adventure_id, from_id, to_id, travel_text=link.get("travel_text") or "",
+                bidirectional=not link.get("one_way"), discovered=not link.get("hidden"),
+            )
+    start = by_title.get(fold(plan.get("start") or ""))
+    if start:
+        world_map.set_current_location(conn, adventure_id, start)
 
 
 @router.post("", status_code=201)

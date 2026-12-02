@@ -28,6 +28,60 @@ function kindLabel(kind) {
   return kind === 'adventure' ? 'Aventura' : 'Scenario'
 }
 
+const RULES_LABEL = { d20: 'Regras d20', d100: 'Regras d100' }
+
+function Chips({ label, rows }) {
+  if (!rows?.length) return null
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <span className="text-xs text-zinc-500">{label}:</span>
+      {rows.map((row) => (
+        <span key={row} className="rounded-full border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300">{row}</span>
+      ))}
+    </div>
+  )
+}
+
+function WorldSummary({ summary }) {
+  if (!summary) return null
+  const counts = [
+    summary.places ? `${summary.places} locais` : '',
+    summary.powers ? `${summary.powers} poderes` : '',
+    summary.items ? `${summary.items} itens` : '',
+    summary.encounters ? `${summary.encounters} encontros` : '',
+    summary.quests ? `${summary.quests} missões` : '',
+    summary.arcs ? `${summary.arcs} arcos secretos` : '',
+    summary.triggers ? `${summary.triggers} gatilhos` : '',
+  ].filter(Boolean)
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3" data-testid="catalog-world">
+      <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-emerald-300">
+        Mundo jogável
+        {summary.rules && <span className="text-xs font-normal text-zinc-400">{RULES_LABEL[summary.rules]}</span>}
+        {summary.permadeath && <span className="text-xs font-normal text-red-300">morte permanente</span>}
+      </div>
+      {counts.length > 0 && <p className="text-xs text-zinc-400">{counts.join(' · ')}</p>}
+      {summary.premade?.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-zinc-500">Personagens prontos:</span>
+          {summary.premade.map((row) => (
+            <p key={row.name} className="text-xs text-zinc-300">
+              <span className="font-medium">{row.name}</span>
+              {row.description ? <span className="text-zinc-500"> — {row.description}</span> : null}
+            </p>
+          ))}
+        </div>
+      )}
+      <Chips label="Classes" rows={summary.classes} />
+      <Chips label="Criaturas" rows={summary.creatures} />
+      <Chips label="Regiões" rows={summary.regions} />
+      <Chips label="Reinos" rows={summary.realms} />
+      <Chips label="Facções" rows={summary.factions} />
+      <Chips label="Modos" rows={summary.modes} />
+    </div>
+  )
+}
+
 export default function Catalog({ onPlay, onRemix }) {
   const navigate = useNavigate()
   const [playTarget, setPlayTarget] = useState(null)
@@ -41,6 +95,7 @@ export default function Catalog({ onPlay, onRemix }) {
   const [q, setQ] = useState('')
   const [tag, setTag] = useState('')
   const [sort, setSort] = useState('new')
+  const [worldsOnly, setWorldsOnly] = useState(false)
   const [items, setItems] = useState(null)
   const [detail, setDetail] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -199,6 +254,7 @@ export default function Catalog({ onPlay, onRemix }) {
     detail && me && (me.admin || me.user === detail.owner),
   )
   const snapshot = detail?.snapshot
+  const shown = (items || []).filter((item) => !worldsOnly || item.has_world)
   const activeHooks = snapshot
     ? Object.entries(snapshot.scripts || {}).filter(([, text]) => String(text || '').trim())
     : []
@@ -251,13 +307,33 @@ export default function Catalog({ onPlay, onRemix }) {
       <div className="grid gap-4 lg:grid-cols-[1fr_1.15fr]">
         <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-500">Publicações</h2>
+          <div className="mb-3 flex gap-1">
+            <button
+              type="button"
+              data-testid="catalog-all"
+              onClick={() => setWorldsOnly(false)}
+              className={`rounded-full border px-3 py-1 text-xs ${!worldsOnly ? 'border-emerald-600 text-emerald-300' : 'border-zinc-700 text-zinc-400'}`}
+            >
+              Tudo
+            </button>
+            <button
+              type="button"
+              data-testid="catalog-worlds"
+              onClick={() => setWorldsOnly(true)}
+              className={`rounded-full border px-3 py-1 text-xs ${worldsOnly ? 'border-emerald-600 text-emerald-300' : 'border-zinc-700 text-zinc-400'}`}
+            >
+              Mundos
+            </button>
+          </div>
           {items === null ? (
             <p className="text-sm text-zinc-500">Carregando…</p>
-          ) : items.length === 0 ? (
-            <p className="text-sm text-zinc-500">Nenhuma publicação encontrada.</p>
+          ) : shown.length === 0 ? (
+            <p className="text-sm text-zinc-500">
+              {worldsOnly ? 'Nenhum mundo publicado ainda.' : 'Nenhuma publicação encontrada.'}
+            </p>
           ) : (
             <ul className="flex flex-col gap-3">
-              {items.map((item) => {
+              {shown.map((item) => {
                 const src = coverSrc(item.cover_image)
                 const selected = detail?.id === item.id
                 return (
@@ -285,6 +361,7 @@ export default function Catalog({ onPlay, onRemix }) {
                         <p className="line-clamp-2 text-sm text-zinc-400">{item.description || 'Sem descrição'}</p>
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
                           <span>{kindLabel(item.kind)}</span>
+                          {item.has_world && <span className="text-emerald-400">Mundo</span>}
                           <span>v{item.latest_version}</span>
                           <span>{item.like_count} curtidas</span>
                         </div>
@@ -331,6 +408,7 @@ export default function Catalog({ onPlay, onRemix }) {
                 </p>
                 <p className="mt-2 text-sm text-zinc-300">{detail.description}</p>
               </div>
+              <WorldSummary summary={snapshot.world_summary} />
               {snapshot.opening_text ? (
                 <p className="line-clamp-6 whitespace-pre-wrap text-sm text-zinc-400">{snapshot.opening_text}</p>
               ) : null}

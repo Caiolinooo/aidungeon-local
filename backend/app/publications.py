@@ -187,7 +187,10 @@ def list_publications(conn, *, q: str | None = None, tag: str | None = None,
         "(SELECT v.content_hash FROM publication_versions v "
         "  WHERE v.publication_id=p.id AND v.version=p.latest_version) AS content_hash, "
         "EXISTS(SELECT 1 FROM publication_likes l "
-        "       WHERE l.publication_id=p.id AND l.username=?) AS liked "
+        "       WHERE l.publication_id=p.id AND l.username=?) AS liked, "
+        # canonical_json não tem espaço: a chave de topo aparece assim, sem barra.
+        "EXISTS(SELECT 1 FROM publication_versions v WHERE v.publication_id=p.id "
+        "       AND v.version=p.latest_version AND instr(v.snapshot, '\"world_config\":{') > 0) AS has_world "
         "FROM publications p",
         (viewer or "",),
     ).fetchall()
@@ -609,6 +612,7 @@ def _summary(row) -> dict:
         "content_hash": row["content_hash"] or "",
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+        "has_world": bool(row["has_world"]) if "has_world" in row.keys() else False,
     }
 
 

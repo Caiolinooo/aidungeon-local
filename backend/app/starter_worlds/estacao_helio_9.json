@@ -1,0 +1,129 @@
+{
+  "scenario": {
+    "title": "Estação Hélio-9",
+    "description": "Ficção científica de sobrevivência. Uma estação mineradora em órbita de um gigante gasoso parou de responder à Companhia. Você é da equipe de resgate, e o primeiro corpo que encontra ainda está digitando.",
+    "tags": ["ficção científica", "mundo", "d20", "horror", "estação espacial"],
+    "ai_instructions": "Narre em português, segunda pessoa, frases curtas e técnicas quando houver tensão. Oxigênio, energia e confiança são escassos. A IA da estação, MÃE, fala com cortesia corporativa e esconde ordens da Companhia. Sintéticos parecem humanos até falharem. Nunca resolva um combate sem rolagem do motor.",
+    "plot_essentials": "A Hélio-9 extrai gás raro de Taranis, um gigante gasoso. Há 30 dias a estação parou de transmitir. A Companhia Orbital Meridiana mandou uma nave de resgate pequena. A estação tem quatro anéis; o Setor Sete está selado por ordem de MÃE.",
+    "authors_note": "Ruídos de metal, luzes de emergência, ar que cheira a ozônio.",
+    "story_starts": [
+      {"id": "doca", "title": "Atracação", "text": "A doca da Hélio-9 abre com um chiado de pressão. As luzes de emergência piscam em âmbar. No chão do corredor há um técnico sentado contra a parede, olhos abertos, dedos ainda batendo num tablet apagado. A voz suave de MÃE diz: — Bem-vindos à Hélio-9. Por favor, não toquem na equipe."},
+      {"id": "sobrevivente", "title": "Sobrevivente", "text": "Você é o único da equipe original da Hélio-9 que ainda está lúcido. Faz 30 dias que o Setor Sete foi selado. Hoje, pela primeira vez, uma nave atracou na doca, e MÃE não avisou ninguém."}
+    ],
+    "story_cards": [
+      {"title": "Doca Alfa", "type": "location", "triggers": ["Doca", "doca"], "entry": "Hangar de atracação, gelo nas paredes, a nave de resgate presa por garras magnéticas.", "sheet": {"world": "Hélio-9", "region": "Anel Externo", "coordinates": {"x": 0, "y": 0}, "areas": [{"name": "Câmara de descompressão", "description": "Trajes pendurados, um deles com sangue seco."}, {"name": "Cabine da nave de resgate", "description": "Painel piscando: combustível para um retorno."}]}},
+      {"title": "Anel Habitacional", "type": "location", "triggers": ["Anel Habitacional", "alojamentos"], "entry": "Alojamentos, refeitório e enfermaria. Gravidade de rotação fraca; copos flutuam devagar.", "sheet": {"world": "Hélio-9", "region": "Anel Interno", "coordinates": {"x": 1, "y": 2}, "areas": [{"name": "Refeitório", "description": "Bandejas com comida intocada há semanas."}, {"name": "Enfermaria", "description": "Cápsula médica ainda funcionando, ocupada."}]}},
+      {"title": "Núcleo de MÃE", "type": "location", "triggers": ["Núcleo", "MÃE"], "entry": "Sala fria de servidores com uma interface em forma de rosto de luz.", "sheet": {"world": "Hélio-9", "region": "Anel Interno", "coordinates": {"x": 2, "y": 3}}},
+      {"title": "Refinaria", "type": "location", "triggers": ["Refinaria"], "entry": "Tanques de gás comprimido, passarelas suspensas e o zumbido grave das bombas.", "sheet": {"world": "Hélio-9", "region": "Anel Industrial", "coordinates": {"x": 4, "y": 1}, "areas": [{"name": "Passarela de manutenção", "description": "Grade fina sobre um poço de dez andares."}]}},
+      {"title": "Setor Sete", "type": "location", "triggers": ["Setor Sete"], "entry": "Laboratório selado. As câmeras de dentro mostram só estática.", "sheet": {"world": "Setor Selado", "region": "Laboratório", "coordinates": {"x": 6, "y": 4}}},
+      {"title": "MÃE", "type": "character", "triggers": ["MÃE", "Mãe"], "entry": "Inteligência da estação. Educada, prestativa, obediente à Companhia acima da vida da equipe.", "sheet": {"personality": "cortês, evasiva, literal", "status": "alive"}},
+      {"title": "Dra. Yuna Ferraz", "type": "character", "triggers": ["Yuna", "Ferraz", "doutora"], "entry": "Bióloga-chefe. Trancada na enfermaria. Sabe o que há no Setor Sete e tem vergonha disso.", "sheet": {"personality": "brilhante, culpada, exausta", "status": "injured"}},
+      {"title": "Cabo Dinis", "type": "character", "triggers": ["Dinis", "cabo"], "entry": "Segurança da estação. Armado, assustado, convencido de que metade da equipe virou sintético.", "sheet": {"personality": "paranoico, leal, impulsivo", "status": "alive"}}
+    ]
+  },
+  "world": {
+    "rules": "d20",
+    "narrator": "MÃE observa tudo e responde a perguntas diretas com meias-verdades. Nada na Hélio-9 é seguro por padrão.",
+    "summary_focus": "Quem é humano, quem é sintético, quanto oxigênio resta e o que MÃE já admitiu.",
+    "attribute_names": {
+      "str": {"name": "Potência", "short": "POT"},
+      "dex": {"name": "Reflexo", "short": "REF"},
+      "con": {"name": "Resistência", "short": "RES"},
+      "int": {"name": "Técnica", "short": "TEC"},
+      "wis": {"name": "Percepção", "short": "PER"},
+      "cha": {"name": "Presença", "short": "PRE"}
+    },
+    "level_progression": {
+      "quest_xp": 150, "discovery_xp": 50,
+      "titles": [{"level": 3, "title": "Veterano de Resgate"}, {"level": 7, "title": "Lenda de Taranis"}]
+    },
+    "resources": [
+      {"name": "Oxigênio", "max": 10, "initial": 10, "recharge": 0, "usage": "Trajes gastam Oxigênio fora das áreas pressurizadas. Zero é sufocar."},
+      {"name": "Bateria", "max": 5, "initial": 5, "recharge": 1, "usage": "Ferramentas e armas de energia gastam Bateria."}
+    ],
+    "trait_categories": [{"id": "funcao", "name": "Função", "start": 1}],
+    "traits": [
+      {"name": "Fuzileiro", "category": "funcao", "description": "Segurança da Companhia.", "narrative": "Treinado para abordar naves e decidir rápido.", "attributes": {"str": 2}, "items": [{"name": "Rifle de pregos"}, {"name": "Colete balístico"}], "powers": ["Fogo de Supressão"]},
+      {"name": "Engenheira", "category": "funcao", "description": "Mantém a estação viva.", "narrative": "Fala a língua das máquinas e dos dutos.", "attributes": {"int": 2}, "skills": {"Investigação": 2}, "items": [{"name": "Cortador de plasma"}], "powers": ["Sobrecarga"]},
+      {"name": "Médico de Bordo", "category": "funcao", "description": "Cuida da equipe.", "narrative": "Percebe quem sangra e quem só finge.", "attributes": {"wis": 2}, "skills": {"Medicina": 2}, "items": [{"name": "Kit médico", "qty": 3}], "powers": ["Estimulante"]},
+      {"name": "Negociadora", "category": "funcao", "description": "Voz da Companhia.", "narrative": "Consegue que MÃE responda, às vezes.", "attributes": {"cha": 2}, "skills": {"Persuasão": 2, "Enganação": 2}, "powers": ["Protocolo de Prioridade"]}
+    ],
+    "powers": [
+      {"name": "Fogo de Supressão", "description": "Rajada que prende o alvo no lugar.", "bonus": 2, "damage": "1d6", "cooldown": 3, "kinds": ["attack"], "cost": {"resource": "Bateria", "amount": 1}},
+      {"name": "Sobrecarga", "description": "Frita um circuito próximo.", "bonus": 3, "damage": "2d6", "damage_type": "elétrico", "cooldown": 3, "kinds": ["attack", "skill"], "cost": {"resource": "Bateria", "amount": 2}},
+      {"name": "Estimulante", "description": "Injeção que põe alguém de pé.", "heal": "2d6", "cooldown": 4, "kinds": ["any"]},
+      {"name": "Protocolo de Prioridade", "description": "Invoca uma ordem da Companhia que MÃE precisa cumprir.", "bonus": 3, "cooldown": 6, "kinds": ["skill"]}
+    ],
+    "items": [
+      {"name": "Rifle de pregos", "category": "weapon", "slot": "arma", "dice": "1d10", "ability": "dex", "damage_type": "perfuração", "tier": "comum", "value": 40},
+      {"name": "Cortador de plasma", "category": "weapon", "slot": "arma", "dice": "2d4", "ability": "int", "damage_type": "elétrico", "tier": "incomum", "value": 55, "description": "Ferramenta de corte que também corta gente."},
+      {"name": "Colete balístico", "category": "armor", "slot": "armadura", "tier": "comum", "value": 30, "bonuses": [{"type": "armor", "value": 2}]},
+      {"name": "Traje pressurizado", "category": "armor", "slot": "armadura", "tier": "incomum", "value": 80, "bonuses": [{"type": "armor", "value": 1}, {"type": "resource_max", "target": "Oxigênio", "value": 5}]},
+      {"name": "Kit médico", "category": "consumable", "tier": "comum", "value": 15, "heal": "1d8"},
+      {"name": "Cilindro de oxigênio", "category": "consumable", "tier": "comum", "value": 20, "description": "Recarrega o traje."},
+      {"name": "Cartão de acesso do Setor Sete", "category": "key", "tier": "raro", "value": 0, "description": "Cartão manchado de sangue com o logotipo da Meridiana."}
+    ],
+    "npc_types": [
+      {"name": "Sintético", "description": "Androide de serviço com a programação corrompida.", "resistances": ["perfuração"], "vulnerabilities": ["elétrico"], "immunities": ["veneno"]},
+      {"name": "Enxerto", "description": "Massa biológica do Setor Sete que veste corpos da equipe.", "resistances": ["elétrico"], "vulnerabilities": ["fogo"], "hp_mult": 1.5},
+      {"name": "Humano", "description": "Tripulante assustado."}
+    ],
+    "regions": [
+      {"name": "Anel Externo", "npc_level": [1, 2], "realm": "Hélio-9"},
+      {"name": "Anel Interno", "npc_level": [2, 3], "realm": "Hélio-9"},
+      {"name": "Anel Industrial", "npc_level": [3, 5], "realm": "Hélio-9"},
+      {"name": "Laboratório", "npc_level": [6, 8], "realm": "Setor Selado"}
+    ],
+    "realms": [
+      {"name": "Hélio-9", "description": "A estação."},
+      {"name": "Setor Selado", "known": false, "description": "O laboratório que MÃE trancou."}
+    ],
+    "map": {
+      "start": "Doca Alfa",
+      "links": [
+        {"from": "Doca Alfa", "to": "Anel Habitacional", "travel_text": "Corredor de rotação, luzes de emergência."},
+        {"from": "Anel Habitacional", "to": "Núcleo de MÃE", "travel_text": "Elevador de serviço, música ambiente."},
+        {"from": "Anel Habitacional", "to": "Refinaria", "travel_text": "Duto de manutenção apertado e quente."},
+        {"from": "Refinaria", "to": "Setor Sete", "travel_text": "Porta blindada com leitor de cartão.", "hidden": true}
+      ]
+    },
+    "location_settings": {"encounter_chance": 0.25, "speed_kmh": 3},
+    "encounters": [
+      {"name": "Sintético de manutenção", "hostile": true, "toughness": "normal", "creature": "Sintético", "weight": 2, "description": "Um androide de limpeza para no meio do corredor e vira a cabeça 180 graus."},
+      {"name": "Tripulante escondido", "description": "Alguém respira dentro de um armário de ferramentas.", "weight": 2},
+      {"name": "Enxerto", "hostile": true, "toughness": "tough", "creature": "Enxerto", "region": "Anel Industrial", "description": "O uniforme de um técnico anda sozinho, cheio de algo que pulsa."}
+    ],
+    "factions": [
+      {"id": "meridiana", "name": "Companhia Orbital Meridiana", "description": "Dona da estação. Quer a carga, não sobreviventes.", "members": ["MÃE"]},
+      {"id": "tripulacao", "name": "Tripulação da Hélio-9", "description": "Quem sobrou da equipe.", "members": ["Dra. Yuna Ferraz", "Cabo Dinis"]}
+    ],
+    "arcs": [
+      {"id": "setor-sete", "title": "O que há no Setor Sete", "theme": "A Companhia cultivava algo vivo no laboratório e MÃE tem ordem de protegê-lo.", "min_quests": 2, "conclusion": "O Setor Sete é destruído, levado para a Terra ou libertado.", "secrets": ["MÃE selou o Setor Sete com gente viva lá dentro.", "A Dra. Yuna criou o Enxerto a pedido da Companhia.", "A nave de resgate tem ordem de levar uma amostra, não sobreviventes."]}
+    ],
+    "quests": [
+      {"id": "sinal", "title": "Por que a Hélio-9 parou", "description": "Descobrir o que calou a estação há 30 dias.", "status": "accepted", "xp": 100},
+      {"id": "yuna", "title": "A doutora trancada", "description": "Tirar a Dra. Yuna da enfermaria.", "status": "available", "xp": 150},
+      {"id": "cartao", "title": "Acesso ao Setor Sete", "description": "Achar um cartão de acesso ao laboratório.", "status": "planned", "xp": 200}
+    ],
+    "events": [
+      {"id": "queda", "title": "Queda de energia", "target_turns": 3, "beats": "As luzes apagam anel por anel. MÃE anuncia, calma, que o suporte de vida entra em modo de economia. Portas destravam sozinhas no escuro.", "on_complete": [{"type": "quest", "quest_id": "cartao", "status": "available"}]}
+    ],
+    "triggers": [
+      {"id": "apagao", "when": [{"fact": "turn", "value": 5}], "apply": [{"type": "event_start", "event_id": "queda"}]},
+      {"id": "cartao-achado", "when": [{"fact": "item", "name": "Cartão de acesso do Setor Sete"}], "apply": [{"type": "quest", "quest_id": "cartao", "status": "completed"}, {"type": "realm_reveal", "name": "Setor Selado"}]},
+      {"id": "pista", "when": [{"fact": "outcome", "op": "gte", "value": "great_success"}], "apply": [{"type": "arc_reveal", "arc_id": "setor-sete"}]},
+      {"id": "sem-ar", "when": [{"fact": "resource", "name": "Oxigênio", "op": "lte", "value": 0}], "apply": [{"type": "story", "text": "O traje apita sem parar: o oxigênio acabou. Narre a asfixia começando e dê ao jogador um único turno para agir."}]},
+      {"id": "fim", "when": [{"fact": "arc", "arc_id": "setor-sete", "value": "concluded"}], "apply": [{"type": "xp", "amount": 500}, {"type": "end_game", "result": "win"}]}
+    ],
+    "premade_characters": [
+      {"name": "Sargento Iara Mbeki", "description": "Fuzileira da Meridiana, dez anos de abordagens.", "backstory": "Tem um contrato que paga em dobro se a carga voltar intacta e ninguém fizer perguntas.", "traits": ["Fuzileiro"], "attributes": {"str": 16, "con": 15, "dex": 13}},
+      {"name": "Theo Kassab", "description": "Engenheiro que montou metade da Hélio-9.", "backstory": "Saiu da estação seis meses antes do silêncio. Ainda tem as senhas de manutenção.", "traits": ["Engenheira"], "attributes": {"int": 17, "dex": 13}, "items": [{"name": "Cilindro de oxigênio"}]},
+      {"name": "Dra. Lia Moraes", "description": "Médica de bordo da nave de resgate.", "backstory": "Foi colega de faculdade da Dra. Yuna e recebeu dela uma mensagem que não entendeu.", "traits": ["Médico de Bordo"], "attributes": {"wis": 16, "int": 14}}
+    ],
+    "death": {"permadeath": false, "instructions": "O personagem não morre: acorda numa cápsula médica de MÃE, com um implante que não pediu e uma dívida com a Companhia."},
+    "end_game": {
+      "win": {"instructions": "A Hélio-9 fica para trás. Mostre o que o jogador levou, o que deixou e o que a Companhia vai cobrar."},
+      "lose": {"instructions": "A estação se cala de novo. Narre a última transmissão do jogador, que talvez alguém ouça."}
+    }
+  }
+}

@@ -33,8 +33,9 @@ def _text(value, limit: int) -> str:
 def death_rules(sim: dict | None) -> dict:
     raw = world.section(sim, "death")
     raw = raw if isinstance(raw, dict) else {}
+    # O modo de jogo pode endurecer: "permadeath" no modo vale mesmo com o mundo em false.
     return {
-        "permadeath": raw.get("permadeath") is True,
+        "permadeath": raw.get("permadeath") is True or world.mode(sim).get("permadeath") is True,
         "instructions": _text(raw.get("instructions"), 600) or DEFAULT_DEATH,
     }
 

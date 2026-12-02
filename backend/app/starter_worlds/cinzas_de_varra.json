@@ -1,0 +1,125 @@
+{
+  "scenario": {
+    "title": "Cinzas de Varra",
+    "description": "Fantasia sombria. Uma chuva de cinzas cobre o reino de Varra há nove anos e os mortos voltam cinzentos. Você chega a Porto Fuligem, a última cidade com muralha, quando o sino da praça toca sozinho.",
+    "tags": ["fantasia sombria", "mundo", "d20", "mortos-vivos", "exploração"],
+    "ai_instructions": "Narre em português, segunda pessoa, tom sombrio e concreto. A cinza está em tudo: no pão, nos cílios, na água. Mortos cinzentos são lentos e silenciosos até sentirem calor. Fogo é precioso e perigoso. NPCs têm medo, fome e interesses próprios; ninguém é herói por padrão. Nunca resolva um combate sem rolagem do motor.",
+    "plot_essentials": "Varra caiu sob a Chuva Cinzenta há nove anos. Porto Fuligem resiste atrás da muralha, governado pela Guarda-Cinza. A Ordem do Poço guarda a única água limpa. Ninguém volta das Minas de Brasa, ao norte, de onde a cinza parece nascer.",
+    "authors_note": "Mantenha a escassez: comida, luz e confiança acabam.",
+    "story_starts": [
+      {"id": "portao", "title": "No portão", "text": "A cinza cai fina como farinha quando você chega ao portão de Porto Fuligem. Um guarda de máscara de couro ergue a lanterna até seu rosto. Atrás dele, na praça, o sino velho começa a tocar sozinho, e todos na fila param de respirar."},
+      {"id": "poco", "title": "No Poço", "text": "Você acorda num catre da Ordem do Poço com a garganta em brasa. Irmã Odete mede sua febre com a palma da mão e diz, baixo, que você foi achado vivo na Estrada Morta. Ninguém é achado vivo na Estrada Morta."}
+    ],
+    "story_cards": [
+      {"title": "Porto Fuligem", "type": "location", "triggers": ["Porto Fuligem", "cidade"], "entry": "Última cidade murada de Varra. Telhados pretos de cinza, ruas estreitas, lampiões racionados. A praça tem um sino que ninguém toca há anos.", "sheet": {"world": "Varra", "region": "Muralha", "coordinates": {"x": 0, "y": 0}, "areas": [{"name": "Praça do Sino", "description": "Pedras rachadas e o sino de bronze esverdeado."}, {"name": "Taverna da Brasa Fria", "description": "Lareira apagada por lei; cerveja rala; mercadores de tudo."}, {"name": "Quartel da Guarda-Cinza", "description": "Máscaras de couro penduradas, cheiro de óleo de lâmpada."}]}},
+      {"title": "Ordem do Poço", "type": "location", "triggers": ["Poço", "Ordem do Poço"], "entry": "Mosteiro em volta de um poço profundo de água limpa. As irmãs cobram em serviço, não em ouro.", "sheet": {"world": "Varra", "region": "Muralha", "coordinates": {"x": 2, "y": 1}, "areas": [{"name": "Claustro", "description": "Arcos baixos e catres de doentes."}, {"name": "Boca do Poço", "description": "Corda grossa, balde de cobre, frio que sobe do fundo."}]}},
+      {"title": "Estrada Morta", "type": "location", "triggers": ["Estrada Morta"], "entry": "Antiga estrada real entre a muralha e o norte, ladeada por carroças abandonadas e vultos parados na cinza.", "sheet": {"world": "Varra", "region": "Ermos Cinzentos", "coordinates": {"x": 0, "y": 12}}},
+      {"title": "Aldeia de Sal", "type": "location", "triggers": ["Aldeia de Sal"], "entry": "Vilarejo cercado por um anel de sal grosso. Os moradores juram que o sal afasta os cinzentos.", "sheet": {"world": "Varra", "region": "Ermos Cinzentos", "coordinates": {"x": -6, "y": 15}, "areas": [{"name": "Anel de Sal", "description": "Linha branca no chão preto, refeita todo amanhecer."}]}},
+      {"title": "Minas de Brasa", "type": "location", "triggers": ["Minas de Brasa", "minas"], "entry": "Bocas de mina ao pé da serra norte. O ar treme de calor e a cinza sobe em vez de cair.", "sheet": {"world": "Varra", "region": "Serra Norte", "coordinates": {"x": 3, "y": 30}, "areas": [{"name": "Galeria Alta", "description": "Trilhos de vagonete e lanternas ainda acesas."}, {"name": "Poço de Descida", "description": "Elevador de corrente que desce para o escuro quente."}]}},
+      {"title": "Coração da Brasa", "type": "location", "triggers": ["Coração da Brasa"], "entry": "Caverna sob as minas onde algo enorme respira fogo devagar.", "sheet": {"world": "Coração da Brasa", "region": "Profundezas", "coordinates": {"x": 3, "y": 32}}},
+      {"title": "Capitã Morwen", "type": "character", "triggers": ["Morwen", "capitã"], "entry": "Comandante da Guarda-Cinza. Prática, cansada, mente quando acha que a verdade mata. Esconde uma mordida cinzenta no antebraço.", "sheet": {"personality": "seca, protetora, desconfiada", "status": "alive"}},
+      {"title": "Irmã Odete", "type": "character", "triggers": ["Odete", "irmã"], "entry": "Curandeira da Ordem do Poço. Fala pouco, observa muito. Sabe que a água do poço está ficando morna.", "sheet": {"personality": "calma, firme, cheia de segredos", "status": "alive"}},
+      {"title": "Tibério Fole", "type": "character", "triggers": ["Tibério", "Fole"], "entry": "Mercador de lanternas e informações na Taverna da Brasa Fria. Vende qualquer coisa, inclusive gente.", "sheet": {"personality": "simpático, ganancioso, covarde", "status": "alive"}}
+    ]
+  },
+  "world": {
+    "rules": "d20",
+    "narrator": "A cinza cai sem parar. Mortos cinzentos sentem calor e vão atrás dele. Fogo, sal e água do Poço são as únicas defesas conhecidas.",
+    "summary_focus": "Quem sabe da mordida da Capitã, o estado da água do Poço e cada fonte de fogo que o jogador usou.",
+    "default_mode": "padrao",
+    "level_progression": {
+      "quest_xp": 150, "discovery_xp": 40,
+      "titles": [{"level": 3, "title": "Andarilho da Cinza"}, {"level": 6, "title": "Portador da Chama"}, {"level": 10, "title": "Última Luz de Varra"}]
+    },
+    "resources": [
+      {"name": "Óleo", "max": 6, "initial": 3, "recharge": 0, "usage": "Lanterna e tochas gastam Óleo. Sem Óleo, nada de fogo."}
+    ],
+    "trait_categories": [{"id": "vocacao", "name": "Vocação", "start": 1}, {"id": "marca", "name": "Marca da Cinza", "start": 0}],
+    "traits": [
+      {"name": "Guarda-Cinza", "category": "vocacao", "description": "Soldado da muralha.", "narrative": "Treinado para segurar a linha contra os cinzentos.", "attributes": {"str": 2}, "bonuses": [{"type": "armor", "value": 1}], "items": [{"name": "Lança de guarda"}, {"name": "Máscara de couro"}], "powers": ["Muralha Viva"]},
+      {"name": "Lâmina de Fuligem", "category": "vocacao", "description": "Ladrão dos telhados pretos.", "narrative": "Some na cinza e conhece cada calha da cidade.", "skills": {"Furtividade": 2, "Prestidigitação": 2}, "items": [{"name": "Adaga de vidro negro"}], "powers": ["Passo de Fuligem"]},
+      {"name": "Acendedor", "category": "vocacao", "description": "Herdeiro dos magos do fogo.", "narrative": "Carrega uma brasa viva no peito; os cinzentos sentem você de longe.", "attributes": {"int": 2}, "items": [{"name": "Lanterna de ferro"}], "powers": ["Língua de Brasa"]},
+      {"name": "Irmão do Poço", "category": "vocacao", "description": "Servo da Ordem do Poço.", "narrative": "Cura com água limpa e paciência.", "attributes": {"wis": 2}, "items": [{"name": "Cantil do Poço", "qty": 2}], "powers": ["Bênção da Água"]},
+      {"name": "Sobrevivente da Estrada", "category": "marca", "min_level": 3, "description": "Atravessou a Estrada Morta sozinho.", "narrative": "Cinzentos às vezes o ignoram, como se o reconhecessem.", "skills": {"Sobrevivência": 2}}
+    ],
+    "powers": [
+      {"name": "Muralha Viva", "description": "Firma os pés e devolve o golpe.", "bonus": 2, "cooldown": 3, "kinds": ["attack", "save"]},
+      {"name": "Passo de Fuligem", "description": "Desaparece numa nuvem de cinza.", "bonus": 3, "cooldown": 4, "kinds": ["skill"]},
+      {"name": "Língua de Brasa", "description": "Um jato de fogo da lanterna.", "bonus": 2, "damage": "2d6", "damage_type": "fogo", "cooldown": 2, "kinds": ["attack"], "cost": {"resource": "Óleo", "amount": 1}},
+      {"name": "Bênção da Água", "description": "Lava a ferida com água do Poço.", "heal": "2d4+2", "cooldown": 4, "kinds": ["any"]}
+    ],
+    "items": [
+      {"name": "Lança de guarda", "category": "weapon", "slot": "arma", "dice": "1d8", "ability": "str", "tier": "comum", "value": 12},
+      {"name": "Adaga de vidro negro", "category": "weapon", "slot": "arma", "dice": "1d4", "ability": "dex", "tier": "incomum", "value": 25, "description": "Corta cinzentos como se fossem papel molhado.", "damage_type": "corte"},
+      {"name": "Lanterna de ferro", "category": "accessory", "slot": "acessório", "tier": "comum", "value": 8, "bonuses": [{"type": "resource_max", "target": "Óleo", "value": 2}]},
+      {"name": "Máscara de couro", "category": "armor", "slot": "cabeça", "tier": "comum", "value": 6, "bonuses": [{"type": "armor", "value": 1}]},
+      {"name": "Cantil do Poço", "category": "consumable", "tier": "incomum", "value": 15, "heal": "1d6", "description": "Água limpa. Ferve na boca de um cinzento."},
+      {"name": "Saco de sal grosso", "category": "consumable", "tier": "comum", "value": 4, "description": "Uma linha de sal que cinzentos não cruzam por um tempo."},
+      {"name": "Brasa engarrafada", "category": "weapon", "slot": "arma", "dice": "2d6", "ability": "dex", "damage_type": "fogo", "tier": "raro", "value": 60, "description": "Frasco de vidro com uma brasa que nunca apaga."}
+    ],
+    "npc_types": [
+      {"name": "Cinzento", "description": "Morto que a cinza levantou. Lento, frio, atraído por calor.", "resistances": ["físico", "perfuração"], "vulnerabilities": ["fogo"], "immunities": ["veneno"]},
+      {"name": "Fera de Brasa", "description": "Bicho da serra que respira faíscas.", "resistances": ["fogo"], "vulnerabilities": ["frio"], "hp_mult": 1.5},
+      {"name": "Humano", "description": "Gente desesperada."}
+    ],
+    "regions": [
+      {"name": "Muralha", "npc_level": [1, 2], "realm": "Varra"},
+      {"name": "Ermos Cinzentos", "npc_level": [2, 4], "realm": "Varra"},
+      {"name": "Serra Norte", "npc_level": [4, 7], "realm": "Varra"},
+      {"name": "Profundezas", "npc_level": [8, 10], "realm": "Coração da Brasa"}
+    ],
+    "realms": [
+      {"name": "Varra", "description": "O reino coberto de cinza."},
+      {"name": "Coração da Brasa", "known": false, "description": "O que existe sob as Minas de Brasa."}
+    ],
+    "map": {
+      "start": "Porto Fuligem",
+      "links": [
+        {"from": "Porto Fuligem", "to": "Ordem do Poço", "travel_text": "Ruelas cobertas de cinza até o mosteiro."},
+        {"from": "Porto Fuligem", "to": "Estrada Morta", "travel_text": "Pelo portão norte, sob o olhar da Guarda."},
+        {"from": "Estrada Morta", "to": "Aldeia de Sal", "travel_text": "Um desvio entre carroças queimadas.", "hidden": true},
+        {"from": "Estrada Morta", "to": "Minas de Brasa", "travel_text": "Dois dias de subida no calor que aumenta."},
+        {"from": "Minas de Brasa", "to": "Coração da Brasa", "travel_text": "O elevador de corrente desce para o escuro quente.", "hidden": true}
+      ]
+    },
+    "location_settings": {"encounter_chance": 0.3},
+    "encounters": [
+      {"name": "Bando de cinzentos", "hostile": true, "toughness": "weak", "creature": "Cinzento", "region": "Ermos Cinzentos", "weight": 3, "description": "Quatro vultos parados na cinza viram a cabeça ao mesmo tempo."},
+      {"name": "Saqueadores da estrada", "hostile": true, "toughness": "normal", "creature": "Humano", "region": "Ermos Cinzentos", "description": "Gente de pano no rosto quer seu óleo e sua comida."},
+      {"name": "Peregrina cega", "region": "Ermos Cinzentos", "description": "Uma velha anda sozinha cantando e não tem medo de nada."},
+      {"name": "Fera de Brasa", "hostile": true, "toughness": "tough", "creature": "Fera de Brasa", "region": "Serra Norte", "description": "Algo do tamanho de um cavalo sopra faíscas entre as pedras."}
+    ],
+    "factions": [
+      {"id": "guarda-cinza", "name": "Guarda-Cinza", "description": "Governa Porto Fuligem com toque de recolher e racionamento.", "members": ["Capitã Morwen"]},
+      {"id": "ordem-do-poco", "name": "Ordem do Poço", "description": "Guarda a única água limpa e cobra em serviço.", "members": ["Irmã Odete"]},
+      {"id": "mercadores", "name": "Liga da Lanterna", "description": "Mercadores de óleo e contrabando.", "members": ["Tibério Fole"]}
+    ],
+    "arcs": [
+      {"id": "origem", "title": "A origem da cinza", "theme": "A cinza nasce de algo vivo sob as Minas de Brasa.", "min_quests": 2, "conclusion": "A chama sob a serra é apagada, domada ou libertada.", "secrets": ["A Capitã Morwen foi mordida e está virando cinzenta devagar.", "A água do Poço esquenta porque o Coração da Brasa está acordando.", "O sino toca sozinho quando o Coração respira."]}
+    ],
+    "quests": [
+      {"id": "sino", "title": "Por que o sino toca", "description": "O sino da praça tocou sozinho na sua chegada. Descubra o que o move.", "status": "accepted", "xp": 100},
+      {"id": "agua", "title": "A água morna", "description": "Irmã Odete quer saber por que o Poço está esquentando.", "status": "available", "xp": 150},
+      {"id": "minas", "title": "Descer às Minas de Brasa", "description": "Chegar às Minas de Brasa e voltar vivo.", "status": "planned", "xp": 250}
+    ],
+    "events": [
+      {"id": "toque", "title": "O segundo toque", "target_turns": 3, "beats": "O sino toca de novo, mais longo. A cinza na praça sobe em espiral. Cinzentos aparecem do lado de fora da muralha, todos virados para o norte.", "on_complete": [{"type": "quest", "quest_id": "minas", "status": "available"}]}
+    ],
+    "triggers": [
+      {"id": "abertura", "when": [{"fact": "turn", "value": 4}], "apply": [{"type": "event_start", "event_id": "toque"}]},
+      {"id": "chegou-minas", "when": [{"fact": "location", "title": "Minas de Brasa"}], "apply": [{"type": "quest", "quest_id": "minas", "status": "completed"}, {"type": "realm_reveal", "name": "Coração da Brasa"}, {"type": "story", "text": "O calor das minas tem pulso, como um coração lá embaixo. Mostre o elevador de corrente que desce."}]},
+      {"id": "pista", "when": [{"fact": "outcome", "op": "gte", "value": "great_success"}], "apply": [{"type": "arc_reveal", "arc_id": "origem"}]},
+      {"id": "fim", "when": [{"fact": "arc", "arc_id": "origem", "value": "concluded"}], "apply": [{"type": "xp", "amount": 500}, {"type": "end_game", "result": "win"}]}
+    ],
+    "premade_characters": [
+      {"name": "Brena Marteleira", "description": "Guarda-Cinza veterana, braço forte e humor curto.", "backstory": "Perdeu a irmã no primeiro ano da Chuva e jurou nunca mais recuar da muralha.", "traits": ["Guarda-Cinza"], "attributes": {"str": 16, "con": 15, "dex": 12}},
+      {"name": "Fio", "description": "Ladra de telhados que nunca viu o sol.", "backstory": "Nasceu depois da Chuva. Rouba óleo da Liga da Lanterna e revende barato aos pobres.", "traits": ["Lâmina de Fuligem"], "attributes": {"dex": 17, "cha": 13}, "items": [{"name": "Saco de sal grosso", "qty": 2}]},
+      {"name": "Aurélio Tição", "description": "Último aprendiz dos Acendedores.", "backstory": "Seu mestre se queimou por dentro tentando apagar a cinza. Ele guardou a lanterna e as anotações.", "traits": ["Acendedor"], "attributes": {"int": 17, "wis": 13, "str": 9}}
+    ],
+    "death": {"permadeath": false, "instructions": "O personagem não morre: acorda na Ordem do Poço dias depois, com uma cicatriz cinzenta e algo perdido (óleo, item ou um favor da Ordem)."},
+    "end_game": {
+      "win": {"instructions": "A cinza para de cair pela primeira vez em nove anos. Mostre Porto Fuligem vendo o céu e o preço que o jogador pagou."},
+      "lose": {"instructions": "A muralha cai. Narre a última noite de Porto Fuligem com dignidade, sem salvar ninguém no último segundo."}
+    }
+  }
+}
