@@ -145,14 +145,14 @@ def start_event(sim: dict, event_id: str) -> str:
     return f"Evento começou: {event.get('title')}."
 
 
-def tick_events(sim: dict) -> tuple[list[str], list[dict], list[str]]:
+def tick_events(sim: dict) -> tuple[list[str], list[list[dict]], list[str]]:
     """Avança cada evento ativo uma vez por turno.
 
-    Devolve (linhas ao narrador, efeitos a aplicar, notas ao jogador).
+    Devolve (linhas ao narrador, efeitos de cada evento concluído, notas ao jogador).
     """
     turn = int(sim.get("turn") or 0)
     lines: list[str] = []
-    effects: list[dict] = []
+    effects: list[list[dict]] = []
     notes: list[str] = []
     for event in events_of(sim).values():
         if not isinstance(event, dict) or event.get("status") != "active":
@@ -173,7 +173,9 @@ def tick_events(sim: dict) -> tuple[list[str], list[dict], list[str]]:
         )
         if done >= target:
             event["status"] = "completed"
-            effects.extend(e for e in event.get("on_complete") or [] if isinstance(e, dict))
+            batch = [e for e in event.get("on_complete") or [] if isinstance(e, dict)]
+            if batch:
+                effects.append(batch)
             notes.append(f"Evento concluído: {event.get('title')}.")
     return lines, effects, notes
 

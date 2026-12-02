@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import copy
+import logging
 
 from app.sim import outcomes, quests, society, state as sim_state, story
+
+log = logging.getLogger("app.sim.triggers")
 
 # Chaves que um gatilho pode mudar; voltam ao que eram se um efeito falha.
 _TOUCHED = ("quests", "flags", "story_queue", "events", "arcs", "factions")
@@ -378,13 +381,13 @@ def advance_world(conn, adventure_id: str, sim: dict, *, user: str = "",
     notes: list[str] = []
     for hit in refresh(conn, adventure_id, sim, user=user, cards=cards):
         notes.extend(hit.get("notes") or [])
-    lines, effects, event_notes = story.tick_events(sim)
+    lines, batches, event_notes = story.tick_events(sim)
     notes.extend(event_notes)
-    if effects:
+    for batch in batches:
         try:
-            notes.extend(apply_effects(sim, effects))
-        except quests.QuestError:
-            pass
+            notes.extend(apply_effects(sim, batch))
+        except quests.QuestError as exc:
+            log.warning("sim: efeito de evento recusado em %s: %s", adventure_id, exc.message)
     notes.extend(story.check_arcs(sim))
     for hit in refresh(conn, adventure_id, sim, user=user, cards=cards):
         notes.extend(hit.get("notes") or [])

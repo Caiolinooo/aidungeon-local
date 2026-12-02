@@ -818,7 +818,7 @@ def build_context(adventure: dict, actions: list[dict], cfg: dict,
     world_block = sim_state_mod.render_world(adventure)
     if world_block:
         volatile_parts.append(_fit_budget(
-            world_block, int(budgets.get("sim_world", 450))))
+            world_block, int(budgets.get("sim_world", 700))))
 
     messages: list[dict] = [{"role": "system", "content": "\n\n".join(system_parts)}]
 

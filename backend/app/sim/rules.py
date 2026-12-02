@@ -200,14 +200,8 @@ def _skill_d20(out: Resolution, actor: dict, pack: dict, intent: dict,
     total = die + modifier + prof - int(penalty or 0)
     table = pack.get("dc") or {}
     target = int(table.get(intent.get("difficulty") or "medium", 15))
-    if total >= target + 10:
-        label = "sucesso excepcional"
-    elif total <= target - 10:
-        label = "fracasso desastroso"
-    elif total >= target:
-        label = "SUCESSO"
-    else:
-        label = "FALHA"
+    tier = outcomes.d20_skill(die, total - target)
+    label = outcomes.label(tier)
     skill = (intent.get("skill") or "").strip() or ability
     short = _ABILITY_SHORT.get(ability, ability.upper())
     net = modifier + prof - int(penalty or 0)
@@ -215,7 +209,7 @@ def _skill_d20(out: Resolution, actor: dict, pack: dict, intent: dict,
     net_txt = "" if net == 0 else f" {_signed(net)}"
     _step(out, "skill",
           f"{skill} ({short}): d20 {dice_txt}{net_txt} = {total} vs CD {target} — {label}")
-    out.outcome = outcomes.d20_skill(die, total - target)
+    out.outcome = tier
     out.outcome_kind = "skill"
 
 
@@ -263,8 +257,11 @@ def _skill_d100(out: Resolution, actor: dict, pack: dict, intent: dict,
     alvo = _d100_target(base, penalty, pack, intent.get("difficulty") or "medium")
     rolled = dice.roll_d100(rng)
     label = _d100_level(rolled, alvo, base)
+    tier = outcomes.d100_skill(label, rolled, alvo)
+    if tier == "mixed":
+        label = "SUCESSO COM CUSTO"
     _step(out, "skill", f"{skill}: d100 {rolled} vs {alvo} — {label}")
-    out.outcome = outcomes.d100_skill(label, rolled, alvo)
+    out.outcome = tier
     out.outcome_kind = "skill"
 
 

@@ -20,8 +20,12 @@ def test_tiers_are_ordered_and_success_starts_at_mixed():
 
 
 def test_d20_skill_margins():
-    assert outcomes.d20_skill(20, -5) == "critical_success"
-    assert outcomes.d20_skill(1, 5) == "critical_failure"
+    assert outcomes.d20_skill(20, 0) == "critical_success"
+    # O natural não atravessa a CD: 20 que não alcança falha, 1 que alcança passa.
+    assert outcomes.d20_skill(20, -5) == "failure"
+    assert outcomes.d20_skill(1, 5) == "success"
+    assert outcomes.d20_skill(1, -2) == "failure"
+    assert outcomes.d20_skill(1, -5) == "critical_failure"
     assert outcomes.d20_skill(12, 10) == "great_success"
     assert outcomes.d20_skill(12, 5) == "success"
     assert outcomes.d20_skill(12, 0) == "basic_success"
@@ -54,6 +58,7 @@ def test_rules_resolve_sets_the_tier():
     # 13 + DES 14 (+2) = 15 vs CD 15: margem 0
     assert out.outcome == "basic_success"
     assert out.outcome_kind == "skill"
+    assert out.steps[0]["text"].endswith("— SUCESSO BÁSICO")
 
 
 def test_world_can_rename_a_tier_and_change_its_prompt():

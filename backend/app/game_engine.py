@@ -971,7 +971,10 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
                         built.messages[-1]["content"], rules_block),
                 }
             if resolution is not None and player_action is not None:
-                rolled = {**resolution, "action_id": player_action["id"]}
+                rolled = {
+                    **{key: value for key, value in resolution.items() if key != "block"},
+                    "action_id": player_action["id"],
+                }
                 yield {"event": "rules_roll", "data": rolled}
                 _publish_live(adventure_id, "rules_roll", rolled)
 
@@ -1216,7 +1219,7 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
             if verdict is not None:
                 data["action_check"] = verdict.to_dict()
             if resolution is not None:
-                data["rules"] = resolution
+                data["rules"] = {key: value for key, value in resolution.items() if key != "block"}
             if action.get("adjudication"):
                 data["adjudication"] = action["adjudication"]
 

@@ -634,6 +634,9 @@ def put_options(adventure_id: str, body: OptionsBody,
 def post_world(adventure_id: str, body: WorldApplyBody,
                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     """Aplica um JSON de mundo a uma aventura já em curso (sem duplicar o que existe)."""
+    import json
+    if len(json.dumps(body.config, ensure_ascii=False)) > world.MAX_CHARS:
+        raise GameError(422, "world_too_large", "o JSON do mundo passou do limite")
     return _mutate_quests(adventure_id, info.user, lambda sim: world.install(sim, body.config))
 
 

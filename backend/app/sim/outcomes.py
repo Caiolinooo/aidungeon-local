@@ -104,10 +104,13 @@ def resolve_name(sim: dict | None, value: str) -> str:
 
 
 def d20_skill(die: int, margin: int) -> str:
-    if die == 20:
+    """O 20 e o 1 naturais só levam ao extremo do lado em que o total já caiu."""
+    if die == 20 and margin >= 0:
         return "critical_success"
-    if die == 1 or margin <= -10:
+    if margin <= -10:
         return "critical_failure"
+    if die == 1 and margin < 0:
+        return "critical_failure" if margin < -3 else "failure"
     if margin >= 10:
         return "great_success"
     if margin >= 5:
@@ -133,6 +136,11 @@ def d100_skill(label: str, rolled: int, alvo: int) -> str:
     if rolled <= alvo + 10:
         return "mixed"
     return "failure"
+
+
+def label(tier: str) -> str:
+    """Rótulo do passo de rolagem, o mesmo lado da escala que a faixa."""
+    return DEFAULTS[tier]["name"].upper() if tier in DEFAULTS else ""
 
 
 def d20_attack(die: int, hit: bool, margin: int) -> str:

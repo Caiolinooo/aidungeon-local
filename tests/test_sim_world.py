@@ -127,3 +127,32 @@ def test_apply_world_to_a_running_adventure(client):
     assert [row["id"] for row in res.json()["arcs"]] == ["sino"]
     bad = client.post(f"/api/adventures/{adv['id']}/sim/world", json={"config": {"arcs": 3}})
     assert bad.status_code == 422
+
+
+def test_reinstall_merges_tables_and_skips_same_trigger_without_id():
+    sim = state.empty()
+    world.install(sim, {"narrator": "Chove sempre.",
+                        "triggers": [{"when": [{"fact": "turn", "value": 2}],
+                                      "apply": [{"type": "flag", "name": "chuva", "value": True}]}]})
+    world.install(sim, {"summary_focus": "As dívidas.",
+                        "triggers": [{"when": [{"fact": "turn", "value": 2}],
+                                      "apply": [{"type": "flag", "name": "chuva", "value": True}]}]})
+    assert sim["world"]["narrator"] == "Chove sempre."
+    assert sim["world"]["summary_focus"] == "As dívidas."
+    assert len(sim["triggers"]) == 1
+
+
+def test_validate_warns_on_unknown_outcome_and_bad_default_mode():
+    _clean, errors, warnings = world.validate({
+        "triggers": [{"when": [{"fact": "outcome", "op": "gte", "value": "épico"}],
+                      "apply": [{"type": "flag", "name": "x", "value": True}]}],
+    })
+    assert "triggers[0]: desfecho desconhecido: épico" in warnings
+    _clean, errors, _w = world.validate({"default_mode": ["padrao"]})
+    assert errors and errors[0].startswith("default_mode")
+
+
+def test_public_sim_hides_world_text():
+    sim = state.empty()
+    world.install(sim, world.TEMPLATE)
+    assert "world" not in quests.public_sim(sim)

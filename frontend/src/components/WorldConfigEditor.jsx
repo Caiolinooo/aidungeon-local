@@ -26,19 +26,22 @@ export default function WorldConfigEditor({ scenarioId }) {
   const [report, setReport] = useState(null)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
+  const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
-    if (!scenarioId || !open) return
+    // Carrega uma vez: fechar e abrir de novo não apaga o que foi editado.
+    if (!scenarioId || !open || loaded) return
     let alive = true
     getScenarioWorld(scenarioId)
       .then((res) => {
         if (!alive) return
         const config = res?.config || {}
         setText(Object.keys(config).length ? JSON.stringify(config, null, 2) : '')
+        setLoaded(true)
       })
       .catch((e) => toast(e.message))
     return () => { alive = false }
-  }, [scenarioId, open, toast])
+  }, [scenarioId, open, loaded, toast])
 
   const run = async (fn) => {
     if (busy) return
@@ -92,7 +95,7 @@ export default function WorldConfigEditor({ scenarioId }) {
         <div className="mt-3 flex flex-col gap-2">
           <p className="text-xs text-zinc-500">
             Desfechos, modos de jogo, facções, arcos com segredos, eventos, missões e gatilhos.
-            Entra em cada aventura nova criada deste cenário. Os segredos não aparecem para quem joga.
+            Entra em cada aventura nova criada deste cenário. Quem joga não vê este JSON; os segredos só chegam ao narrador e ao painel do dono.
           </p>
           <textarea
             value={text}

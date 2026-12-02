@@ -171,8 +171,8 @@ def _modes(value, errors: list[str]) -> list[dict] | None:
             "id": mode_id,
             "name": name,
             "description": _text(row.get("description"), 300),
-            "instructions": _text(row.get("instructions"), 1500),
-            "npc_instructions": _text(row.get("npc_instructions"), 800),
+            "instructions": _text(row.get("instructions"), 600),
+            "npc_instructions": _text(row.get("npc_instructions"), 400),
             "difficulty": difficulty,
         })
     return out
@@ -189,12 +189,14 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
     for key in config:
         if key not in KNOWN_KEYS:
             warnings.append(f"{key}: chave desconhecida, ignorada")
-    for key in ("narrator", "summary_focus"):
+    for key, limit in (("narrator", 800), ("summary_focus", 1000)):
         if key in config:
             if not isinstance(config[key], str):
                 errors.append(f"{key}: precisa ser texto")
             else:
-                clean[key] = _text(config[key], 2000)
+                if len(_text(config[key], 100_000)) > limit:
+                    warnings.append(f"{key}: passou de {limit} caracteres, o resto é cortado")
+                clean[key] = _text(config[key], limit)
     if "success_levels" in config:
         levels = config["success_levels"]
         if not isinstance(levels, dict):
@@ -226,7 +228,7 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
             clean["game_modes"] = rows
     if "default_mode" in config:
         known = {row["id"] for row in clean.get("game_modes") or DEFAULT_MODES}
-        if config["default_mode"] not in known:
+        if not isinstance(config["default_mode"], str) or config["default_mode"] not in known:
             errors.append(f"default_mode: {config['default_mode']!r} não está em game_modes")
         else:
             clean["default_mode"] = config["default_mode"]
@@ -267,7 +269,23 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
                 else:
                     clean["flags"][_text(name, 60)] = value
     _check_references(probe, warnings)
+    _check_outcomes(config, clean, warnings)
     return clean, errors, warnings
+
+
+def _check_outcomes(config: dict, clean: dict, warnings: list[str]) -> None:
+    """Condição de desfecho com nome que nenhuma faixa tem nunca dispara."""
+    from app.sim import outcomes
+    probe = {"world": {"success_levels": clean.get("success_levels") or {}}}
+    rows = config.get("triggers") if isinstance(config.get("triggers"), list) else []
+    for i, trigger in enumerate(rows):
+        when = trigger.get("when") if isinstance(trigger, dict) else None
+        for clause in when if isinstance(when, list) else []:
+            if not isinstance(clause, dict) or clause.get("fact") != "outcome":
+                continue
+            value = clause.get("value")
+            if value not in (None, "") and not outcomes.resolve_name(probe, str(value)):
+                warnings.append(f"triggers[{i}]: desfecho desconhecido: {value}")
 
 
 def _check_references(probe: dict, warnings: list[str]) -> None:
@@ -302,7 +320,7 @@ def install(sim: dict, config: dict) -> list[str]:
     clean, errors, _warnings = validate(config)
     if errors:
         raise quests.QuestError("invalid_world", "; ".join(errors[:5]))
-    sim["world"] = {key: clean[key] for key in _TABLE_KEYS if key in clean}
+    sim["world"] = {**raw(sim), **{key: clean[key] for key in _TABLE_KEYS if key in clean}}
     notes = []
     for row in clean.get("factions") or []:
         probe = society.normalize_faction(copy.deepcopy(row), set())
@@ -322,11 +340,21 @@ def install(sim: dict, config: dict) -> list[str]:
     for row in clean.get("quests") or []:
         if state.fold(row.get("title") or "") not in titles:
             quests.create(sim, copy.deepcopy(row))
-    trigger_ids = {t.get("id") for t in quests.triggers_of(sim) if isinstance(t, dict)}
+    def shape(trigger: dict) -> tuple:
+        return (repr(trigger.get("when")), repr(trigger.get("apply")))
+
+    existing = [t for t in quests.triggers_of(sim) if isinstance(t, dict)]
+    trigger_ids = {t.get("id") for t in existing}
+    shapes = {shape(t) for t in existing}
     for row in clean.get("triggers") or []:
         if row.get("id") and row["id"] in trigger_ids:
             continue
-        quests.add_trigger(sim, copy.deepcopy(row))
+        # Sem id, compara já normalizado: o mesmo gatilho reaplicado não duplica.
+        normalized = quests.add_trigger(state.empty(), copy.deepcopy(row))
+        if not row.get("id") and shape(normalized) in shapes:
+            continue
+        added = quests.add_trigger(sim, copy.deepcopy(row))
+        shapes.add(shape(added))
     for name, value in (clean.get("flags") or {}).items():
         story.flags_of(sim).setdefault(name, value)
     if not sim.get("mode") or sim["mode"] not in {row["id"] for row in modes(sim)}:

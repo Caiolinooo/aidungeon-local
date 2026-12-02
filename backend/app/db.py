@@ -427,7 +427,9 @@ def _action_resolution(row: sqlite3.Row) -> dict | None:
     resolution = payload.get("resolution")
     if not isinstance(resolution, dict) or not resolution:
         return None
-    return resolution
+    # `block` é texto do narrador (beats de evento, segredo sendo revelado):
+    # fica no banco para o retry e não vai para quem lê o histórico.
+    return {key: value for key, value in resolution.items() if key != "block"}
 
 def _action_adjudication(row: sqlite3.Row) -> dict | None:
     """Resultado público do turno; snapshots privados continuam fora da API."""

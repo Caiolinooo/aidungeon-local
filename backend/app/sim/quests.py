@@ -59,6 +59,8 @@ def _text(value, limit: int, field: str) -> str:
 def _optional_int(value) -> int | None:
     if value is None or value == "":
         return None
+    if isinstance(value, str) and re.fullmatch(r"-?\d{1,6}", value.strip()):
+        return int(value.strip())
     if isinstance(value, bool) or not isinstance(value, int):
         raise QuestError("invalid_trigger", "número inválido")
     return value
@@ -662,6 +664,8 @@ def public_sim(sim: dict) -> dict:
     loaded.pop("rng", None)
     loaded.pop("story_queue", None)
     loaded.pop("flags", None)
+    loaded.pop("world", None)
+    loaded.pop("npc_plans", None)
     loaded["quests"] = public_quests(loaded, owner=False)
     loaded["triggers"] = public_triggers(loaded, owner=False)
     from app.sim import story

@@ -116,7 +116,8 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         recent = "\n".join((row.get("text") or "") for row in (actions or [])[-2:])
         for name in combat.stance_aggressors(loaded, pack, cards, recent):
             pre_notes.append(f"{name} parte para a briga.")
-        tactics = settings["npc_tactics_llm"] or loaded.get("npc_tactics_llm") is True
+        own = loaded.get("npc_tactics_llm")
+        tactics = own if isinstance(own, bool) else settings["npc_tactics_llm"]
         if tactics and combat.active_foes(loaded):
             plans = combat.llm_plans(
                 loaded, recent + "\n" + text, llm_cfg, transport, settings, cancel=cancel,
@@ -152,7 +153,8 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
     time_info = None
     if life_on:
         with db.session() as trig_conn:
-            triggers.refresh(trig_conn, adventure_id, loaded, user=user or "", cards=cards)
+            for hit in triggers.refresh(trig_conn, adventure_id, loaded, user=user or "", cards=cards):
+                pre_notes.extend(hit.get("notes") or [])
         time_info = life.advance(
             loaded, int(classified.get("minutes") or 30), classified.get("activity") or "other",
             key, cards, rng, settings["npc_colocation_chance"],
@@ -232,7 +234,12 @@ def reuse_block(actions: list[dict], retry_of: dict) -> str | None:
     if not prior:
         return None
     last = max(prior, key=lambda action: int(action.get("seq") or 0))
-    rules_payload = last.get("rules") if isinstance(last.get("rules"), dict) else None
+    if last.get("id") is None:
+        return None
+    # O bloco não sai na API (db._action_resolution): lê direto do banco.
+    with db.session() as conn:
+        stored = db.get_action_rules(conn, int(last["id"])) or {}
+    rules_payload = stored.get("resolution") if isinstance(stored.get("resolution"), dict) else None
     if not rules_payload:
         return None
     block = rules_payload.get("block")

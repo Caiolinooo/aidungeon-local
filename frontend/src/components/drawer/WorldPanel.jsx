@@ -12,7 +12,7 @@ const LINK = 'text-[11px] text-danger-300 hover:underline disabled:opacity-40'
 const ARC_STATUS = { active: 'Ativo', concluded: 'Concluído', failed: 'Perdido' }
 const EVENT_STATUS = { idle: 'Parado', active: 'Em curso', completed: 'Concluído' }
 
-function ArcRow({ arc, owner, busy, onRun, adventureId }) {
+function ArcRow({ arc, owner, spoilers, busy, onRun, adventureId }) {
   const secrets = Array.isArray(arc.secrets) ? arc.secrets : null
   const revealedIdx = Array.isArray(arc.revealed) ? arc.revealed : []
   // O dono recebe os segredos e os índices revelados; os outros, só o texto já revelado.
@@ -38,7 +38,7 @@ function ArcRow({ arc, owner, busy, onRun, adventureId }) {
       {shown.map((line, i) => (
         <p key={`s${i}`} className="text-[11px] text-info">Revelado: {line}</p>
       ))}
-      {owner && hidden.map((line, i) => (
+      {owner && spoilers && hidden.map((line, i) => (
         <p key={`h${i}`} className="text-[11px] text-muted">Segredo: {line}</p>
       ))}
       {owner && (
@@ -67,7 +67,7 @@ function ArcRow({ arc, owner, busy, onRun, adventureId }) {
   )
 }
 
-function EventRow({ event, owner, busy, onRun, adventureId }) {
+function EventRow({ event, owner, spoilers, busy, onRun, adventureId }) {
   return (
     <li className="flex flex-col gap-1 rounded-lg bg-elevated p-2">
       <div className="flex items-start justify-between gap-2">
@@ -85,7 +85,7 @@ function EventRow({ event, owner, busy, onRun, adventureId }) {
           </button>
         )}
       </div>
-      {owner && event.beats && <p className="text-[11px] text-secondary">{event.beats}</p>}
+      {owner && spoilers && event.beats && <p className="text-[11px] text-secondary">{event.beats}</p>}
       {owner && event.status !== 'active' && (
         <button type="button" disabled={busy} className={`${BUTTON} self-start`}
           onClick={() => onRun(() => startEvent(adventureId, event.id))}>
@@ -145,6 +145,8 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
   const [factionMembers, setFactionMembers] = useState('')
   const [worldText, setWorldText] = useState('')
   const [worldOpen, setWorldOpen] = useState(false)
+  // Quem é dono e também joga não lê os segredos sem querer.
+  const [spoilers, setSpoilers] = useState(false)
   const [worldError, setWorldError] = useState('')
   const modes = Array.isArray(view?.modes) ? view.modes : []
   const [arcTitle, setArcTitle] = useState('')
@@ -250,6 +252,13 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
         </label>
       )}
 
+      {owner && (arcs.length > 0 || events.length > 0) && (
+        <label className="flex items-center gap-2 text-[11px] text-muted">
+          <input type="checkbox" checked={spoilers} onChange={(e) => setSpoilers(e.target.checked)} />
+          Mostrar segredos dos arcos e roteiro dos eventos
+        </label>
+      )}
+
       {factions.length === 0 && <p className="text-[11px] text-muted">Nenhuma facção.</p>}
       <ul className="flex flex-col gap-2">
         {factions.map((faction) => (
@@ -260,14 +269,14 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
       {arcs.length === 0 && <p className="text-[11px] text-muted">Nenhum arco.</p>}
       <ul className="flex flex-col gap-2">
         {arcs.map((arc) => (
-          <ArcRow key={arc.id} arc={arc} owner={owner} busy={busy} onRun={onRun} adventureId={adventureId} />
+          <ArcRow key={arc.id} arc={arc} owner={owner} spoilers={spoilers} busy={busy} onRun={onRun} adventureId={adventureId} />
         ))}
       </ul>
 
       {events.length === 0 && <p className="text-[11px] text-muted">Nenhum evento.</p>}
       <ul className="flex flex-col gap-2">
         {events.map((event) => (
-          <EventRow key={event.id} event={event} owner={owner} busy={busy} onRun={onRun} adventureId={adventureId} />
+          <EventRow key={event.id} event={event} owner={owner} spoilers={spoilers} busy={busy} onRun={onRun} adventureId={adventureId} />
         ))}
       </ul>
 
