@@ -64,8 +64,12 @@ def _decide(foe: dict, rng) -> str:
 
 def npc_turn(out, state: dict, actor: dict, pack: dict, rng, counter) -> None:
     """Cada inimigo engajado age. `counter` é o ataque do motor (rules._counter)."""
+    from app.sim import party
     plans = state.pop("npc_plans", None)
     plans = plans if isinstance(plans, dict) else {}
+    # Companheiros agem primeiro; quem eles derrubam não revida.
+    if active_foes(state):
+        party.act(out, state, actor, pack, rng)
     for key, foe in active_foes(state):
         if actor.get("down"):
             return
@@ -87,6 +91,10 @@ def npc_turn(out, state: dict, actor: dict, pack: dict, rng, counter) -> None:
             out.steps.append({"label": "npc", "text": f"{name} recua e não ataca neste turno."})
             continue
         for _ in range(ACTIONS.get(foe.get("toughness") or "normal", 1)):
+            target = party.pick_target(state, actor, rng)
+            if target is not None:
+                party.foe_hits(out, target, foe, pack, rng)
+                continue
             counter(out, actor, pack, foe, rng)
             if actor.get("down"):
                 return
@@ -97,11 +105,14 @@ def stance_aggressors(state: dict, pack: dict | None, cards: list[dict], scene_t
     if not pack:
         return []
     from app import npc_assets, npc_bonds
-    from app.sim import rules
+    from app.sim import party, rules
     started = []
+    allies = party.card_ids(state)
     for card in npc_bonds.characters_in_text(cards, scene_text)[:4]:
         sheet = npc_assets.parse_sheet(card.get("sheet") or "")
         if sheet.get("status") in ("dead", "missing") or card.get("player_username"):
+            continue
+        if str(card.get("id")) in allies:
             continue
         bonds = npc_bonds.read_bonds(sheet)
         if npc_bonds.stance_of(bonds, obedience=npc_bonds._obedience_of(card)) != "attack":

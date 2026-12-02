@@ -10,7 +10,7 @@ from app.sim import outcomes, quests, society, state as sim_state, story
 log = logging.getLogger("app.sim.triggers")
 
 # Chaves que um gatilho pode mudar; voltam ao que eram se um efeito falha.
-_TOUCHED = ("quests", "flags", "story_queue", "events", "arcs", "factions")
+_TOUCHED = ("quests", "flags", "story_queue", "events", "arcs", "factions", "actors", "party", "ended")
 
 _OPS = {
     "eq": lambda left, right: left == right,
@@ -105,7 +105,17 @@ def build_facts(sim: dict, *, user: str = "", cards: list | None = None,
     turn = int(sim.get("turn") or 0)
     last = sim.get("last_outcome") if isinstance(sim.get("last_outcome"), dict) else {}
     outcome = last if last.get("turn") == turn and last.get("tier") else None
+    from app.sim import party
+    party_rows = party.members(sim)
+    ended = sim.get("ended") if isinstance(sim.get("ended"), dict) else None
     return {
+        "actor_key": sim_state.actor_key(user) if user else "",
+        "level": int((actor or {}).get("level") or 1) if actor else None,
+        "party": {
+            "cards": {str(row.get("card_id")) for row in party_rows.values() if isinstance(row, dict) and row.get("card_id")},
+            "names": {sim_state.fold(row.get("name") or "") for row in party_rows.values() if isinstance(row, dict)},
+        },
+        "ended": (ended or {}).get("result"),
         "turn": turn,
         "outcome": outcome,
         "flags": dict(sim.get("flags") or {}) if isinstance(sim.get("flags"), dict) else {},
@@ -236,6 +246,18 @@ def _clause_ok(clause: dict, facts: dict, sim: dict | None = None) -> bool:
         return _cmp(op or "gte", (facts.get("faction_rep") or {}).get(clause.get("faction_id")), clause.get("value"))
     if fact == "stage":
         return _stage_ok(clause, facts, sim)
+    if fact == "level":
+        return _cmp(op or "gte", facts.get("level"), clause.get("value"))
+    if fact == "party":
+        group = facts.get("party") or {}
+        inside = (
+            (clause.get("card_id") and clause["card_id"] in (group.get("cards") or set()))
+            or (clause.get("name") and sim_state.fold(clause["name"]) in (group.get("names") or set()))
+        )
+        return bool(inside) == (clause.get("value") is not False)
+    if fact == "ended":
+        result = facts.get("ended")
+        return bool(result) and (not clause.get("value") or result == clause["value"])
     if fact == "hp":
         return _cmp(op or "lte", facts.get("hp"), clause.get("value"))
     if fact == "gold":
@@ -275,9 +297,63 @@ def _when_ok(trigger: dict, facts: dict, sim: dict | None = None) -> bool:
     return all(_clause_ok(clause, facts, sim) for clause in clauses)
 
 
-def apply_effect(sim: dict, effect: dict) -> str:
-    """Aplica um efeito. Devolve a nota ao jogador, ou vazio."""
+def _effect_actor(sim: dict, actor_key: str) -> dict | None:
+    actors = sim.get("actors") if isinstance(sim.get("actors"), dict) else {}
+    actor = actors.get(actor_key) if actor_key else None
+    if isinstance(actor, dict):
+        return actor
+    rows = [row for row in actors.values() if isinstance(row, dict)]
+    # Sem quem disparou: só quando não há dúvida (um personagem só).
+    return rows[0] if not actor_key and len(rows) == 1 else None
+
+
+def _pack(sim: dict):
+    from app.sim import packs
+    return packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
+
+
+def apply_effect(sim: dict, effect: dict, actor_key: str = "") -> str:
+    """Aplica um efeito. Devolve a nota ao jogador, ou vazio.
+
+    Efeitos de personagem (xp, item, recurso) valem para o actor de quem
+    disparou o gatilho; sem actor ainda, não fazem nada.
+    """
     kind = effect.get("type") or "quest"
+    if kind in ("xp", "item", "resource"):
+        from app.sim import gear, progress, rules
+        actor = _effect_actor(sim, actor_key)
+        if actor is None:
+            return ""
+        if kind == "xp":
+            amount = int(effect.get("amount") or 0)
+            return " ".join([f"+{amount} XP."] + progress.gain(sim, actor, _pack(sim), amount))
+        if kind == "item":
+            qty = int(effect.get("qty") or 1)
+            name = effect.get("name") or ""
+            if qty > 0:
+                rules._add_item(actor, name, qty)
+                return f"Recebeu {name}" + (f" ×{qty}" if qty > 1 else "") + "."
+            row = rules._find_item(actor.get("inventory") or [], name)
+            if row is None:
+                return ""
+            row["qty"] = int(row.get("qty") or 1) + qty
+            if row["qty"] <= 0:
+                actor["inventory"].remove(row)
+            gear.refresh(sim, actor, _pack(sim))
+            return f"Perdeu {row.get('name')}."
+        return gear.adjust(sim, actor, effect.get("name") or "", int(effect.get("delta") or 0))
+    if kind == "party_add":
+        from app.sim import party
+        return party.join(sim, _pack(sim), card_id=effect.get("card_id") or "",
+                          name=effect.get("name") or effect.get("card_id") or "",
+                          band=effect.get("band") or "normal")
+    if kind == "party_remove":
+        from app.sim import party
+        ident = effect.get("card_id") or effect.get("name") or ""
+        return party.leave(sim, ident) if party.find(sim, ident) else ""
+    if kind == "end_game":
+        from app.sim import ending
+        return ending.finish(sim, effect.get("result") or "end", effect.get("text") or "")
     if kind == "story":
         story.queue(sim, effect.get("text") or "")
         return ""
@@ -320,24 +396,43 @@ def _apply_quest_effect(sim: dict, effect: dict) -> None:
     )
 
 
-def apply_effects(sim: dict, effects: list) -> list[str]:
+def apply_effects(sim: dict, effects: list, actor_key: str = "") -> list[str]:
     """Todos ou nenhum: se um efeito falha, o estado tocado volta ao que era."""
     saved = {key: copy.deepcopy(sim.get(key)) for key in _TOUCHED}
     notes = []
     try:
         for effect in effects or []:
             if isinstance(effect, dict):
-                note = apply_effect(sim, effect)
+                note = apply_effect(sim, effect, actor_key)
                 if note:
                     notes.append(note)
     except quests.QuestError:
         for key, value in saved.items():
-            if value is None:
-                sim.pop(key, None)
-            else:
-                sim[key] = value
+            _restore(sim, key, value)
         raise
     return notes
+
+
+def _restore(sim: dict, key: str, value) -> None:
+    """Volta a chave ao que era sem trocar os dicts de quem ainda os segura
+    (o turno guarda uma referência ao actor)."""
+    current = sim.get(key)
+    if value is None:
+        sim.pop(key, None)
+        return
+    if not (isinstance(current, dict) and isinstance(value, dict)):
+        sim[key] = value
+        return
+    for inner in list(current):
+        if inner not in value:
+            del current[inner]
+    for inner, saved in value.items():
+        row = current.get(inner)
+        if isinstance(row, dict) and isinstance(saved, dict):
+            row.clear()
+            row.update(saved)
+        else:
+            current[inner] = saved
 
 
 def evaluate(sim: dict, facts: dict) -> list[dict]:
@@ -358,7 +453,7 @@ def evaluate(sim: dict, facts: dict) -> list[dict]:
         if not _when_ok(trigger, facts, sim):
             continue
         try:
-            notes = apply_effects(sim, trigger.get("apply") or [])
+            notes = apply_effects(sim, trigger.get("apply") or [], facts.get("actor_key") or "")
         except quests.QuestError:
             continue
         trigger["applied"] = True
@@ -385,7 +480,7 @@ def advance_world(conn, adventure_id: str, sim: dict, *, user: str = "",
     notes.extend(event_notes)
     for batch in batches:
         try:
-            notes.extend(apply_effects(sim, batch))
+            notes.extend(apply_effects(sim, batch, sim_state.actor_key(user) if user else ""))
         except quests.QuestError as exc:
             log.warning("sim: efeito de evento recusado em %s: %s", adventure_id, exc.message)
     notes.extend(story.check_arcs(sim))
@@ -408,14 +503,17 @@ def refresh(conn, adventure_id: str, sim: dict, *, user: str = "", cards: list |
     return evaluate(sim, facts)
 
 
-def _refresh_saved(conn, adventure_id: str) -> list[dict]:
+def _refresh_saved(conn, adventure_id: str, user: str = "") -> list[dict]:
     from app import db
     adventure = db.get_adventure(conn, adventure_id)
     if not adventure:
         return []
     sim = sim_state.load(adventure)
-    applied = refresh(conn, adventure_id, sim, user=(adventure.get("owner") or ""))
+    before = sim_state.snapshot(sim)
+    applied = refresh(conn, adventure_id, sim, user=user or (adventure.get("owner") or ""))
     if applied:
+        from app.sim import progress
+        progress.on_quests(sim, before, _pack(sim))
         db.set_sim_state(conn, adventure_id, sim)
     return applied
 
@@ -427,10 +525,10 @@ def install_hooks() -> None:
     if not getattr(world_map.travel, "_sim_quest_hook", False):
         original_travel = world_map.travel
 
-        def travel(conn, adventure_id: str, to_card_id: str):
-            result = original_travel(conn, adventure_id, to_card_id)
+        def travel(conn, adventure_id: str, to_card_id: str, user: str = ""):
+            result = original_travel(conn, adventure_id, to_card_id, user=user)
             if isinstance(result, dict) and result.get("travelled"):
-                _refresh_saved(conn, adventure_id)
+                _refresh_saved(conn, adventure_id, user=user)
             return result
 
         travel._sim_quest_hook = True

@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from app import stats
-from app.sim import combat, dice, outcomes, society, world
+from app.sim import combat, dice, gear, outcomes, progress, society, traits, world
 from app.sim.state import fold
 
 _ABILITY_SHORT = {
@@ -17,7 +17,7 @@ _D100_FROM = {
     "for": "str", "con": "con", "des": "dex", "int": "int",
     "pod": "wis", "app": "cha", "edu": "int",
 }
-_KINDS_WITHOUT_PACK = ("buy", "take", "use_item", "none")
+_KINDS_WITHOUT_PACK = ("buy", "take", "use_item", "equip", "none")
 
 
 @dataclass
@@ -28,6 +28,7 @@ class Resolution:
     card_status: dict[str, str] = field(default_factory=dict)
     outcome: str = ""
     outcome_kind: str = ""
+    notes: list[str] = field(default_factory=list)
 
 
 def ensure_actor(state: dict, pack: dict | None, user: str, name: str,
@@ -98,21 +99,33 @@ def resolve(state: dict, pack: dict | None, intent: dict, actor_key_: str,
     if not isinstance(actor, dict):
         return out
     kind = intent.get("kind") or "none"
+    gear.refresh(state, actor, pack)
     if pack is None and kind not in _KINDS_WITHOUT_PACK:
         _sanity(out, actor, pack, intent, rng)
         return out
+    power = None
+    if intent.get("power") and not (kind == "attack" and actor.get("down")):
+        power = traits.use(state, actor, pack, intent["power"], kind, out, rng)
+    # Bônus de poder: no d20 soma ao total (entra como penalidade negativa, o
+    # passo mostra o líquido); no d100 vale 5 pontos percentuais, como o equipamento.
+    boost = int((power or {}).get("bonus") or 0)
+    d100 = (pack or {}).get("resolution") == "d100"
+    edge = int(penalty or 0) - (0 if d100 else boost)
+    pct = 5 * boost if d100 else 0
     if kind in ("skill", "save"):
-        _skill(out, actor, pack, intent, penalty, rng, state)
+        _skill(out, actor, pack, intent, edge, rng, state, pct)
     elif kind == "attack":
-        _attack(out, state, actor, pack, intent, cards, penalty, rng)
+        _attack(out, state, actor, pack, intent, cards, edge, rng, power, pct)
     elif kind == "use_item":
         _use_item(out, actor, pack, intent, rng)
+    elif kind == "equip":
+        _equip(out, state, actor, pack, intent)
     elif kind == "buy":
         _buy(out, actor, intent)
     elif kind == "take":
         _take(out, actor, intent)
     elif kind == "rest":
-        _rest(out, actor, intent)
+        _rest(out, actor, intent, state)
     if out.refusal is None:
         _sanity(out, actor, pack, intent, rng)
         if pack is not None:
@@ -178,11 +191,11 @@ def _attack_prof(actor: dict) -> int:
 
 
 def _skill(out: Resolution, actor: dict, pack: dict | None, intent: dict,
-           penalty: int, rng, state: dict | None = None) -> None:
+           penalty: int, rng, state: dict | None = None, pct: int = 0) -> None:
     if not pack:
         return
     if pack.get("resolution") == "d100":
-        _skill_d100(out, actor, pack, intent, penalty, rng, state)
+        _skill_d100(out, actor, pack, intent, penalty, rng, state, pct)
         return
     _skill_d20(out, actor, pack, intent, penalty, rng, state)
 
@@ -192,10 +205,11 @@ def _skill_d20(out: Resolution, actor: dict, pack: dict, intent: dict,
     alias = pack.get("ability_alias") or {}
     ability = alias.get(intent.get("ability") or "wis") or alias.get("wis") or "wis"
     abilities = actor.get("abilities") or {}
-    score = int(abilities.get(ability, 10))
+    score = int(abilities.get(ability, 10)) + gear.attribute_bonus(actor, ability)
     modifier = stats.stat_modifier(score)
     prof = _prof(actor, intent.get("skill") or "")
     prof += society.check_bonus(state, actor, intent.get("skill") or "", "d20")
+    prof += gear.skill_bonus(actor, intent.get("skill") or "")
     die, rolls = dice.roll_d20(rng, intent.get("advantage") or "")
     total = die + modifier + prof - int(penalty or 0)
     table = pack.get("dc") or {}
@@ -250,10 +264,13 @@ def _d100_level(roll: int, alvo: int, base: int) -> str:
 
 
 def _skill_d100(out: Resolution, actor: dict, pack: dict, intent: dict,
-                penalty: int, rng, state: dict | None = None) -> None:
+                penalty: int, rng, state: dict | None = None, pct: int = 0) -> None:
     skill = (intent.get("skill") or "").strip() or "Perícia"
     base = _d100_base(actor, pack, intent.get("skill") or "", intent.get("ability") or "")
-    base = min(99, base + society.check_bonus(state, actor, intent.get("skill") or "", "d100"))
+    base += society.check_bonus(state, actor, intent.get("skill") or "", "d100")
+    alias = (pack.get("ability_alias") or {}).get(intent.get("ability") or "") or intent.get("ability") or ""
+    base += 5 * (gear.skill_bonus(actor, intent.get("skill") or "") + gear.attribute_bonus(actor, alias)) + pct
+    base = max(1, min(99, base))
     alvo = _d100_target(base, penalty, pack, intent.get("difficulty") or "medium")
     rolled = dice.roll_d100(rng)
     label = _d100_level(rolled, alvo, base)
@@ -266,7 +283,8 @@ def _skill_d100(out: Resolution, actor: dict, pack: dict, intent: dict,
 
 
 def _attack(out: Resolution, state: dict, actor: dict, pack: dict | None,
-            intent: dict, cards: list[dict], penalty: int, rng) -> None:
+            intent: dict, cards: list[dict], penalty: int, rng, power: dict | None = None,
+            pct: int = 0) -> None:
     if not pack:
         return
     if actor.get("down"):
@@ -276,9 +294,9 @@ def _attack(out: Resolution, state: dict, actor: dict, pack: dict | None,
     if foe.get("dead"):
         out.refusal = f"{foe.get('name') or 'O alvo'} já está morto."
         return
-    weapon = _weapon(pack, intent.get("weapon") or "")
+    weapon = _pick_weapon(state, actor, pack, intent.get("weapon") or "")
     if pack.get("resolution") == "d100":
-        hit, crit = _attack_d100(out, actor, pack, intent, weapon, penalty, rng)
+        hit, crit = _attack_d100(out, actor, pack, intent, weapon, penalty, rng, pct)
     else:
         hit, crit = _attack_d20(out, actor, pack, weapon, foe, penalty, intent, rng)
     if intent.get("hostile"):
@@ -286,6 +304,8 @@ def _attack(out: Resolution, state: dict, actor: dict, pack: dict | None,
     if not hit:
         return
     damage = _weapon_damage(actor, weapon, pack, crit, rng)
+    if power and power.get("damage"):
+        damage += max(0, dice.roll(power["damage"], rng).total)
     before = int(foe.get("hp") or 0)
     foe["hp"] = before - damage
     _change(out, foe.get("name") or "Inimigo", "PV", before, max(0, int(foe["hp"])))
@@ -293,13 +313,13 @@ def _attack(out: Resolution, state: dict, actor: dict, pack: dict | None,
     if int(foe["hp"]) <= 0:
         foe["hp"] = 0
         foe["dead"] = True
-        _on_kill(out, actor, pack, foe, rng)
+        _on_kill(out, actor, pack, foe, rng, state)
 
 
 def _attack_d20(out, actor, pack, weapon, foe, penalty, intent, rng) -> tuple[bool, bool]:
     ability = weapon.get("ability") or "str"
-    modifier = stats.stat_modifier(int((actor.get("abilities") or {}).get(ability, 10)))
-    prof = _attack_prof(actor)
+    modifier = stats.stat_modifier(_score(actor, ability))
+    prof = _attack_prof(actor) + gear.flat(actor, "attack")
     die, rolls = dice.roll_d20(rng, intent.get("advantage") or "")
     net = modifier + prof - int(penalty or 0)
     total = die + net
@@ -321,9 +341,9 @@ def _attack_d20(out, actor, pack, weapon, foe, penalty, intent, rng) -> tuple[bo
     return False, False
 
 
-def _attack_d100(out, actor, pack, intent, weapon, penalty, rng) -> tuple[bool, bool]:
+def _attack_d100(out, actor, pack, intent, weapon, penalty, rng, pct: int = 0) -> tuple[bool, bool]:
     skill = weapon.get("skill") or intent.get("skill") or "luta"
-    base = _d100_base(actor, pack, skill, "")
+    base = max(1, min(99, _d100_base(actor, pack, skill, "") + 5 * gear.flat(actor, "attack") + pct))
     alvo = _d100_target(base, penalty, pack, intent.get("difficulty") or "medium")
     rolled = dice.roll_d100(rng)
     label = _d100_level(rolled, alvo, base)
@@ -341,17 +361,36 @@ def _weapon_damage(actor: dict, weapon: dict, pack: dict, crit: bool, rng) -> in
     d100 extremo/crítico: máximo dos dados mais uma rolagem extra."""
     expr = weapon.get("dice") or "1d3"
     rolled = dice.roll(expr, rng)
+    bonus = gear.flat(actor, "damage")
     if pack.get("resolution") == "d100":
         if crit:
-            return max(1, dice.roll_max(expr) + rolled.total)
-        return max(1, rolled.total)
+            return max(1, dice.roll_max(expr) + rolled.total + bonus)
+        return max(1, rolled.total + bonus)
     ability = weapon.get("ability") or "str"
-    score = int((actor.get("abilities") or {}).get(ability, 10))
-    total = rolled.total + stats.stat_modifier(score)
+    total = rolled.total + stats.stat_modifier(_score(actor, ability)) + bonus
     if crit:
         extra = dice.roll(expr, rng)
         total += extra.total - extra.modifier
     return max(1, total)
+
+
+def _score(actor: dict, ability: str) -> int:
+    return int((actor.get("abilities") or {}).get(ability, 10)) + gear.attribute_bonus(actor, ability)
+
+
+def _pick_weapon(state: dict, actor: dict, pack: dict, text: str) -> dict:
+    """A arma citada (catálogo do mundo ou do pack); sem citação, a equipada."""
+    if text.strip():
+        item = gear.lookup(state, pack, text)
+        if item and item.get("dice"):
+            spec = {key: item[key] for key in ("dice", "ability", "skill") if item.get(key)}
+            spec.setdefault("ability", "str")
+            spec["_name"] = item["name"]
+            return spec
+    chosen = _weapon(pack, text)
+    if chosen.get("_name") != "desarmado":
+        return chosen
+    return gear.equipped_weapon(state, actor, pack) or chosen
 
 
 def _weapon(pack: dict, text: str) -> dict:
@@ -426,15 +465,11 @@ def _matching_card(cards: list[dict], target: str) -> dict | None:
     return None
 
 
-def _on_kill(out: Resolution, actor: dict, pack: dict, foe: dict, rng) -> None:
+def _on_kill(out: Resolution, actor: dict, pack: dict, foe: dict, rng, state: dict | None = None) -> None:
     _step(out, "kill", f"{foe.get('name')} morre.")
     xp = int(foe.get("xp") or 0)
     if xp:
-        before = int(actor.get("xp") or 0)
-        actor["xp"] = before + xp
-        _change(out, actor.get("name") or "Jogador", "XP", before, actor["xp"])
-        _step(out, "xp", f"XP {before}→{actor['xp']}.")
-        _level_up(out, actor, pack)
+        out.notes.extend(progress.gain(state, actor, pack, xp, out))
     gold_expr = foe.get("gold") or ""
     if gold_expr and pack.get("resolution") == "d20":
         gained = max(0, dice.roll(str(gold_expr), rng).total)
@@ -446,28 +481,6 @@ def _on_kill(out: Resolution, actor: dict, pack: dict, foe: dict, rng) -> None:
     card_id = foe.get("card_id")
     if card_id:
         out.card_status[str(card_id)] = "dead"
-
-
-def _level_up(out: Resolution, actor: dict, pack: dict) -> None:
-    levels = pack.get("xp_levels")
-    if not isinstance(levels, list):
-        return
-    while int(actor.get("level") or 1) < len(levels):
-        level = int(actor.get("level") or 1)
-        if int(actor.get("xp") or 0) < int(levels[level]):
-            break
-        actor["level"] = level + 1
-        per = int((pack.get("hp") or {}).get("per_level") or 0)
-        con = int((actor.get("abilities") or {}).get("con", 10))
-        gain = max(1, per + stats.stat_modifier(con))
-        before_max = int(actor.get("hp_max") or 0)
-        before_hp = int(actor.get("hp") or 0)
-        actor["hp_max"] = before_max + gain
-        actor["hp"] = before_hp + gain
-        who = actor.get("name") or "Jogador"
-        _change(out, who, "PV máx", before_max, actor["hp_max"])
-        _change(out, who, "PV", before_hp, actor["hp"])
-        _step(out, "level", f"Nível {actor['level']}!")
 
 
 def _counter(out: Resolution, actor: dict, pack: dict, foe: dict, rng) -> None:
@@ -483,7 +496,8 @@ def _counter(out: Resolution, actor: dict, pack: dict, foe: dict, rng) -> None:
     else:
         die, _rolls = dice.roll_d20(rng, "")
         total = die + int(foe.get("atk") or 0)
-        ac = int(actor.get("ac") if actor.get("ac") is not None else 10)
+        ac = gear.armor_class(actor)
+        ac = 10 if ac is None else int(ac)
         if die == 1:
             hit, crit = False, False
         else:
@@ -535,6 +549,17 @@ def _use_item(out: Resolution, actor: dict, pack: dict | None, intent: dict, rng
     _step(out, "item", f"Você usa {row.get('name')}.")
 
 
+def _equip(out: Resolution, state: dict, actor: dict, pack: dict | None, intent: dict) -> None:
+    from app.sim.quests import QuestError
+    item = (intent.get("item") or intent.get("weapon") or "").strip()
+    if not item:
+        return
+    try:
+        _step(out, "equip", gear.equip(state, actor, pack, item))
+    except QuestError as exc:
+        out.refusal = exc.message
+
+
 def _buy(out: Resolution, actor: dict, intent: dict) -> None:
     item = (intent.get("item") or "").strip()
     if not item:
@@ -559,10 +584,16 @@ def _take(out: Resolution, actor: dict, intent: dict) -> None:
     _step(out, "take", f"Você pega {item}.")
 
 
-def _rest(out: Resolution, actor: dict, intent: dict) -> None:
+def _rest(out: Resolution, actor: dict, intent: dict, state: dict | None = None) -> None:
+    minutes = int(intent.get("minutes") or 0)
+    recovered = gear.rest(state or {}, actor, minutes)
+    if state is not None:
+        from app.sim import party
+        party.rest(state, minutes)
+    if recovered:
+        _step(out, "rest-resources", "Recupera " + ", ".join(recovered) + ".")
     if actor.get("hp") is None or actor.get("hp_max") is None:
         return
-    minutes = int(intent.get("minutes") or 0)
     before = int(actor["hp"])
     hp_max = int(actor["hp_max"])
     if minutes >= 360:
@@ -674,7 +705,11 @@ def _clean_inventory(rows: list | None) -> list:
             qty = int(row.get("qty") or 1)
         except (TypeError, ValueError):
             qty = 1
-        clean.append({"name": name, "qty": max(1, min(999, qty))})
+        item = {"name": name, "qty": max(1, min(999, qty))}
+        slot = row.get("equipped")
+        if isinstance(slot, str) and slot.strip():
+            item["equipped"] = slot.strip()[:40]
+        clean.append(item)
         if len(clean) >= 40:
             break
     return clean

@@ -85,6 +85,7 @@ function LocationCard({ location, current, onTravel, onReveal, onImage, busy }) 
               className="rounded-full border border-accent-800 px-2 py-0.5 text-[11px] text-accent-pri hover:bg-accent-950 disabled:opacity-40"
             >
               → {link.to_title}
+              {link.distance_km != null && <span className="text-muted"> · {link.distance_km} km</span>}
             </button>
           )
         ))}
@@ -164,8 +165,9 @@ export default function WorldMap({ adventure, open = true, onClose }) {
   const travel = async (cardId) => {
     setBusy(true)
     try {
-      await travelTo(adventure.id, cardId)
-      toast('Viagem realizada.', 'ok')
+      const result = await travelTo(adventure.id, cardId)
+      const notes = result?.trip?.notes || []
+      toast(['Viagem realizada.', ...notes].join(' '), 'ok')
       await load()
     } catch (e) {
       toast(e.message)

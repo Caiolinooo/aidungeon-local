@@ -16,8 +16,8 @@ from app.schemas import (
     QuestTriggerCreate,
 )
 from app.sim import (
-    dice, intent, life, packs, quests, rng as sim_rng, rules, runtime, society, state, story,
-    triggers, world,
+    dice, ending, gear, intent, life, packs, progress, quests, rng as sim_rng, rules, runtime, society,
+    state, story, traits, triggers, world,
 )
 
 router = APIRouter()
@@ -53,6 +53,7 @@ class CatchupBody(BaseModel):
 class InventoryRow(BaseModel):
     name: str
     qty: int = 1
+    equipped: str = ""
 
 
 class ActorBody(BaseModel):
@@ -66,6 +67,22 @@ class ActorBody(BaseModel):
     gold: int | None = None
     level: int | None = None
     xp: int | None = None
+
+
+class EndingBody(BaseModel):
+    """Dono encerra (`result`) ou reabre (`reopen`) a aventura."""
+    result: Literal["win", "lose", "end"] | None = None
+    reopen: bool = False
+    text: str = Field(default="", max_length=300)
+
+
+class PartyBody(BaseModel):
+    card_id: str = Field(min_length=1, max_length=80)
+    band: Literal["weak", "normal", "tough"] = "normal"
+
+
+class NameBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
 
 
 class OptionsBody(BaseModel):
@@ -214,7 +231,125 @@ def _view(adventure: dict, user: str, conn=None) -> dict:
         "mode": world.mode(sim)["id"],
         "factions": _factions_view(sim),
         "skills": society.public_skills(actor if isinstance(actor, dict) else None, sim),
+        **_character_view(sim, actor if isinstance(actor, dict) else None),
     }
+
+
+def _character_view(sim: dict, actor: dict | None) -> dict:
+    from app.sim import party as party_mod
+    pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
+    return {
+        "progress": progress.view(sim, actor, pack),
+        "items": gear.public_items(sim, actor, pack),
+        "slots": gear.slots(sim),
+        "armor_class": gear.armor_class(actor) if actor else None,
+        "resources": gear.public_resources(sim, actor),
+        "traits": traits.public(sim, actor, pack),
+        "party": party_mod.public(sim),
+        "ended": ending.ended(sim),
+    }
+
+
+def _mutate_actor(adventure_id: str, user: str, fn) -> dict:
+    """Mudança do próprio personagem (gastar ponto, equipar, escolher traço)."""
+    from app import game_engine
+    with game_engine.appending(adventure_id) as conn:
+        adventure = _visible_adventure(conn, adventure_id, user)
+        sim = state.load(adventure)
+        pack_id = sim.get("pack") or ""
+        pack = packs.load_pack(pack_id) if pack_id else None
+        life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
+        if not pack_id and not (life_state and life_state.get("enabled")):
+            raise GameError(409, "sim_off", "ligue um sistema de regras ou o Modo Vida")
+        stats_raw, title = _sheet_stats(conn, adventure_id, user)
+        actor = rules.ensure_actor(sim, pack, user, title, stats_raw)
+        card = db.player_character(conn, adventure_id, user)
+        progress.seed_from_sheet(sim, actor, pack, npc_assets.parse_sheet((card or {}).get("sheet") or ""))
+        try:
+            note = fn(sim, actor, pack)
+        except quests.QuestError as exc:
+            _raise_quest(exc)
+        gear.refresh(sim, actor, pack)
+        db.set_sim_state(conn, adventure_id, sim)
+        events.record(conn, adventure_id, "actor_updated", {"username": user},
+                      actor=user, entity_id=state.actor_key(user))
+        saved = db.get_adventure(conn, adventure_id) or adventure
+        payload = _view(saved, user, conn)
+    payload["note"] = note or ""
+    _publish(adventure_id)
+    return payload
+
+
+@router.post("/{adventure_id}/sim/ending")
+def post_ending(adventure_id: str, body: EndingBody,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    def apply(sim: dict) -> None:
+        if body.reopen:
+            ending.reopen(sim)
+        elif body.result:
+            ending.finish(sim, body.result, body.text)
+    return _mutate_quests(adventure_id, info.user, apply)
+
+
+@router.post("/{adventure_id}/sim/party")
+def post_party(adventure_id: str, body: PartyBody,
+               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    from app.sim import party
+
+    with db.session() as conn:
+        _managed_adventure(conn, adventure_id, info.user)
+        card = db.get_card(conn, adventure_id, body.card_id)
+    if not card or (card.get("type") or "") != "character" or card.get("player_username"):
+        raise GameError(404, "party_not_found", "personagem não encontrado")
+
+    def apply(sim: dict) -> None:
+        pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
+        party.join(sim, pack, card_id=str(card["id"]), name=card.get("title") or "", band=body.band)
+    return _mutate_quests(adventure_id, info.user, apply)
+
+
+@router.delete("/{adventure_id}/sim/party/{key}")
+def delete_party(adventure_id: str, key: str,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    from app.sim import party
+    return _mutate_quests(adventure_id, info.user, lambda sim: party.leave(sim, key))
+
+
+@router.post("/{adventure_id}/sim/actor/attribute")
+def post_attribute(adventure_id: str, body: NameBody,
+                   info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_actor(adventure_id, info.user,
+                         lambda sim, actor, pack: progress.spend_attribute(sim, actor, pack, body.name))
+
+
+@router.post("/{adventure_id}/sim/actor/equip")
+def post_equip(adventure_id: str, body: NameBody,
+               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_actor(adventure_id, info.user,
+                         lambda sim, actor, pack: gear.equip(sim, actor, pack, body.name))
+
+
+@router.post("/{adventure_id}/sim/actor/unequip")
+def post_unequip(adventure_id: str, body: NameBody,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_actor(adventure_id, info.user,
+                         lambda sim, actor, pack: gear.unequip(sim, actor, pack, body.name))
+
+
+@router.post("/{adventure_id}/sim/actor/traits")
+def post_trait(adventure_id: str, body: NameBody,
+               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_actor(adventure_id, info.user,
+                         lambda sim, actor, pack: traits.choose(sim, actor, pack, body.name))
+
+
+@router.delete("/{adventure_id}/sim/actor/traits/{name}")
+def delete_trait(adventure_id: str, name: str,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        _managed_adventure(conn, adventure_id, info.user)
+    return _mutate_actor(adventure_id, info.user,
+                         lambda sim, actor, pack: traits.drop(sim, actor, pack, name))
 
 
 def _factions_view(sim: dict) -> list[dict]:
@@ -411,6 +546,7 @@ def put_actor(adventure_id: str, body: ActorBody,
             actor["level"] = max(1, min(30, int(body.level)))
         if body.xp is not None:
             actor["xp"] = max(0, min(1000000, int(body.xp)))
+        gear.refresh(sim, actor, pack)
         db.set_sim_state(conn, adventure_id, sim)
         events.record(conn, adventure_id, "actor_updated", {"username": info.user}, actor=info.user, entity_id=state.actor_key(info.user))
         saved = db.get_adventure(conn, adventure_id) or adventure
@@ -502,15 +638,21 @@ def post_action(adventure_id: str, body: ActionBody,
         if not pack_id and not life_on:
             raise GameError(409, "sim_off", "rules and life mode are off")
         pack = packs.load_pack(pack_id)
+        if ending.ended(sim):
+            raise GameError(409, "adventure_ended", "A aventura terminou. O dono pode reabri-la.")
+        quests_before = state.snapshot(sim)
         cards = db.list_cards(conn, adventure_id)
         stats_raw, title = _sheet_stats(conn, adventure_id, info.user)
         actor = rules.ensure_actor(sim, pack, info.user, title, stats_raw)
         key = state.actor_key(info.user)
         penalty = life.penalty(actor, pack) if life_on else 0
         rng = sim_rng.gameplay_rng(sim)
+        was_down = bool(actor.get("down"))
         resolution = rules.resolve(sim, pack, raw, key, cards, penalty, rng)
         if resolution.refusal:
             raise GameError(409, "rules_refused", resolution.refusal)
+        ending.on_down(sim, actor, was_down)
+        progress.on_quests(sim, quests_before, pack)
         triggers.refresh(conn, adventure_id, sim, user=info.user, cards=cards)
         time_info = None
         if life_on:
@@ -548,6 +690,9 @@ def _raise_quest(exc: quests.QuestError) -> None:
         "quest_not_found": 404, "trigger_not_found": 404, "event_not_found": 404,
         "arc_not_found": 404, "faction_not_found": 404, "invalid_transition": 409,
         "invalid_mode": 422, "invalid_world": 422,
+        "item_not_found": 404, "trait_not_found": 404, "no_points": 409, "trait_taken": 409,
+        "trait_locked": 409, "trait_excluded": 409, "attribute_cap": 409, "not_equippable": 409,
+        "party_not_found": 404, "party_full": 409, "invalid_end": 422,
     }.get(exc.code, 422)
     raise GameError(status, exc.code, exc.message) from exc
 
@@ -557,10 +702,13 @@ def _mutate_quests(adventure_id: str, user: str, fn) -> dict:
     with game_engine.appending(adventure_id) as conn:
         adventure = _managed_adventure(conn, adventure_id, user)
         sim = state.load(adventure)
+        before = state.snapshot(sim)
         try:
             fn(sim)
         except quests.QuestError as exc:
             _raise_quest(exc)
+        pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
+        progress.on_quests(sim, before, pack)
         db.set_sim_state(conn, adventure_id, sim)
         events.record(conn, adventure_id, "quest_updated", {"quests": sim.get("quests") or {}}, actor=user)
         saved = db.get_adventure(conn, adventure_id) or adventure

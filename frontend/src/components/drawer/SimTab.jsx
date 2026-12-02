@@ -4,6 +4,8 @@ import { useToast } from '../Toast.jsx'
 import QuestPanel from './QuestPanel.jsx'
 import { setSimOptions } from '../../api/quests.js'
 import WorldPanel from './WorldPanel.jsx'
+import CharacterPanel, { EndingBanner, bonusLabel } from './CharacterPanel.jsx'
+import { equipItem, unequipItem } from '../../api/character.js'
 
 const PACKS = [
   { id: '', label: 'Nenhum' },
@@ -120,6 +122,7 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
   const inventory = Array.isArray(actor?.inventory) ? actor.inventory : []
   const proficient = Array.isArray(actor?.proficient) ? actor.proficient : []
   const needs = actor?.needs || null
+  const itemInfo = Object.fromEntries((view?.items || []).map((row) => [row.name, row]))
   const npcNames = Object.fromEntries((life?.npcs || []).map((npc) => [npc.card_id, npc.name || npc.card_id]))
 
   const save = (body) => run(() => api.simPutActor(id, body))
@@ -132,6 +135,7 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
 
   return (
     <div className="flex flex-col gap-4 text-xs text-primary">
+      {view && <EndingBanner adventureId={id} view={view} busy={busy} onRun={run} />}
       <label className="flex flex-col gap-1 text-[11px] text-muted">
         Sistema
         <select
@@ -186,6 +190,8 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
 
       {view && <WorldPanel adventureId={id} view={view} busy={busy} onRun={run} />}
 
+      {view && <CharacterPanel adventureId={id} view={view} busy={busy} onRun={run} />}
+
       {actor && (
         <section className="flex flex-col gap-2 rounded-xl border border-subtle p-3">
           <div className="font-semibold">{actor.name || 'Personagem'}</div>
@@ -193,7 +199,7 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
             <div>
               <div className="mb-1 flex justify-between text-[11px] text-muted">
                 <span>PV {hp}/{hpMax}</span>
-                {actor.ac != null && <span>CA {actor.ac}</span>}
+                {(view?.armor_class ?? actor.ac) != null && <span>CA {view?.armor_class ?? actor.ac}</span>}
               </div>
               <Bar value={hp || 0} max={hpMax} tone={actor.down ? 'bg-danger-600' : 'bg-accent-hov'} />
             </div>
@@ -235,8 +241,24 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
             <ul className="flex flex-col gap-1">
               {inventory.map((row) => (
                 <li key={row.name} className="flex items-center justify-between gap-2">
-                  <span>{row.name} × {row.qty}</span>
+                  <span title={itemInfo[row.name]?.text || itemInfo[row.name]?.description || ''}>
+                    {row.name} × {row.qty}
+                    {row.equipped && <span className="text-info"> · {row.equipped}</span>}
+                    {(itemInfo[row.name]?.bonuses || []).length > 0 && (
+                      <span className="text-muted"> ({itemInfo[row.name].bonuses.map(bonusLabel).join(', ')})</span>
+                    )}
+                  </span>
                   <span className="flex items-center gap-2">
+                    {itemInfo[row.name]?.slot && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="text-[11px] text-accent-pri hover:underline disabled:opacity-40"
+                        onClick={() => run(() => (row.equipped ? unequipItem(id, row.name) : equipItem(id, row.name)))}
+                      >
+                        {row.equipped ? 'guardar' : 'equipar'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busy}

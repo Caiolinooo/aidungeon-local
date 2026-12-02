@@ -68,6 +68,12 @@ const EFFECT_LABEL = {
   arc_reveal: (row) => `revela segredo de ${row.arc_id}`,
   arc_status: (row) => `arco ${row.arc_id} ${row.status}`,
   faction: (row) => `facção ${row.faction_id} ${row.delta > 0 ? '+' : ''}${row.delta}`,
+  xp: (row) => `+${row.amount} XP`,
+  item: (row) => (row.qty > 0 ? `ganha ${row.name}` : `perde ${row.name}`),
+  resource: (row) => `${row.name} ${row.delta > 0 ? '+' : ''}${row.delta}`,
+  party_add: (row) => `${row.name || row.card_id} entra no grupo`,
+  party_remove: (row) => `${row.name || row.card_id} sai do grupo`,
+  end_game: (row) => `fim de jogo (${{ win: 'vitória', lose: 'derrota', end: 'fim' }[row.result] || row.result})`,
 }
 
 function effectLabel(row) {

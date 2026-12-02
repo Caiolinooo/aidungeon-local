@@ -1,0 +1,27 @@
+import { request } from '../api.js'
+
+const base = (id) => `/adventures/${id}/sim`
+
+export const spendAttribute = (id, name) =>
+  request(`${base(id)}/actor/attribute`, { method: 'POST', body: { name } })
+
+export const equipItem = (id, name) =>
+  request(`${base(id)}/actor/equip`, { method: 'POST', body: { name } })
+
+export const unequipItem = (id, name) =>
+  request(`${base(id)}/actor/unequip`, { method: 'POST', body: { name } })
+
+export const chooseTrait = (id, name) =>
+  request(`${base(id)}/actor/traits`, { method: 'POST', body: { name } })
+
+export const dropTrait = (id, name) =>
+  request(`${base(id)}/actor/traits/${encodeURIComponent(name)}`, { method: 'DELETE' })
+
+export const addCompanion = (id, cardId, band = 'normal') =>
+  request(`${base(id)}/party`, { method: 'POST', body: { card_id: cardId, band } })
+
+export const removeCompanion = (id, key) =>
+  request(`${base(id)}/party/${encodeURIComponent(key)}`, { method: 'DELETE' })
+
+export const setEnding = (id, body) =>
+  request(`${base(id)}/ending`, { method: 'POST', body })

@@ -46,13 +46,13 @@ def test_install_creates_content_once_and_keeps_authored_ids():
     assert set(sim["factions"]) == {"guarda"}
     assert set(sim["arcs"]) == {"sino"}
     assert set(sim["events"]) == {"mensageiro"}
-    assert {t["id"] for t in sim["triggers"]} == {"abertura", "pista"}
+    assert {t["id"] for t in sim["triggers"]} == {"abertura", "pista", "final"}
     assert sim["quests"][0]["id"] == "carta"
     assert sim["flags"] == {"porto_aberto": True}
     assert sim["mode"] == "padrao"
     assert sim["world"]["success_levels"]["mixed"]["name"] == "Sucesso com preço"
     world.install(sim, config)
-    assert len(sim["triggers"]) == 2 and len(sim["quests"]) == 1
+    assert len(sim["triggers"]) == 3 and len(sim["quests"]) == 1
     with pytest.raises(quests.QuestError):
         world.install(sim, {"arcs": "não"})
 

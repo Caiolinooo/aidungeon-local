@@ -12,7 +12,7 @@ from app import llm_client, npc_assets
 
 log = logging.getLogger("aidungeon.sim.intent")
 
-INTENT_KINDS = ("attack", "skill", "save", "use_item", "buy", "take", "rest", "none")
+INTENT_KINDS = ("attack", "skill", "save", "use_item", "equip", "buy", "take", "rest", "none")
 TOUGHNESS = ("weak", "normal", "tough", "boss")
 DIFFICULTY = ("trivial", "easy", "medium", "hard", "very_hard")
 ACTIVITIES = ("eat", "sleep", "rest", "wash", "social", "fun", "work", "bladder", "other")
@@ -22,7 +22,7 @@ _ADV = ("adv", "dis", "")
 
 _SYSTEM = """Classifique a ação do jogador em JSON estrito, sem markdown e sem texto fora do objeto.
 Chaves obrigatórias:
-{"kind":"attack|skill|save|use_item|buy|take|rest|none","ability":"str|dex|con|int|wis|cha|","skill":"","target":"","toughness":"weak|normal|tough|boss","hostile":false,"weapon":"","item":"","gold":0,"difficulty":"trivial|easy|medium|hard|very_hard","advantage":"adv|dis|","minutes":30,"activity":"eat|sleep|rest|wash|social|fun|work|bladder|other","shock":"none|minor|major|severe","heal":false}
+{"kind":"attack|skill|save|use_item|equip|buy|take|rest|none","ability":"str|dex|con|int|wis|cha|","skill":"","target":"","toughness":"weak|normal|tough|boss","hostile":false,"weapon":"","item":"","gold":0,"difficulty":"trivial|easy|medium|hard|very_hard","advantage":"adv|dis|","minutes":30,"activity":"eat|sleep|rest|wash|social|fun|work|bladder|other","shock":"none|minor|major|severe","heal":false,"power":""}
 Regras:
 - kind "none" para fala, exploração sem risco ou ação sem resultado incerto.
 - minutes é o tempo realista da ação, inteiro de 1 a 720.
@@ -36,6 +36,8 @@ Regras:
 - ability é a habilidade d20 mais próxima (força, destreza, constituição, inteligência, sabedoria, carisma). Vazio se não couber.
 - skill é um nome curto de perícia (Atletismo, Furtividade, Luta) ou "".
 - weapon e item são o texto do objeto citado, ou "".
+- kind "equip" quando o jogador veste, empunha ou equipa um item do inventário (item = o item).
+- power é o nome de um poder de personagem.poderes que a ação usa de forma clara, ou "".
 """
 
 
@@ -88,6 +90,7 @@ def normalize(raw: dict | None) -> dict:
         "activity": activity,
         "shock": shock,
         "heal": heal,
+        "power": _clip(data.get("power"), 60),
     }
 
 

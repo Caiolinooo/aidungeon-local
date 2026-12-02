@@ -58,26 +58,34 @@ def snapshot(state: dict) -> dict:
     return copy.deepcopy(state)
 
 
-def _actor_line(actor: dict, currency: str) -> str:
+def _actor_line(actor: dict, currency: str, sim: dict | None = None, pack: dict | None = None) -> str:
+    from app.sim import gear, progress, traits
     name = (actor.get("name") or "Jogador").strip() or "Jogador"
     bits: list[str] = []
     if actor.get("hp") is not None and actor.get("hp_max") is not None:
         bits.append(f"PV {actor['hp']}/{actor['hp_max']}")
-    if actor.get("ac") is not None:
-        bits.append(f"CA {actor['ac']}")
-    bits.append(f"nível {int(actor.get('level') or 1)} (XP {int(actor.get('xp') or 0)})")
+    armor = gear.armor_class(actor)
+    if armor is not None:
+        bits.append(f"CA {armor}")
+    bits.append(progress.narrator_line(actor))
     resources = actor.get("resources") if isinstance(actor.get("resources"), dict) else {}
     if resources.get("gold") is not None:
         bits.append(f"{currency} {int(resources.get('gold') or 0)}")
+    extra = gear.resource_line(sim, actor)
+    if extra:
+        bits.append(extra)
     line = f"{name}: " + ", ".join(bits) + "."
     inventory = actor.get("inventory") if isinstance(actor.get("inventory"), list) else []
     if inventory:
         items = ", ".join(
-            f"{row.get('name')}×{int(row.get('qty') or 1)}"
+            f"{row.get('name')}×{int(row.get('qty') or 1)}" + (" (equipado)" if row.get("equipped") else "")
             for row in inventory if isinstance(row, dict) and row.get("name")
         )
         if items:
             line += f" Inventário: {items}."
+    traits_line = traits.narrator_line(sim, actor, pack)
+    if traits_line:
+        line += " " + traits_line
     if actor.get("down"):
         line += " Condição: caído."
     san = resources.get("san")
@@ -101,7 +109,7 @@ def render_block(adventure: dict, conn, actions: list[dict]) -> str:
     actors = state.get("actors") if isinstance(state.get("actors"), dict) else {}
     for actor in actors.values():
         if isinstance(actor, dict):
-            lines.append(_actor_line(actor, currency))
+            lines.append(_actor_line(actor, currency, state, pack))
     foes = state.get("foes") if isinstance(state.get("foes"), dict) else {}
     alive = [foe for foe in foes.values() if isinstance(foe, dict) and not foe.get("dead")]
     if alive:
@@ -111,6 +119,10 @@ def render_block(adventure: dict, conn, actions: list[dict]) -> str:
         fighting = [foe.get("name") for _key, foe in combat.active_foes(state)]
         if fighting:
             lines.append("Em combate agora: " + ", ".join(str(name) for name in fighting) + ".")
+    from app.sim import party
+    group = party.narrator_line(state)
+    if group:
+        lines.append(group)
     if life_on:
         from app import db, npc_bonds
         from app.sim import life as life_mod
@@ -125,9 +137,12 @@ def render_block(adventure: dict, conn, actions: list[dict]) -> str:
 
 def render_world(adventure: dict) -> str:
     """Arcos, eventos, facções e modo para o <lore>. Vazio sem mundo."""
-    from app.sim import society, story, world
+    from app.sim import gear, society, story, world
     loaded = load(adventure)
-    parts = [world.narrator_block(loaded), story.world_block(loaded), society.factions_block(loaded)]
+    parts = [
+        world.narrator_block(loaded), story.world_block(loaded), society.factions_block(loaded),
+        gear.narrator_block(loaded),
+    ]
     return "\n".join(part for part in parts if part)
 
 

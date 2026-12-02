@@ -702,6 +702,7 @@ class QuestCreate(BaseModel):
     progress_target: int | None = Field(default=None, ge=1, le=999)
     triggers: list[QuestTriggerIn] = Field(default_factory=list, max_length=12)
     arc_id: str = Field(default="", max_length=80)
+    xp: int | None = Field(default=None, ge=0, le=100000)
 
 
 class QuestPatch(BaseModel):

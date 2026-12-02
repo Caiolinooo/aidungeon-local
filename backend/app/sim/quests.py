@@ -20,10 +20,12 @@ TRANSITIONS = {
 FACTS = (
     "hp", "gold", "san", "resource", "item", "location", "relation",
     "outcome", "turn", "flag", "quest", "event", "arc", "faction", "stage",
+    "level", "party", "ended",
 )
 OPS = ("eq", "ne", "lt", "lte", "gt", "gte")
 EFFECT_TYPES = (
     "quest", "story", "flag", "event_start", "quest_add", "arc_reveal", "arc_status", "faction",
+    "xp", "item", "resource", "party_add", "party_remove", "end_game",
 )
 # Fatos cujo valor é texto (status, faixa de desfecho) e não número.
 _TEXT_FACTS = ("outcome", "quest", "event", "arc")
@@ -208,6 +210,24 @@ def _normalize_clause(raw: dict) -> dict:
                 raise QuestError("invalid_trigger", "valor de flag inválido")
             clause["value"] = _text(value, 120, "flag") if isinstance(value, str) else value
         return clause
+    if fact == "party":
+        name = _text(raw.get("name") or "", 80, "companheiro")
+        card_id = raw.get("card_id") if isinstance(raw.get("card_id"), str) else ""
+        if not name and not card_id.strip():
+            raise QuestError("invalid_trigger", "companheiro sem nome nem card")
+        if name:
+            clause["name"] = name
+        if card_id.strip():
+            clause["card_id"] = card_id.strip()[:80]
+        clause["value"] = raw.get("value") is not False
+        return clause
+    if fact == "ended":
+        value = raw.get("value")
+        if value not in (None, "", "win", "lose", "end"):
+            raise QuestError("invalid_trigger", "final deve ser win, lose ou end")
+        if value:
+            clause["value"] = value
+        return clause
     if fact == "stage":
         card_id = raw.get("card_id") if isinstance(raw.get("card_id"), str) else ""
         stage = raw.get("value")
@@ -232,7 +252,7 @@ def _normalize_clause(raw: dict) -> dict:
         clause["value"] = value
         clause.setdefault("op", "gte")
         return clause
-    if fact in ("hp", "gold", "san", "resource", "relation"):
+    if fact in ("hp", "gold", "san", "resource", "relation", "level"):
         if value is None:
             raise QuestError("invalid_trigger", "gatilho sem valor")
         clause["value"] = value
@@ -383,6 +403,38 @@ def _world_effect(kind: str, raw: dict) -> dict:
         if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < 20:
             effect["index"] = index
         return effect
+    if kind == "xp":
+        amount = _optional_int(raw.get("amount"))
+        if not amount or amount < 0:
+            raise QuestError("invalid_trigger", "xp precisa de amount positivo")
+        return {"type": kind, "amount": min(100000, amount)}
+    if kind == "item":
+        name = _text(raw.get("name") or "", 80, "item")
+        qty = _optional_int(raw.get("qty"))
+        qty = 1 if qty is None else qty
+        if not name or not qty:
+            raise QuestError("invalid_trigger", "item precisa de nome e qty diferente de 0")
+        return {"type": kind, "name": name, "qty": max(-99, min(99, qty))}
+    if kind == "resource":
+        name = _text(raw.get("name") or "", 40, "recurso")
+        delta = _optional_int(raw.get("delta"))
+        if not name or not delta:
+            raise QuestError("invalid_trigger", "recurso precisa de nome e delta")
+        return {"type": kind, "name": name, "delta": max(-9999, min(9999, delta))}
+    if kind in ("party_add", "party_remove"):
+        name = _text(raw.get("name") or "", 80, "companheiro")
+        card_id = raw.get("card_id") if isinstance(raw.get("card_id"), str) else ""
+        if not name and not card_id.strip():
+            raise QuestError("invalid_trigger", "companheiro sem nome nem card")
+        effect = {"type": kind, "name": name, "card_id": card_id.strip()[:80]}
+        if kind == "party_add" and raw.get("band") in ("weak", "normal", "tough"):
+            effect["band"] = raw["band"]
+        return effect
+    if kind == "end_game":
+        result = raw.get("result") or "end"
+        if result not in ("win", "lose", "end"):
+            raise QuestError("invalid_trigger", "result deve ser win, lose ou end")
+        return {"type": kind, "result": result, "text": _text(raw.get("text") or "", 300, "texto")}
     if kind == "arc_status":
         status = raw.get("status")
         if status not in ("active", "concluded", "failed"):
@@ -488,6 +540,10 @@ def create(sim: dict, payload: dict) -> dict:
     arc_id = (payload or {}).get("arc_id")
     if isinstance(arc_id, str) and arc_id.strip():
         quest["arc_id"] = arc_id.strip()[:80]
+    # XP ao concluir; sem o campo vale `level_progression.quest_xp`.
+    xp = _optional_int((payload or {}).get("xp"))
+    if xp is not None:
+        quest["xp"] = max(0, min(100000, xp))
     trigger_rows = (payload or {}).get("triggers") or []
     normalized_triggers: list[dict] = []
     if trigger_rows:

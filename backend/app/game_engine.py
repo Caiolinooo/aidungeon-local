@@ -288,9 +288,12 @@ def _apply_progression(adventure_id: str, user: str) -> None:
     """XP por turno canônico do jogador."""
     try:
         from app import progression
+        from app.sim import progress as sim_progress
         with db.session() as conn:
             player = db.player_character(conn, adventure_id, user)
-            if player:
+            adventure = db.get_adventure(conn, adventure_id) or {}
+            # Com actor no motor, o XP vem das regras: a ficha não ganha XP por turno.
+            if player and sim_progress.actor_for_card(adventure, player) is None:
                 progression.apply_turn_progression(conn, adventure_id, player["id"], 5)
     except Exception:
         log.warning("progression: falha ao aplicar XP", exc_info=True)

@@ -44,16 +44,20 @@ def get_journal(adventure_id: str, limit: int = 40,
 
 
 @router.post("/adventures/{adventure_id}/map/travel/{card_id}")
-def post_travel(adventure_id: str, card_id: str) -> dict:
-    with db.session() as conn:
+def post_travel(adventure_id: str, card_id: str,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    from app import game_engine
+    # A viagem grava o sim_state (XP, encontro): mesmo lock do turno.
+    with game_engine.appending(adventure_id) as conn:
         if not db.get_adventure(conn, adventure_id):
             raise GameError.not_found("adventure not found")
         try:
-            result = world_map.travel(conn, adventure_id, card_id)
+            result = world_map.travel(conn, adventure_id, card_id, user=info.user)
         except ValueError as exc:
             raise GameError(409, "travel_not_allowed", str(exc)) from exc
         if result.get("travelled"):
-            events.record(conn, adventure_id, "travel_completed", {"from": result["from"]["id"], "to": card_id}, entity_id=card_id)
+            events.record(conn, adventure_id, "travel_completed", {"from": result["from"]["id"], "to": card_id},
+                          entity_id=card_id, actor=info.user)
         return result
 
 

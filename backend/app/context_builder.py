@@ -550,7 +550,14 @@ def player_body_block(conn: sqlite3.Connection, adventure: dict) -> str:
     for card in db.list_player_characters(conn, adventure["id"]):
         sheet = npc_assets.parse_sheet(card.get("sheet") or "")
         state = body_state.body_state_of(sheet)
-        progress_text = progression.progression_context(sheet)
+        from app.sim import progress as sim_progress
+        actor = sim_progress.actor_for_card(adventure, card)
+        # Com actor no motor, o nível é o dele (uma fonte só); senão, o da ficha.
+        progress_text = (
+            f"Level {int(actor.get('level') or 1)} (XP {int(actor.get('xp') or 0)})"
+            + (f", title {actor['title']}" if actor.get("title") else "")
+            if actor else progression.progression_context(sheet)
+        )
         name = card.get("title") or card.get("player_username") or "Jogador"
         bits = [progress_text]
         if state.get("pain"):

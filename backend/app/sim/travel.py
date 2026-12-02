@@ -1,0 +1,175 @@
+"""Viagem pelo mapa: distância, encontro no caminho e XP por lugar novo.
+
+Locais com `coordinates` {x, y} (km) na ficha mostram a distância e o tempo
+de viagem. Cada viagem pode trazer um encontro: da lista `encounters` do
+mundo (filtrada pela região do destino) ou uma instrução genérica para o
+narrador. Encontro hostil numa aventura com pack vira inimigo engajado.
+
+Seção do mundo `location_settings`: encounter_chance (0 a 1), speed_kmh,
+encounters_enabled. Encontros só acontecem com pack, Modo Vida ou mundo.
+"""
+
+from __future__ import annotations
+
+import math
+
+from app.sim import world
+
+DEFAULTS = {"encounter_chance": 0.15, "speed_kmh": 5.0, "encounters_enabled": True}
+# Sem `location_settings` nem `encounters` no mundo, viagem não tem encontro:
+# aventura que não pediu não ganha cena nova nem consome o RNG.
+GENERIC = (
+    "[Encontro na viagem] Algo cruza o caminho até {dest}: escolha, pelo cenário e pela "
+    "região, uma criatura, pessoa ou obstáculo que exija uma decisão do jogador. "
+    "Apresente o encontro e pare, sem resolvê-lo."
+)
+
+
+def settings(sim: dict | None) -> dict:
+    cfg = dict(DEFAULTS)
+    raw = world.section(sim, "location_settings")
+    configured = isinstance(raw, dict) or isinstance(world.section(sim, "encounters"), list)
+    raw = raw if isinstance(raw, dict) else {}
+    if not configured:
+        cfg["encounter_chance"] = 0.0
+    chance = raw.get("encounter_chance")
+    if isinstance(chance, (int, float)) and not isinstance(chance, bool):
+        cfg["encounter_chance"] = max(0.0, min(1.0, float(chance)))
+    speed = raw.get("speed_kmh")
+    if isinstance(speed, (int, float)) and not isinstance(speed, bool) and speed > 0:
+        cfg["speed_kmh"] = float(speed)
+    if raw.get("encounters_enabled") is False:
+        cfg["encounters_enabled"] = False
+    return cfg
+
+
+def _point(card: dict | None) -> tuple[float, float] | None:
+    from app import world_map
+    if not card:
+        return None
+    coords = world_map.location_hierarchy(card).get("coordinates") or {}
+    x, y = coords.get("x"), coords.get("y")
+    if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+        return float(x), float(y)
+    return None
+
+
+def distance_km(origin: dict | None, dest: dict | None) -> float | None:
+    a, b = _point(origin), _point(dest)
+    if a is None or b is None:
+        return None
+    return round(math.dist(a, b), 1)
+
+
+def normalize_encounter(raw: dict) -> dict:
+    from app.sim.quests import QuestError
+    if not isinstance(raw, dict):
+        raise QuestError("invalid_encounter", "encontro inválido")
+    name = " ".join(str(raw.get("name") or "").split())[:80]
+    if not name:
+        raise QuestError("invalid_encounter", "encontro sem nome")
+    band = raw.get("toughness") if raw.get("toughness") in ("weak", "normal", "tough", "boss") else "normal"
+    try:
+        weight = max(1, min(100, int(raw.get("weight") or 1)))
+    except (TypeError, ValueError):
+        weight = 1
+    return {
+        "name": name,
+        "description": " ".join(str(raw.get("description") or "").split())[:400],
+        "region": " ".join(str(raw.get("region") or "").split())[:80],
+        "hostile": raw.get("hostile") is True,
+        "toughness": band,
+        "weight": weight,
+    }
+
+
+def encounters(sim: dict | None, region: str = "") -> list[dict]:
+    from app.sim.state import fold
+    rows = world.section(sim, "encounters")
+    out = []
+    for raw in rows if isinstance(rows, list) else []:
+        try:
+            row = normalize_encounter(raw)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if row["region"] and fold(row["region"]) != fold(region or ""):
+            continue
+        out.append(row)
+    return out
+
+
+def _pick(rows: list[dict], rng) -> dict:
+    total = sum(row["weight"] for row in rows)
+    roll = rng.random() * total
+    for row in rows:
+        roll -= row["weight"]
+        if roll < 0:
+            return row
+    return rows[-1]
+
+
+def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict) -> dict:
+    """Depois de mudar de local: XP de descoberta e talvez um encontro.
+
+    Devolve {distance_km, minutes, encounter, notes}. Grava o sim_state.
+    """
+    from app import db, world_map
+    from app.sim import combat, ending, packs, progress, rng as sim_rng, rules, state, story
+    adventure = db.get_adventure(conn, adventure_id) or {}
+    sim = state.load(adventure)
+    cfg = settings(sim)
+    distance = distance_km(origin, dest)
+    info: dict = {
+        "distance_km": distance,
+        "minutes": round(distance / cfg["speed_kmh"] * 60) if distance else None,
+        "encounter": None,
+        "notes": [],
+    }
+    life_on = isinstance(sim.get("life"), dict) and sim["life"].get("enabled")
+    pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
+    active = bool(pack or life_on or story.has_world(sim))
+    actors = [row for row in (sim.get("actors") or {}).values() if isinstance(row, dict)]
+    # Aventura sem motor nenhum: só a distância, nada gravado.
+    if ending.ended(sim) or not (active or actors):
+        return info
+    visited = sim.get("visited")
+    if not isinstance(visited, list):
+        # Saves antigos: os lugares do diário de viagem já foram visitados.
+        visited = []
+        for entry in world_map.journal_for(conn, adventure_id, limit=500):
+            if entry.get("kind") == "travel" and entry.get("entity_id"):
+                visited.append(entry["entity_id"])
+    sim["visited"] = visited
+    if origin and origin.get("id") and origin["id"] not in visited:
+        visited.append(origin["id"])
+    if dest.get("id") not in visited:
+        visited.append(dest["id"])
+        amount = progress.settings(sim)["discovery_xp"]
+        if amount and actors:
+            info["notes"].append(f"Lugar novo: {dest.get('title')} (+{amount} XP).")
+            for actor in actors:
+                info["notes"].extend(progress.gain(sim, actor, pack, amount))
+    del visited[:-500]
+    if active and cfg["encounters_enabled"] and cfg["encounter_chance"] > 0:
+        rng = sim_rng.gameplay_rng(sim)
+        if rng.random() < cfg["encounter_chance"]:
+            region = world_map.location_hierarchy(dest).get("region") or ""
+            rows = encounters(sim, region)
+            title = dest.get("title") or "o destino"
+            if rows:
+                row = _pick(rows, rng)
+                story.queue(sim, f"[Encontro na viagem até {title}] {row['name']}. {row['description']} "
+                                 "Apresente o encontro e pare, sem resolvê-lo.")
+                info["encounter"] = {"name": row["name"], "hostile": row["hostile"]}
+                if row["hostile"] and pack:
+                    cards = db.list_cards(conn, adventure_id)
+                    foe = rules._find_or_create_foe(
+                        sim, pack, {"target": row["name"], "toughness": row["toughness"]}, cards,
+                    )
+                    combat.engage(sim, foe)
+            else:
+                story.queue(sim, GENERIC.format(dest=title))
+                info["encounter"] = {"name": "", "hostile": False}
+            info["notes"].append("Algo acontece no caminho.")
+    db.set_sim_state(conn, adventure_id, sim)
+    return info

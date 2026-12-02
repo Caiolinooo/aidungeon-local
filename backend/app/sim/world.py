@@ -15,6 +15,12 @@ Formato do JSON (todas as chaves opcionais):
     skill_settings      ver society.SKILL_DEFAULTS
     game_modes          [{id, name, description, instructions, npc_instructions, difficulty}]
     default_mode        id do modo inicial
+    level_progression   ver progress.DEFAULTS (curva de XP, pontos, títulos)
+    items, item_settings catálogo de itens e espaços de equipamento (gear.py)
+    resources           [{name, max, initial, recharge, gain_per_level, usage}]
+    traits, powers, trait_categories   traços, poderes com recarga (traits.py)
+    location_settings, encounters      viagem e encontros (travel.py)
+    death, end_game     morte permanente e finais (ending.py)
     factions, arcs, events, quests, triggers   listas no formato das rotas /sim
     flags               {nome: valor}
 """
@@ -62,7 +68,19 @@ DEFAULT_MODES = (
 _TABLE_KEYS = (
     "narrator", "summary_focus", "success_levels", "relationship_stages", "faction_stages",
     "skill_settings", "game_modes", "default_mode",
+    "level_progression", "items", "item_settings", "resources", "traits", "powers",
+    "trait_categories", "location_settings", "encounters", "death", "end_game",
 )
+# Seções de personagem e viagem: (forma, normalizador de cada linha, limite).
+_LIST_SECTIONS = {
+    "items": ("gear", "normalize_item", 200),
+    "resources": ("gear", "normalize_resource", 8),
+    "traits": ("traits", "normalize_trait", 80),
+    "powers": ("traits", "normalize_power", 80),
+    "trait_categories": ("traits", "normalize_category", 10),
+    "encounters": ("travel", "normalize_encounter", 60),
+}
+_DICT_SECTIONS = ("level_progression", "item_settings", "location_settings", "death", "end_game")
 _CONTENT_KEYS = ("factions", "arcs", "events", "quests", "triggers", "flags")
 KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS
 MAX_CHARS = 120_000
@@ -232,6 +250,7 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
             errors.append(f"default_mode: {config['default_mode']!r} não está em game_modes")
         else:
             clean["default_mode"] = config["default_mode"]
+    _check_sections(config, clean, errors)
     # Conteúdo: passa pelos mesmos normalizadores das rotas, num estado de rascunho.
     probe = state.empty()
     content = {
@@ -286,6 +305,43 @@ def _check_outcomes(config: dict, clean: dict, warnings: list[str]) -> None:
             value = clause.get("value")
             if value not in (None, "") and not outcomes.resolve_name(probe, str(value)):
                 warnings.append(f"triggers[{i}]: desfecho desconhecido: {value}")
+
+
+def _check_sections(config: dict, clean: dict, errors: list[str]) -> None:
+    import importlib
+    from app.sim import quests
+    for key, (module, fn_name, limit) in _LIST_SECTIONS.items():
+        if key not in config:
+            continue
+        rows = config[key]
+        if not isinstance(rows, list) or len(rows) > limit:
+            errors.append(f"{key}: lista de até {limit} itens")
+            continue
+        fn = getattr(importlib.import_module(f"app.sim.{module}"), fn_name)
+        good = []
+        for i, row in enumerate(rows):
+            try:
+                fn(copy.deepcopy(row))
+                good.append(row)
+            except quests.QuestError as exc:
+                errors.append(f"{key}[{i}]: {exc.message}")
+            except (TypeError, ValueError, AttributeError) as exc:
+                errors.append(f"{key}[{i}]: formato inválido ({exc})")
+        clean[key] = good
+    for key in _DICT_SECTIONS:
+        if key in config:
+            if isinstance(config[key], dict):
+                clean[key] = config[key]
+            else:
+                errors.append(f"{key}: precisa ser objeto")
+    death = config.get("death")
+    if isinstance(death, dict) and "permadeath" in death and not isinstance(death["permadeath"], bool):
+        errors.append("death.permadeath: true ou false")
+    ending = config.get("end_game")
+    if isinstance(ending, dict):
+        for result in ending:
+            if result not in ("win", "lose", "end"):
+                errors.append(f"end_game.{result}: use win, lose ou end")
 
 
 def _check_references(probe: dict, warnings: list[str]) -> None:
@@ -387,6 +443,44 @@ TEMPLATE = {
         {"id": "abertura", "when": [{"fact": "turn", "value": 3}],
          "apply": [{"type": "event_start", "event_id": "mensageiro"}]},
         {"id": "pista", "when": [{"fact": "outcome", "op": "gte", "value": "great_success"}],
-         "apply": [{"type": "arc_reveal", "arc_id": "sino"}]}
+         "apply": [{"type": "arc_reveal", "arc_id": "sino"}]},
+        {"id": "final", "when": [{"fact": "arc", "arc_id": "sino", "value": "concluded"}],
+         "apply": [{"type": "xp", "amount": 300}, {"type": "end_game", "result": "win"}]}
     ],
+    "level_progression": {
+        "quest_xp": 120, "discovery_xp": 30,
+        "titles": [{"level": 3, "title": "Conhecido no cais"}, {"level": 6, "title": "Guardião da maré"}]
+    },
+    "resources": [
+        {"name": "Mana", "max": 10, "recharge": 1, "gain_per_level": 2,
+         "usage": "Cada feitiço custa Mana; sem Mana, a magia falha ou cobra uma lembrança."}
+    ],
+    "items": [
+        {"name": "Amuleto da maré", "category": "accessory", "slot": "acessório",
+         "bonuses": [{"type": "resource_max", "target": "Mana", "value": 3}],
+         "description": "Concha presa num cordão, sempre úmida."},
+        {"name": "Carta selada", "category": "readable",
+         "text": "Ilsa, o sino voltou a tocar. Não deixe que ouçam."}
+    ],
+    "trait_categories": [{"id": "origem", "name": "Origem", "start": 1}],
+    "traits": [
+        {"name": "Filho do cais", "category": "origem", "narrative": "Conhece cada beco do porto.",
+         "skills": {"Furtividade": 2}, "powers": ["Sumir na multidão"]},
+        {"name": "Aprendiz da maré", "category": "origem", "narrative": "Ouve a água falar.",
+         "attributes": {"wis": 1}, "items": [{"name": "Amuleto da maré"}], "powers": ["Chamado da maré"]}
+    ],
+    "powers": [
+        {"name": "Sumir na multidão", "bonus": 3, "cooldown": 4, "kinds": ["skill"]},
+        {"name": "Chamado da maré", "bonus": 2, "damage": "2d6", "cooldown": 2, "kinds": ["attack"],
+         "cost": {"resource": "Mana", "amount": 3}}
+    ],
+    "encounters": [
+        {"name": "Contrabandistas", "hostile": True, "toughness": "weak",
+         "description": "Três homens com caixas molhadas não querem testemunhas."},
+        {"name": "Velha do sino", "description": "Uma velha cega cantarola a melodia do sino."}
+    ],
+    "location_settings": {"encounter_chance": 0.2},
+    "death": {"permadeath": False,
+              "instructions": "O jogador não morre: a maré o devolve à praia, sem uma lembrança."},
+    "end_game": {"win": {"instructions": "O sino silencia. Mostre o porto em paz e o preço pago."}},
 }

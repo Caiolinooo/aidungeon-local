@@ -312,6 +312,8 @@ def _public_links(conn, adventure_id: str, card_id: str,
     """Saída conhecida leva título e destino. Saída na névoa não leva
     to_card_id, título nem entry."""
     raw = links_for(conn, adventure_id, card_id, include_undiscovered=True)
+    from app.sim import travel as sim_travel
+    by_id = {card["id"]: card for card in _location_cards(conn, adventure_id)}
     public: list[dict] = []
     seen: set[tuple] = set()
     seen_hidden: set[str] = set()
@@ -334,13 +336,14 @@ def _public_links(conn, adventure_id: str, card_id: str,
             })
             continue
         item = dict(link)
+        item["distance_km"] = sim_travel.distance_km(by_id.get(card_id), by_id.get(dest))
         item["hidden"] = False
         item["discovered"] = int(link.get("discovered") or 0)
         public.append(item)
     return public
 
 
-def travel(conn, adventure_id: str, to_card_id: str) -> dict:
+def travel(conn, adventure_id: str, to_card_id: str, user: str = "") -> dict:
     current = current_location(conn, adventure_id)
     if current is None:
         raise ValueError("no_current_location")
@@ -351,6 +354,9 @@ def travel(conn, adventure_id: str, to_card_id: str) -> dict:
         raise ValueError("location_not_connected")
     reveal_location(conn, adventure_id, to_card_id)
     destination = set_current_location(conn, adventure_id, to_card_id)
+    from app.sim import travel as sim_travel
+    trip = sim_travel.after_travel(conn, adventure_id, current, destination)
+    trip["traveler"] = user or ""
     add_journal(
         conn, adventure_id, kind="travel", title=f"Viagem para {destination['title']}",
         text=f"O jogador saiu de {current['title']} e chegou a {destination['title']}.",
@@ -362,6 +368,7 @@ def travel(conn, adventure_id: str, to_card_id: str) -> dict:
     return {
         "location": destination,
         "travelled": True,
+        "trip": trip,
         "from": current,
         "links": _public_links(conn, adventure_id, destination["id"], revealed),
     }
@@ -391,14 +398,21 @@ def map_payload(conn, adventure_id: str, *, viewer: str | None = None) -> dict:
         })
     player = db.player_character(conn, adventure_id, adventure.get("owner") or "")
     from app import progression
+    from app.sim import progress as sim_progress
+    sheet = npc_assets.parse_sheet((player or {}).get("sheet") or "")
+    actor = sim_progress.actor_for_card(adventure, player) if player else None
+    if actor:
+        # Uma fonte só de nível: o actor do motor, quando existe.
+        sheet = {**sheet, "progression": {
+            **(sheet.get("progression") if isinstance(sheet.get("progression"), dict) else {}),
+            "level": int(actor.get("level") or 1), "xp": int(actor.get("xp") or 0),
+        }}
     return {
         "current": current,
         "world_type": world_type_of(adventure),
         "locations": nodes,
         "journal": visible_journal(conn, adventure_id, viewer=viewer),
-        "progression": progression.progression_of(
-            npc_assets.parse_sheet((player or {}).get("sheet") or "")
-        ),
+        "progression": progression.progression_of(sheet),
         "npc_relations": progression.relationship_context(revealed_cards),
     }
 
