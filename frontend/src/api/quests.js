@@ -59,3 +59,15 @@ export function deleteArc(id, arcId) {
 export function setSimOptions(id, body) {
   return request(`/adventures/${id}/sim/options`, { method: 'PUT', body })
 }
+
+export function createFaction(id, body) {
+  return request(`/adventures/${id}/sim/factions`, { method: 'POST', body })
+}
+
+export function adjustFaction(id, factionId, delta) {
+  return request(`/adventures/${id}/sim/factions/${factionId}/rep`, { method: 'POST', body: { delta } })
+}
+
+export function deleteFaction(id, factionId) {
+  return request(`/adventures/${id}/sim/factions/${factionId}`, { method: 'DELETE' })
+}

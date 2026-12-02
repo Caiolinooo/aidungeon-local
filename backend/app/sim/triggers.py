@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from app.sim import outcomes, quests, state as sim_state, story
+from app.sim import outcomes, quests, society, state as sim_state, story
 
 # Chaves que um gatilho pode mudar; voltam ao que eram se um efeito falha.
 _TOUCHED = ("quests", "flags", "story_queue", "events", "arcs", "factions")
@@ -118,6 +118,10 @@ def build_facts(sim: dict, *, user: str = "", cards: list | None = None,
             key: row.get("status") for key, row in story.arcs_of(sim).items()
             if isinstance(row, dict)
         },
+        "faction_rep": {
+            key: int(row.get("rep") or 0) for key, row in society.factions_of(sim).items()
+            if isinstance(row, dict)
+        },
         "hp": hp if isinstance(hp, int) else None,
         "gold": int(gold) if isinstance(gold, int) and not isinstance(gold, bool) else None,
         "san": int(san) if isinstance(san, int) and not isinstance(san, bool) else None,
@@ -184,6 +188,21 @@ def _outcome_ok(clause: dict, facts: dict, sim: dict | None) -> bool:
     return _cmp(clause.get("op") or "eq", outcomes.rank(current["tier"]), outcomes.rank(want))
 
 
+def _stage_ok(clause: dict, facts: dict, sim: dict | None) -> bool:
+    card = _card(facts, clause.get("card_id") or "")
+    if not card:
+        return False
+    value = (card.get("bonds") or {}).get("relationship")
+    if value is None:
+        from app import npc_bonds
+        value = npc_bonds.DEFAULTS["relationship"]
+    stages = society.relationship_stages(sim)
+    want = society.stage_rank(stages, clause.get("value") or "")
+    if want < 0:
+        return False
+    return _cmp(clause.get("op") or "gte", society.stage_index(stages, int(value)), want)
+
+
 def _flag_ok(clause: dict, facts: dict) -> bool:
     flags = facts.get("flags") or {}
     name = clause.get("name") or ""
@@ -210,6 +229,10 @@ def _clause_ok(clause: dict, facts: dict, sim: dict | None = None) -> bool:
         return _cmp(op or "eq", status, clause.get("value"))
     if fact == "arc":
         return _cmp(op or "eq", (facts.get("arc_status") or {}).get(clause.get("arc_id")), clause.get("value"))
+    if fact == "faction":
+        return _cmp(op or "gte", (facts.get("faction_rep") or {}).get(clause.get("faction_id")), clause.get("value"))
+    if fact == "stage":
+        return _stage_ok(clause, facts, sim)
     if fact == "hp":
         return _cmp(op or "lte", facts.get("hp"), clause.get("value"))
     if fact == "gold":
@@ -276,18 +299,10 @@ def apply_effect(sim: dict, effect: dict) -> str:
             if key in effect
         })
         return f"Nova missão: {quest['title']}." if quest.get("status") != "hidden" else ""
-    if kind in _EXTRA_EFFECTS:
-        return _EXTRA_EFFECTS[kind](sim, effect)
+    if kind == "faction":
+        return society.adjust(sim, effect.get("faction_id") or "", int(effect.get("delta") or 0))
     _apply_quest_effect(sim, effect)
     return ""
-
-
-# Efeitos registrados por outras frentes (facções), sem import circular.
-_EXTRA_EFFECTS: dict = {}
-
-
-def register_effect(kind: str, fn) -> None:
-    _EXTRA_EFFECTS[kind] = fn
 
 
 def _apply_quest_effect(sim: dict, effect: dict) -> None:

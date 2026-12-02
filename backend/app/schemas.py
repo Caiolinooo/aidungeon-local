@@ -746,3 +746,15 @@ class ArcReveal(BaseModel):
 
 class ArcStatusIn(BaseModel):
     status: Literal["active", "concluded", "failed"]
+
+
+class FactionIn(BaseModel):
+    id: str = Field(default="", max_length=60)
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=400)
+    rep: int = Field(default=0, ge=-100, le=100)
+    members: list[str] = Field(default_factory=list, max_length=40)
+
+
+class FactionRepIn(BaseModel):
+    delta: int = Field(ge=-200, le=200)

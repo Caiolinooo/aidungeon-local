@@ -213,6 +213,23 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
           </div>
           {actor.down && <p className="text-[11px] text-danger-300">Condição: caído</p>}
 
+          {Array.isArray(view?.skills) && view.skills.length > 0 && (
+            <div>
+              <div className="mb-1 text-[11px] text-muted">Perícias treinadas</div>
+              <ul className="flex flex-col gap-1">
+                {view.skills.map((skill) => (
+                  <li key={skill.name} className="flex flex-col gap-0.5">
+                    <div className="flex justify-between text-[11px]">
+                      <span>{skill.name}</span>
+                      <span className="text-muted">nível {skill.level} · {skill.xp}/{skill.next} XP</span>
+                    </div>
+                    <Bar value={skill.xp} max={skill.next} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div>
             <div className="mb-1 text-[11px] text-muted">Inventário</div>
             <ul className="flex flex-col gap-1">

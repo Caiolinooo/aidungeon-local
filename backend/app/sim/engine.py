@@ -7,7 +7,9 @@ import logging
 import re
 
 from app import db, npc_assets
-from app.sim import combat, intent, life, outcomes, packs, rng as sim_rng, rules, state, story, triggers
+from app.sim import (
+    combat, intent, life, outcomes, packs, rng as sim_rng, rules, society, state, story, triggers,
+)
 
 log = logging.getLogger("aidungeon.sim.engine")
 
@@ -135,6 +137,18 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         extra.append(outcomes.narrator_line(loaded, resolution.outcome))
     else:
         loaded["last_outcome"] = None
+    if outcome and outcome["kind"] == "skill" and actor:
+        learned, char_xp = society.train(
+            loaded, actor, classified.get("skill") or "", outcome["tier"], rng,
+        )
+        pre_notes.extend(learned)
+        if char_xp:
+            xp_before = int(actor.get("xp") or 0)
+            actor["xp"] = xp_before + char_xp
+            rules._change(resolution, actor.get("name") or "Jogador", "XP", xp_before, actor["xp"])
+            if pack:
+                rules._level_up(resolution, actor, pack)
+    pre_notes.extend(society.on_kills(loaded, before))
     time_info = None
     if life_on:
         with db.session() as trig_conn:

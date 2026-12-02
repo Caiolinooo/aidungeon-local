@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
-  createArc, createEvent, deleteArc, deleteEvent, revealArc, setArcStatus, startEvent,
+  adjustFaction, createArc, createEvent, createFaction, deleteArc, deleteEvent, deleteFaction,
+  revealArc, setArcStatus, startEvent,
 } from '../../api/quests.js'
 
 const INPUT = 'rounded-lg border border-subtle bg-surface px-2 py-1 text-xs outline-none focus:border-accent-pri'
@@ -94,10 +95,53 @@ function EventRow({ event, owner, busy, onRun, adventureId }) {
   )
 }
 
+function FactionRow({ faction, owner, busy, onRun, adventureId }) {
+  const rep = Number(faction.rep) || 0
+  const pct = Math.round(((rep + 100) / 200) * 100)
+  const tone = rep <= -20 ? 'bg-danger-600' : (rep >= 20 ? 'bg-accent-hov' : 'bg-accent-pri')
+  return (
+    <li className="flex flex-col gap-1 rounded-lg bg-elevated p-2">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="font-semibold">{faction.name}</div>
+          <div className="text-[11px] text-muted">{faction.stage} · reputação {rep}</div>
+        </div>
+        {owner && (
+          <button type="button" disabled={busy} className={LINK}
+            onClick={() => onRun(() => deleteFaction(adventureId, faction.id))}>
+            apagar
+          </button>
+        )}
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-surface">
+        <div className={`h-full ${tone}`} style={{ width: `${pct}%` }} />
+      </div>
+      {faction.description && <p className="text-[11px] text-secondary">{faction.description}</p>}
+      {(faction.members || []).length > 0 && (
+        <p className="text-[11px] text-muted">Membros: {faction.members.join(', ')}</p>
+      )}
+      {owner && (
+        <div className="flex gap-1">
+          {[-20, -5, 5, 20].map((delta) => (
+            <button key={delta} type="button" disabled={busy} className={BUTTON}
+              onClick={() => onRun(() => adjustFaction(adventureId, faction.id, delta))}>
+              {delta > 0 ? `+${delta}` : delta}
+            </button>
+          ))}
+        </div>
+      )}
+    </li>
+  )
+}
+
 export default function WorldPanel({ adventureId, view, busy, onRun }) {
   const owner = !!view?.owner
   const arcs = Array.isArray(view?.arcs) ? view.arcs : []
   const events = Array.isArray(view?.events) ? view.events : []
+  const factions = Array.isArray(view?.factions) ? view.factions : []
+  const [factionName, setFactionName] = useState('')
+  const [factionDescription, setFactionDescription] = useState('')
+  const [factionMembers, setFactionMembers] = useState('')
   const [arcTitle, setArcTitle] = useState('')
   const [arcTheme, setArcTheme] = useState('')
   const [arcSecrets, setArcSecrets] = useState('')
@@ -106,7 +150,23 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
   const [eventBeats, setEventBeats] = useState('')
   const [eventTurns, setEventTurns] = useState('3')
 
-  if (!owner && arcs.length === 0 && events.length === 0) return null
+  if (!owner && arcs.length === 0 && events.length === 0 && factions.length === 0) return null
+
+  const addFaction = (e) => {
+    e.preventDefault()
+    if (!factionName.trim() || busy) return
+    onRun(async () => {
+      const next = await createFaction(adventureId, {
+        name: factionName.trim(),
+        description: factionDescription.trim(),
+        members: factionMembers.split(',').map((part) => part.trim()).filter(Boolean),
+      })
+      setFactionName('')
+      setFactionDescription('')
+      setFactionMembers('')
+      return next
+    })
+  }
 
   const addArc = (e) => {
     e.preventDefault()
@@ -142,11 +202,18 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
 
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-subtle p-3">
-      <div className="font-semibold">Arcos e eventos</div>
+      <div className="font-semibold">Mundo</div>
       <p className="text-[11px] text-muted">
-        Arcos guardam segredos que o narrador só insinua até serem revelados.
-        Eventos conduzem a cena por alguns turnos e podem ser disparados por gatilhos.
+        Facções reagem à sua reputação. Arcos guardam segredos que o narrador só insinua até
+        serem revelados. Eventos conduzem a cena por alguns turnos e podem ser disparados por gatilhos.
       </p>
+
+      {factions.length === 0 && <p className="text-[11px] text-muted">Nenhuma facção.</p>}
+      <ul className="flex flex-col gap-2">
+        {factions.map((faction) => (
+          <FactionRow key={faction.id} faction={faction} owner={owner} busy={busy} onRun={onRun} adventureId={adventureId} />
+        ))}
+      </ul>
 
       {arcs.length === 0 && <p className="text-[11px] text-muted">Nenhum arco.</p>}
       <ul className="flex flex-col gap-2">
@@ -161,6 +228,18 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
           <EventRow key={event.id} event={event} owner={owner} busy={busy} onRun={onRun} adventureId={adventureId} />
         ))}
       </ul>
+
+      {owner && (
+        <form className="flex flex-col gap-2" onSubmit={addFaction}>
+          <div className="text-[11px] text-muted">Nova facção</div>
+          <input value={factionName} onChange={(e) => setFactionName(e.target.value)} placeholder="nome" className={INPUT} />
+          <input value={factionDescription} onChange={(e) => setFactionDescription(e.target.value)}
+            placeholder="o que querem" className={INPUT} />
+          <input value={factionMembers} onChange={(e) => setFactionMembers(e.target.value)}
+            placeholder="membros (nomes dos personagens), separados por vírgula" className={INPUT} />
+          <button type="submit" disabled={busy || !factionName.trim()} className={BUTTON}>Criar facção</button>
+        </form>
+      )}
 
       {owner && (
         <form className="flex flex-col gap-2" onSubmit={addArc}>

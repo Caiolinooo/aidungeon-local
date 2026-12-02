@@ -18,11 +18,11 @@ TRANSITIONS = {
 }
 FACTS = (
     "hp", "gold", "san", "resource", "item", "location", "relation",
-    "outcome", "turn", "flag", "quest", "event", "arc",
+    "outcome", "turn", "flag", "quest", "event", "arc", "faction", "stage",
 )
 OPS = ("eq", "ne", "lt", "lte", "gt", "gte")
 EFFECT_TYPES = (
-    "quest", "story", "flag", "event_start", "quest_add", "arc_reveal", "arc_status",
+    "quest", "story", "flag", "event_start", "quest_add", "arc_reveal", "arc_status", "faction",
 )
 # Fatos cujo valor é texto (status, faixa de desfecho) e não número.
 _TEXT_FACTS = ("outcome", "quest", "event", "arc")
@@ -205,7 +205,24 @@ def _normalize_clause(raw: dict) -> dict:
                 raise QuestError("invalid_trigger", "valor de flag inválido")
             clause["value"] = _text(value, 120, "flag") if isinstance(value, str) else value
         return clause
+    if fact == "stage":
+        card_id = raw.get("card_id") if isinstance(raw.get("card_id"), str) else ""
+        stage = raw.get("value")
+        if not card_id.strip() or not isinstance(stage, str) or not stage.strip():
+            raise QuestError("invalid_trigger", "estágio precisa de personagem e nome")
+        clause["card_id"] = card_id.strip()[:80]
+        clause["value"] = _text(stage, 40, "estágio")
+        clause.setdefault("op", "gte")
+        return clause
     value = _optional_int(raw.get("value"))
+    if fact == "faction":
+        faction_id = raw.get("faction_id") if isinstance(raw.get("faction_id"), str) else ""
+        if not faction_id.strip() or value is None:
+            raise QuestError("invalid_trigger", "facção precisa de id e valor")
+        clause["faction_id"] = faction_id.strip()[:80]
+        clause["value"] = value
+        clause.setdefault("op", "gte")
+        return clause
     if fact == "turn":
         if value is None:
             raise QuestError("invalid_trigger", "gatilho sem valor")
@@ -351,6 +368,12 @@ def _world_effect(kind: str, raw: dict) -> dict:
                 "value": _text(value, 120, "flag") if isinstance(value, str) else value}
     if kind == "event_start":
         return {"type": kind, "event_id": _ident(raw, "event_id")}
+    if kind == "faction":
+        delta = _optional_int(raw.get("delta"))
+        if not delta:
+            raise QuestError("invalid_trigger", "facção precisa de delta")
+        return {"type": kind, "faction_id": _ident(raw, "faction_id"),
+                "delta": max(-200, min(200, delta))}
     if kind == "arc_reveal":
         effect = {"type": kind, "arc_id": _ident(raw, "arc_id")}
         index = raw.get("index")

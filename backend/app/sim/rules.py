@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from app import stats
-from app.sim import combat, dice, outcomes
+from app.sim import combat, dice, outcomes, society
 from app.sim.state import fold
 
 _ABILITY_SHORT = {
@@ -102,7 +102,7 @@ def resolve(state: dict, pack: dict | None, intent: dict, actor_key_: str,
         _sanity(out, actor, pack, intent, rng)
         return out
     if kind in ("skill", "save"):
-        _skill(out, actor, pack, intent, penalty, rng)
+        _skill(out, actor, pack, intent, penalty, rng, state)
     elif kind == "attack":
         _attack(out, state, actor, pack, intent, cards, penalty, rng)
     elif kind == "use_item":
@@ -178,23 +178,24 @@ def _attack_prof(actor: dict) -> int:
 
 
 def _skill(out: Resolution, actor: dict, pack: dict | None, intent: dict,
-           penalty: int, rng) -> None:
+           penalty: int, rng, state: dict | None = None) -> None:
     if not pack:
         return
     if pack.get("resolution") == "d100":
-        _skill_d100(out, actor, pack, intent, penalty, rng)
+        _skill_d100(out, actor, pack, intent, penalty, rng, state)
         return
-    _skill_d20(out, actor, pack, intent, penalty, rng)
+    _skill_d20(out, actor, pack, intent, penalty, rng, state)
 
 
 def _skill_d20(out: Resolution, actor: dict, pack: dict, intent: dict,
-               penalty: int, rng) -> None:
+               penalty: int, rng, state: dict | None = None) -> None:
     alias = pack.get("ability_alias") or {}
     ability = alias.get(intent.get("ability") or "wis") or alias.get("wis") or "wis"
     abilities = actor.get("abilities") or {}
     score = int(abilities.get(ability, 10))
     modifier = stats.stat_modifier(score)
     prof = _prof(actor, intent.get("skill") or "")
+    prof += society.check_bonus(state, actor, intent.get("skill") or "", "d20")
     die, rolls = dice.roll_d20(rng, intent.get("advantage") or "")
     total = die + modifier + prof - int(penalty or 0)
     table = pack.get("dc") or {}
@@ -255,9 +256,10 @@ def _d100_level(roll: int, alvo: int, base: int) -> str:
 
 
 def _skill_d100(out: Resolution, actor: dict, pack: dict, intent: dict,
-                penalty: int, rng) -> None:
+                penalty: int, rng, state: dict | None = None) -> None:
     skill = (intent.get("skill") or "").strip() or "Perícia"
     base = _d100_base(actor, pack, intent.get("skill") or "", intent.get("ability") or "")
+    base = min(99, base + society.check_bonus(state, actor, intent.get("skill") or "", "d100"))
     alvo = _d100_target(base, penalty, pack, intent.get("difficulty") or "medium")
     rolled = dice.roll_d100(rng)
     label = _d100_level(rolled, alvo, base)

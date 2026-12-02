@@ -12,11 +12,12 @@ from app import auth, db, events, npc_assets
 from app.errors import GameError
 from app.routes.adventures import _managed_adventure, _visible_adventure
 from app.schemas import (
-    ArcIn, ArcReveal, ArcStatusIn, NarrativeEventIn, QuestCreate, QuestPatch, QuestTransition,
+    ArcIn, ArcReveal, ArcStatusIn, FactionIn, FactionRepIn, NarrativeEventIn, QuestCreate, QuestPatch, QuestTransition,
     QuestTriggerCreate,
 )
 from app.sim import (
-    dice, intent, life, packs, quests, rng as sim_rng, rules, runtime, state, story, triggers,
+    dice, intent, life, packs, quests, rng as sim_rng, rules, runtime, society, state, story,
+    triggers,
 )
 
 router = APIRouter()
@@ -201,7 +202,17 @@ def _view(adventure: dict, user: str, conn=None) -> dict:
         "flags": listed["flags"],
         "owner": db.is_adventure_owner(adventure, user),
         "options": {"npc_tactics_llm": sim.get("npc_tactics_llm") is True},
+        "factions": _factions_view(sim),
+        "skills": society.public_skills(actor if isinstance(actor, dict) else None, sim),
     }
+
+
+def _factions_view(sim: dict) -> list[dict]:
+    stages = society.faction_stages(sim)
+    return [
+        {**row, "stage": society.stage_name(stages, int(row.get("rep") or 0))}
+        for row in society.factions_of(sim).values() if isinstance(row, dict)
+    ]
 
 
 def _sheet_stats(conn, adventure_id: str, user: str) -> tuple[dict | None, str]:
@@ -525,7 +536,7 @@ def post_action(adventure_id: str, body: ActionBody,
 def _raise_quest(exc: quests.QuestError) -> None:
     status = {
         "quest_not_found": 404, "trigger_not_found": 404, "event_not_found": 404,
-        "arc_not_found": 404, "invalid_transition": 409,
+        "arc_not_found": 404, "faction_not_found": 404, "invalid_transition": 409,
     }.get(exc.code, 422)
     raise GameError(status, exc.code, exc.message) from exc
 
@@ -604,6 +615,24 @@ def put_options(adventure_id: str, body: OptionsBody,
         if body.npc_tactics_llm is not None:
             sim["npc_tactics_llm"] = body.npc_tactics_llm
     return _mutate_quests(adventure_id, info.user, apply)
+
+
+@router.post("/{adventure_id}/sim/factions")
+def post_faction(adventure_id: str, body: FactionIn,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_quests(adventure_id, info.user, lambda sim: society.define_faction(sim, body.model_dump()))
+
+
+@router.post("/{adventure_id}/sim/factions/{faction_id}/rep")
+def post_faction_rep(adventure_id: str, faction_id: str, body: FactionRepIn,
+                     info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_quests(adventure_id, info.user, lambda sim: society.adjust(sim, faction_id, body.delta))
+
+
+@router.delete("/{adventure_id}/sim/factions/{faction_id}")
+def delete_faction(adventure_id: str, faction_id: str,
+                   info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_quests(adventure_id, info.user, lambda sim: society.delete_faction(sim, faction_id))
 
 
 @router.post("/{adventure_id}/sim/events")

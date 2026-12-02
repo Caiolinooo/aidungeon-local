@@ -624,7 +624,7 @@ def _living(sheet: dict) -> bool:
 
 
 
-def _moment_line(card: dict, emotion: str) -> str:
+def _moment_line(card: dict, emotion: str, stages: list[dict] | None = None) -> str:
     sheet = npc_assets.parse_sheet(card.get("sheet") or "")
     bonds = read_bonds(sheet)
     name = " ".join(str(card.get("title") or "NPC").split())[:40] or "NPC"
@@ -641,18 +641,23 @@ def _moment_line(card: dict, emotion: str) -> str:
     numbers = " ".join(f"{key} {bonds[key]}" for key in BOND_KEYS)
     alignment = str(sheet.get("alignment") or "").strip()
     align = f"; alignment {alignment}" if alignment in ("aliado", "neutro", "desconfiado", "oposto") else ""
-    return f"{name}: emotion {emotion}; wants {want}; stance {stance}{align}; {numbers}"
+    from app.sim import society
+    stage = society.stage_name(stages or society.relationship_stages(None), bonds["relationship"])
+    return f"{name}: emotion {emotion}; wants {want}; stance {stance}; bond {stage}{align}; {numbers}"
 
 
-def format_moment(cards: list[dict], scene_text: str) -> str:
-    """Bloco curto. Vazio se ninguém da ficha está na cena."""
+def format_moment(cards: list[dict], scene_text: str, stages: list[dict] | None = None) -> str:
+    """Bloco curto. Vazio se ninguém da ficha está na cena.
+
+    `stages`: estágios de relação do mundo (padrão do motor se None).
+    """
     present = characters_in_text(cards, scene_text)[:_SCENE_LIMIT]
     if not present:
         return ""
     lines = [f"{MOMENT_MARKER} {_MOMENT_CUE}"]
     emotions = emotions_for_cards(present, scene_text)
     lines.extend(
-        _moment_line(card, emotions.get(str(card.get("id") or card.get("title")), "neutral"))
+        _moment_line(card, emotions.get(str(card.get("id") or card.get("title")), "neutral"), stages)
         for card in present
     )
     return "\n".join(lines)
@@ -664,7 +669,9 @@ def _obedience_of(card: dict) -> str:
 
 def moment_for(conn, adventure_id: str, scene_text: str) -> str:
     cards = db.list_cards(conn, adventure_id)
-    return format_moment(cards, scene_text)
+    from app.sim import society, state as sim_state
+    sim = sim_state.load(db.get_adventure(conn, adventure_id) or {})
+    return format_moment(cards, scene_text, society.relationship_stages(sim))
 
 
 def insert_into_final(content: str, block: str) -> str:
