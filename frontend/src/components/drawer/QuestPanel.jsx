@@ -60,6 +60,22 @@ function Bar({ value, max }) {
   )
 }
 
+const EFFECT_LABEL = {
+  story: (row) => `narra: ${row.text}`,
+  flag: (row) => `flag ${row.name}=${row.value}`,
+  event_start: (row) => `começa evento ${row.event_id}`,
+  quest_add: (row) => `nova missão ${row.title}`,
+  arc_reveal: (row) => `revela segredo de ${row.arc_id}`,
+  arc_status: (row) => `arco ${row.arc_id} ${row.status}`,
+  faction: (row) => `facção ${row.faction_id} ${row.delta > 0 ? '+' : ''}${row.delta}`,
+}
+
+function effectLabel(row) {
+  const fn = EFFECT_LABEL[row?.type]
+  if (fn) return fn(row)
+  return row.status || (row.progress_delta ? `+${row.progress_delta}` : 'progresso')
+}
+
 function triggerLine(trigger) {
   const when = (trigger.when || []).map((clause) => {
     if (clause.fact === 'item') return `item ${clause.name}`
@@ -70,8 +86,9 @@ function triggerLine(trigger) {
     }
     return `${clause.fact} ${clause.op || ''} ${clause.value ?? ''}`
   }).join(' e ')
-  const effect = (trigger.apply || []).map((row) => row.status || (row.progress_delta ? `+${row.progress_delta}` : 'progresso')).join(', ')
-  return `${when} → ${effect}${trigger.applied ? ' · aplicado' : ''}`
+  const effect = (trigger.apply || []).map(effectLabel).join(', ')
+  const done = trigger.recurring ? ' · repete' : (trigger.applied ? ' · aplicado' : '')
+  return `${when} → ${effect}${done}`
 }
 
 export default function QuestPanel({ adventureId, quests, triggers, busy, packOn, onRun }) {

@@ -119,6 +119,14 @@ def render_block(adventure: dict, conn, actions: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def render_world(adventure: dict) -> str:
+    """Arcos, eventos, facções e modo para o <lore>. Vazio sem mundo."""
+    from app.sim import story
+    loaded = load(adventure)
+    parts = [story.world_block(loaded)]
+    return "\n".join(part for part in parts if part)
+
+
 def abilities_of(raw: dict | None) -> dict:
     """As seis habilidades d20, na ordem do pack, sem extras."""
     source = raw if isinstance(raw, dict) else {}

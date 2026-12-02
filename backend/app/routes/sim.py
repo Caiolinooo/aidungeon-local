@@ -11,8 +11,13 @@ from pydantic import BaseModel, Field
 from app import auth, db, events, npc_assets
 from app.errors import GameError
 from app.routes.adventures import _managed_adventure, _visible_adventure
-from app.schemas import QuestCreate, QuestPatch, QuestTransition, QuestTriggerCreate
-from app.sim import dice, intent, life, packs, quests, rng as sim_rng, rules, runtime, state, triggers
+from app.schemas import (
+    ArcIn, ArcReveal, ArcStatusIn, NarrativeEventIn, QuestCreate, QuestPatch, QuestTransition,
+    QuestTriggerCreate,
+)
+from app.sim import (
+    dice, intent, life, packs, quests, rng as sim_rng, rules, runtime, state, story, triggers,
+)
 
 router = APIRouter()
 
@@ -152,9 +157,18 @@ def _clock_view(sim: dict, user: str, playback: dict | None = None) -> dict | No
 
 def _quest_lists(adventure: dict, sim: dict, user: str) -> dict:
     owner = db.is_adventure_owner(adventure, user)
+    if owner:
+        world_view = {
+            "arcs": list(story.arcs_of(sim).values()),
+            "events": list(story.events_of(sim).values()),
+            "flags": dict(story.flags_of(sim)),
+        }
+    else:
+        world_view = {**story.public(sim), "flags": {}}
     return {
         "quests": quests.public_quests(sim, owner=owner),
         "triggers": quests.public_triggers(sim, owner=owner),
+        **world_view,
     }
 
 
@@ -177,6 +191,10 @@ def _view(adventure: dict, user: str, conn=None) -> dict:
         ),
         "quests": listed["quests"],
         "triggers": listed["triggers"],
+        "arcs": listed["arcs"],
+        "events": listed["events"],
+        "flags": listed["flags"],
+        "owner": db.is_adventure_owner(adventure, user),
     }
 
 
@@ -499,7 +517,10 @@ def post_action(adventure_id: str, body: ActionBody,
 
 
 def _raise_quest(exc: quests.QuestError) -> None:
-    status = {"quest_not_found": 404, "trigger_not_found": 404, "invalid_transition": 409}.get(exc.code, 422)
+    status = {
+        "quest_not_found": 404, "trigger_not_found": 404, "event_not_found": 404,
+        "arc_not_found": 404, "invalid_transition": 409,
+    }.get(exc.code, 422)
     raise GameError(status, exc.code, exc.message) from exc
 
 
@@ -568,6 +589,50 @@ def post_trigger(adventure_id: str, body: QuestTriggerCreate,
 def delete_trigger(adventure_id: str, trigger_id: str,
                    info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     return _mutate_quests(adventure_id, info.user, lambda sim: quests.delete_trigger(sim, trigger_id))
+
+
+@router.post("/{adventure_id}/sim/events")
+def post_event(adventure_id: str, body: NarrativeEventIn,
+               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_quests(adventure_id, info.user, lambda sim: story.define_event(sim, body.model_dump()))
+
+
+@router.post("/{adventure_id}/sim/events/{event_id}/start")
+def post_event_start(adventure_id: str, event_id: str,
+                     info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_quests(adventure_id, info.user, lambda sim: story.start_event(sim, event_id))
+
+
+@router.delete("/{adventure_id}/sim/events/{event_id}")
+def delete_event(adventure_id: str, event_id: str,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_quests(adventure_id, info.user, lambda sim: story.delete_event(sim, event_id))
+
+
+@router.post("/{adventure_id}/sim/arcs")
+def post_arc(adventure_id: str, body: ArcIn,
+             info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_quests(adventure_id, info.user, lambda sim: story.define_arc(sim, body.model_dump()))
+
+
+@router.post("/{adventure_id}/sim/arcs/{arc_id}/reveal")
+def post_arc_reveal(adventure_id: str, arc_id: str, body: ArcReveal,
+                    info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_quests(adventure_id, info.user, lambda sim: story.reveal(sim, arc_id, body.index))
+
+
+@router.put("/{adventure_id}/sim/arcs/{arc_id}/status")
+def put_arc_status(adventure_id: str, arc_id: str, body: ArcStatusIn,
+                   info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_quests(
+        adventure_id, info.user, lambda sim: story.set_arc_status(sim, arc_id, body.status),
+    )
+
+
+@router.delete("/{adventure_id}/sim/arcs/{arc_id}")
+def delete_arc(adventure_id: str, arc_id: str,
+               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_quests(adventure_id, info.user, lambda sim: story.delete_arc(sim, arc_id))
 
 
 triggers.install_hooks()

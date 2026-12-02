@@ -645,9 +645,12 @@ class QuestStageIn(BaseModel):
 
 class QuestTriggerClause(BaseModel):
     model_config = ConfigDict(extra="allow")
-    fact: Literal["hp", "gold", "san", "resource", "item", "location", "relation"]
+    fact: Literal[
+        "hp", "gold", "san", "resource", "item", "location", "relation",
+        "outcome", "turn", "flag", "quest", "event", "arc", "faction", "stage",
+    ]
     op: Literal["eq", "ne", "lt", "lte", "gt", "gte"] | None = None
-    value: int | None = None
+    value: int | str | bool | None = None
     name: str | None = Field(default=None, max_length=80)
     qty: int | None = Field(default=None, ge=0, le=999)
     title: str | None = Field(default=None, max_length=120)
@@ -661,8 +664,14 @@ class QuestTriggerClause(BaseModel):
 
 
 class QuestTriggerEffect(BaseModel):
+    """Sem `type` (ou `quest`) muda uma missão; os outros tipos levam campos extras."""
+    model_config = ConfigDict(extra="allow")
+    type: Literal[
+        "quest", "story", "flag", "event_start", "quest_add", "arc_reveal", "arc_status", "faction",
+    ] = "quest"
     quest_id: str = ""
-    status: Literal["hidden", "planned", "available", "accepted", "completed", "failed"] | None = None
+    # Status de missão ou de arco, conforme o tipo; quests.normalize_effect valida.
+    status: str | None = Field(default=None, max_length=20)
     stage_id: str = ""
     done: bool | None = None
     progress: int | None = Field(default=None, ge=0, le=999)
@@ -671,6 +680,7 @@ class QuestTriggerEffect(BaseModel):
 
 class QuestTriggerIn(BaseModel):
     id: str = ""
+    recurring: bool = False
     when: list[QuestTriggerClause] = Field(min_length=1, max_length=12)
     apply: list[QuestTriggerEffect] = Field(min_length=1, max_length=8)
 
@@ -678,6 +688,7 @@ class QuestTriggerIn(BaseModel):
 class QuestTriggerCreate(BaseModel):
     """POST /adventures/{id}/sim/triggers. `quest_id` no efeito aponta a missão."""
     id: str = ""
+    recurring: bool = False
     quest_id: str = ""
     when: list[QuestTriggerClause] = Field(min_length=1, max_length=12)
     apply: list[QuestTriggerEffect] = Field(min_length=1, max_length=8)
@@ -690,6 +701,7 @@ class QuestCreate(BaseModel):
     stages: list[QuestStageIn] = Field(default_factory=list, max_length=20)
     progress_target: int | None = Field(default=None, ge=1, le=999)
     triggers: list[QuestTriggerIn] = Field(default_factory=list, max_length=12)
+    arc_id: str = Field(default="", max_length=80)
 
 
 class QuestPatch(BaseModel):
@@ -707,3 +719,30 @@ class QuestTransition(BaseModel):
     progress: int | None = Field(default=None, ge=0, le=999)
 
 
+
+
+class NarrativeEventIn(BaseModel):
+    """Evento narrativo: um beat dirigido ao narrador por `target_turns` turnos."""
+    id: str = Field(default="", max_length=60)
+    title: str = Field(min_length=1, max_length=120)
+    beats: str = Field(min_length=1, max_length=1500)
+    target_turns: int = Field(default=3, ge=1, le=20)
+    on_complete: list[QuestTriggerEffect] = Field(default_factory=list, max_length=8)
+
+
+class ArcIn(BaseModel):
+    id: str = Field(default="", max_length=60)
+    title: str = Field(min_length=1, max_length=120)
+    theme: str = Field(default="", max_length=300)
+    premise: str = Field(default="", max_length=300)
+    conclusion: str = Field(default="", max_length=400)
+    min_quests: int = Field(default=0, ge=0, le=20)
+    secrets: list[str] = Field(default_factory=list, max_length=8)
+
+
+class ArcReveal(BaseModel):
+    index: int | None = Field(default=None, ge=0, le=19)
+
+
+class ArcStatusIn(BaseModel):
+    status: Literal["active", "concluded", "failed"]

@@ -7,7 +7,7 @@ import logging
 import re
 
 from app import db, npc_assets
-from app.sim import intent, life, outcomes, packs, rng as sim_rng, rules, state, triggers
+from app.sim import intent, life, outcomes, packs, rng as sim_rng, rules, state, story, triggers
 
 log = logging.getLogger("aidungeon.sim.engine")
 
@@ -69,7 +69,10 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
     loaded = state.load(adventure)
     life_on = isinstance(loaded.get("life"), dict) and loaded["life"].get("enabled")
     pack_id = loaded.get("pack") or ""
-    if not pack_id and not life_on:
+    # Sem pack e sem Modo Vida, o turno só passa pelo motor se o mundo tem
+    # gatilhos, eventos, arcos ou facções — e aí não há chamada ao modelo.
+    mechanics = bool(pack_id or life_on)
+    if not mechanics and not story.has_world(loaded):
         return None
     pack = packs.load_pack(pack_id) if pack_id else None
     sim_rng.ensure(loaded)
@@ -80,12 +83,14 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         character = db.player_character(conn, adventure_id, user) if user else None
     sheet = npc_assets.parse_sheet((character or {}).get("sheet") or "")
     name = ((character or {}).get("title") or "").strip() or user or "Jogador"
+    key = state.actor_key(user)
     actor = rules.ensure_actor(
         loaded, pack, user, name, sheet.get("stats") if isinstance(sheet.get("stats"), dict) else None,
-    )
-    key = state.actor_key(user)
+    ) if mechanics else {}
     text = _plain(player_action)
-    if player_action.get("type") == "say":
+    if not mechanics:
+        classified = intent.normalize({})
+    elif player_action.get("type") == "say":
         classified = intent.normalize({"kind": "none", "activity": "social", "minutes": 5})
     elif len(text.split()) >= settings["min_words"]:
         foes = [
@@ -102,7 +107,10 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         classified = intent.normalize({})
     penalty = life.penalty(actor, pack) if life_on else 0
     rng = sim_rng.gameplay_rng(loaded)
-    resolution = rules.resolve(loaded, pack, classified, key, cards, penalty, rng)
+    resolution = (
+        rules.resolve(loaded, pack, classified, key, cards, penalty, rng)
+        if mechanics else rules.Resolution()
+    )
     if resolution.refusal:
         return {"refusal": resolution.refusal}
     extra: list[str] = []
@@ -112,21 +120,25 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         extra.append(outcomes.narrator_line(loaded, resolution.outcome))
     else:
         loaded["last_outcome"] = None
-    with db.session() as trig_conn:
-        triggers.refresh(trig_conn, adventure_id, loaded, user=user or "", cards=cards)
     time_info = None
     if life_on:
+        with db.session() as trig_conn:
+            triggers.refresh(trig_conn, adventure_id, loaded, user=user or "", cards=cards)
         time_info = life.advance(
             loaded, int(classified.get("minutes") or 30), classified.get("activity") or "other",
             key, cards, rng, settings["npc_colocation_chance"],
         )
-        with db.session() as trig_conn:
-            triggers.refresh(trig_conn, adventure_id, loaded, user=user or "", cards=cards)
+    with db.session() as trig_conn:
+        world_lines, notes = triggers.advance_world(
+            trig_conn, adventure_id, loaded, user=user or "", cards=cards,
+        )
+    extra.extend(world_lines)
     block = rules.build_block(resolution.steps, resolution.changes, time_info, None, extra)
     payload = {
         "pack": pack_id,
         "intent": classified,
         "outcome": outcome,
+        "notes": notes,
         "steps": resolution.steps,
         "changes": resolution.changes,
         "time": time_info,

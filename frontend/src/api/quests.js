@@ -27,3 +27,31 @@ export function createTrigger(id, body) {
 export function deleteTrigger(id, triggerId) {
   return request(`/adventures/${id}/sim/triggers/${triggerId}`, { method: 'DELETE' })
 }
+
+export function createEvent(id, body) {
+  return request(`/adventures/${id}/sim/events`, { method: 'POST', body })
+}
+
+export function startEvent(id, eventId) {
+  return request(`/adventures/${id}/sim/events/${eventId}/start`, { method: 'POST' })
+}
+
+export function deleteEvent(id, eventId) {
+  return request(`/adventures/${id}/sim/events/${eventId}`, { method: 'DELETE' })
+}
+
+export function createArc(id, body) {
+  return request(`/adventures/${id}/sim/arcs`, { method: 'POST', body })
+}
+
+export function revealArc(id, arcId, index = null) {
+  return request(`/adventures/${id}/sim/arcs/${arcId}/reveal`, { method: 'POST', body: { index } })
+}
+
+export function setArcStatus(id, arcId, status) {
+  return request(`/adventures/${id}/sim/arcs/${arcId}/status`, { method: 'PUT', body: { status } })
+}
+
+export function deleteArc(id, arcId) {
+  return request(`/adventures/${id}/sim/arcs/${arcId}`, { method: 'DELETE' })
+}

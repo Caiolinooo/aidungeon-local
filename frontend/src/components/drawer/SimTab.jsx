@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import { useToast } from '../Toast.jsx'
 import QuestPanel from './QuestPanel.jsx'
+import WorldPanel from './WorldPanel.jsx'
 
 const PACKS = [
   { id: '', label: 'Nenhum' },
@@ -164,6 +165,8 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
           onRun={run}
         />
       )}
+
+      {view && <WorldPanel adventureId={id} view={view} busy={busy} onRun={run} />}
 
       {actor && (
         <section className="flex flex-col gap-2 rounded-xl border border-subtle p-3">

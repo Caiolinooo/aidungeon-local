@@ -16,8 +16,16 @@ TRANSITIONS = {
     "completed": set(),
     "failed": {"planned"},
 }
-FACTS = ("hp", "gold", "san", "resource", "item", "location", "relation")
+FACTS = (
+    "hp", "gold", "san", "resource", "item", "location", "relation",
+    "outcome", "turn", "flag", "quest", "event", "arc",
+)
 OPS = ("eq", "ne", "lt", "lte", "gt", "gte")
+EFFECT_TYPES = (
+    "quest", "story", "flag", "event_start", "quest_add", "arc_reveal", "arc_status",
+)
+# Fatos cujo valor é texto (status, faixa de desfecho) e não número.
+_TEXT_FACTS = ("outcome", "quest", "event", "arc")
 _RELATION_STATS = (
     "trust", "fear", "affinity", "relationship", "distrust", "desire", "boldness", "value",
 )
@@ -184,7 +192,26 @@ def _normalize_clause(raw: dict) -> dict:
     clause: dict = {"fact": fact}
     if op:
         clause["op"] = op
+    if fact in _TEXT_FACTS:
+        return _text_clause(clause, raw)
+    if fact == "flag":
+        name = _text(raw.get("name") or "", 60, "flag")
+        if not name:
+            raise QuestError("invalid_trigger", "flag sem nome")
+        clause["name"] = name
+        value = raw.get("value")
+        if value is not None:
+            if not isinstance(value, (str, int, float, bool)):
+                raise QuestError("invalid_trigger", "valor de flag inválido")
+            clause["value"] = _text(value, 120, "flag") if isinstance(value, str) else value
+        return clause
     value = _optional_int(raw.get("value"))
+    if fact == "turn":
+        if value is None:
+            raise QuestError("invalid_trigger", "gatilho sem valor")
+        clause["value"] = value
+        clause.setdefault("op", "gte")
+        return clause
     if fact in ("hp", "gold", "san", "resource", "relation"):
         if value is None:
             raise QuestError("invalid_trigger", "gatilho sem valor")
@@ -240,9 +267,41 @@ def _normalize_clause(raw: dict) -> dict:
     return clause
 
 
-def _normalize_effect(raw: dict, quest_id: str) -> dict:
+_TEXT_KEYS = {"quest": "quest_id", "event": "event_id", "arc": "arc_id"}
+
+
+def _text_clause(clause: dict, raw: dict) -> dict:
+    fact = clause["fact"]
+    value = raw.get("value")
+    if not isinstance(value, str) or not value.strip():
+        raise QuestError("invalid_trigger", "gatilho sem valor")
+    clause["value"] = _text(value, 60, "valor")
+    if fact == "outcome":
+        kind = raw.get("kind")
+        if kind in ("skill", "attack"):
+            clause["kind"] = kind
+        clause.setdefault("op", "eq")
+        return clause
+    if clause.get("op") not in (None, "eq", "ne"):
+        raise QuestError("invalid_trigger", "status só compara com eq ou ne")
+    key = _TEXT_KEYS[fact]
+    ident = raw.get(key) if isinstance(raw.get(key), str) else ""
+    if not ident.strip():
+        raise QuestError("invalid_trigger", f"{key} obrigatório")
+    clause[key] = ident.strip()[:80]
+    clause.setdefault("op", "eq")
+    return clause
+
+
+def normalize_effect(raw: dict, quest_id: str) -> dict:
+    """Efeito de gatilho ou de evento. Sem `type` é o efeito de missão antigo."""
     if not isinstance(raw, dict):
         raise QuestError("invalid_trigger", "efeito inválido")
+    kind = raw.get("type") or "quest"
+    if kind not in EFFECT_TYPES:
+        raise QuestError("invalid_trigger", "tipo de efeito inválido")
+    if kind != "quest":
+        return _world_effect(kind, raw)
     effect: dict = {}
     target = raw.get("quest_id") if isinstance(raw.get("quest_id"), str) else ""
     effect["quest_id"] = target.strip() or quest_id
@@ -269,6 +328,68 @@ def _normalize_effect(raw: dict, quest_id: str) -> dict:
     return effect
 
 
+def _ident(raw: dict, key: str) -> str:
+    value = raw.get(key) if isinstance(raw.get(key), str) else ""
+    value = value.strip()[:80]
+    if not value:
+        raise QuestError("invalid_trigger", f"{key} obrigatório")
+    return value
+
+
+def _world_effect(kind: str, raw: dict) -> dict:
+    if kind == "story":
+        text = _text(raw.get("text") or "", 600, "texto")
+        if not text:
+            raise QuestError("invalid_trigger", "instrução vazia")
+        return {"type": kind, "text": text}
+    if kind == "flag":
+        name = _text(raw.get("name") or "", 60, "flag")
+        value = raw.get("value", True)
+        if not name or not isinstance(value, (str, int, float, bool)):
+            raise QuestError("invalid_trigger", "flag inválida")
+        return {"type": kind, "name": name,
+                "value": _text(value, 120, "flag") if isinstance(value, str) else value}
+    if kind == "event_start":
+        return {"type": kind, "event_id": _ident(raw, "event_id")}
+    if kind == "arc_reveal":
+        effect = {"type": kind, "arc_id": _ident(raw, "arc_id")}
+        index = raw.get("index")
+        if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < 20:
+            effect["index"] = index
+        return effect
+    if kind == "arc_status":
+        status = raw.get("status")
+        if status not in ("active", "concluded", "failed"):
+            raise QuestError("invalid_trigger", "status de arco inválido")
+        return {"type": kind, "arc_id": _ident(raw, "arc_id"), "status": status}
+    # quest_add: cria a missão quando o gatilho dispara.
+    title = _text(raw.get("title") or "", 120, "título")
+    if not title:
+        raise QuestError("invalid_trigger", "missão sem título")
+    status = raw.get("status") or "available"
+    if status not in STATUSES:
+        raise QuestError("invalid_trigger", "status de missão inválido")
+    effect = {
+        "type": kind,
+        "title": title,
+        "description": _text(raw.get("description") or "", 2000, "descrição"),
+        "status": status,
+    }
+    arc_id = raw.get("arc_id") if isinstance(raw.get("arc_id"), str) else ""
+    if arc_id.strip():
+        effect["arc_id"] = arc_id.strip()[:80]
+    stages = raw.get("stages") or []
+    if stages:
+        if not isinstance(stages, list) or len(stages) > 20:
+            raise QuestError("invalid_trigger", "estágios inválidos")
+        effect["stages"] = [_normalize_stage(row, set()) for row in stages]
+    return effect
+
+
+def _is_quest_effect(effect) -> bool:
+    return isinstance(effect, dict) and (effect.get("type") or "quest") == "quest"
+
+
 def normalize_trigger(raw: dict, quest_id: str, taken: set[str]) -> dict:
     if not isinstance(raw, dict):
         raise QuestError("invalid_trigger", "gatilho inválido")
@@ -286,8 +407,9 @@ def normalize_trigger(raw: dict, quest_id: str, taken: set[str]) -> dict:
     return {
         "id": trigger_id,
         "when": [_normalize_clause(clause) for clause in when_raw],
-        "apply": [_normalize_effect(effect, quest_id) for effect in apply_raw],
+        "apply": [normalize_effect(effect, quest_id) for effect in apply_raw],
         "applied": bool(raw.get("applied")),
+        "recurring": raw.get("recurring") is True,
     }
 
 
@@ -331,6 +453,9 @@ def create(sim: dict, payload: dict) -> dict:
         "stages": stages,
         "progress": _blank_progress(stages, target, status),
     }
+    arc_id = (payload or {}).get("arc_id")
+    if isinstance(arc_id, str) and arc_id.strip():
+        quest["arc_id"] = arc_id.strip()[:80]
     trigger_rows = (payload or {}).get("triggers") or []
     normalized_triggers: list[dict] = []
     if trigger_rows:
@@ -408,7 +533,7 @@ def delete(sim: dict, quest_id: str) -> None:
             continue
         effects = [
             effect for effect in (trigger.get("apply") or [])
-            if not (isinstance(effect, dict) and effect.get("quest_id") == quest_id)
+            if not (_is_quest_effect(effect) and effect.get("quest_id") == quest_id)
         ]
         if len(effects) != len(trigger.get("apply") or []):
             if not effects:
@@ -424,7 +549,7 @@ def add_trigger(sim: dict, payload: dict) -> dict:
     effects = payload.get("apply") if isinstance(payload.get("apply"), list) else []
     if not quest_id:
         for effect in effects:
-            if isinstance(effect, dict) and effect.get("quest_id"):
+            if _is_quest_effect(effect) and effect.get("quest_id"):
                 quest_id = effect["quest_id"]
                 break
     if quest_id:
@@ -432,7 +557,8 @@ def add_trigger(sim: dict, payload: dict) -> dict:
     stored = triggers_of(sim)
     trigger = normalize_trigger(payload, quest_id, _ids(stored))
     for effect in trigger["apply"]:
-        find_quest(sim, effect["quest_id"])
+        if _is_quest_effect(effect):
+            find_quest(sim, effect["quest_id"])
     stored.append(trigger)
     return trigger
 
@@ -464,6 +590,7 @@ def public_quest(quest: dict) -> dict:
         "status": quest.get("status") if quest.get("status") in STATUSES else "planned",
         "stages": stages,
         "progress": {"value": progress["value"], "target": progress["target"]},
+        "arc_id": quest.get("arc_id") or "",
     }
 
 
@@ -485,6 +612,7 @@ def public_trigger(trigger: dict) -> dict:
         "when": list(trigger.get("when") or []),
         "apply": list(trigger.get("apply") or []),
         "applied": bool(trigger.get("applied")),
+        "recurring": bool(trigger.get("recurring")),
     }
 
 
@@ -502,8 +630,14 @@ def public_sim(sim: dict) -> dict:
     """Estado de jogo para quem não é dono: sem RNG e sem missão ou gatilho oculto."""
     loaded = sim_state.load({"sim_state": sim if isinstance(sim, dict) else {}})
     loaded.pop("rng", None)
+    loaded.pop("story_queue", None)
+    loaded.pop("flags", None)
     loaded["quests"] = public_quests(loaded, owner=False)
     loaded["triggers"] = public_triggers(loaded, owner=False)
+    from app.sim import story
+    shown = story.public(loaded)
+    loaded["arcs"] = {row["id"]: row for row in shown["arcs"]}
+    loaded["events"] = {row["id"]: row for row in shown["events"]}
     return loaded
 
 
