@@ -1,3 +1,4 @@
+import NpcConversation from "./NpcConversation.jsx"
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { emotionForLine } from '../../ttsText.js'
@@ -757,6 +758,7 @@ function NpcRow({
         pageUrl={likenessInfo?.page_url || ''}
         license={likenessInfo?.license || ''}
       />
+      {!card.player_username && <NpcConversation key={card.id} adventureId={adventureId} card={card} />}
       <TurnaroundPreview turnaround={turnaround} title={card.title} />
       <div className="mt-2 flex w-full min-w-0 flex-wrap items-center gap-1">
         <input

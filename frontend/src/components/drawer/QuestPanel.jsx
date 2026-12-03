@@ -176,7 +176,7 @@ export default function QuestPanel({ adventureId, quests, triggers, busy, packOn
         {rows.map((quest) => {
           const progress = quest.progress || { value: 0, target: 1 }
           const ownTriggers = rules.filter((trigger) => (trigger.apply || []).some((effect) => effect.quest_id === quest.id))
-          const actions = NEXT[quest.status] || []
+          const actions = (NEXT[quest.status] || []).filter(action => !quest.delivery || !['accepted', 'completed'].includes(action.status))
           const locked = quest.status === 'completed' || quest.status === 'failed'
           return (
             <li key={quest.id} className="flex flex-col gap-1 rounded-lg bg-elevated p-2">

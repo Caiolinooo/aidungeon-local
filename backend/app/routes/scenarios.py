@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Header, Query, Response
+from pydantic import BaseModel, Field
 
-from app import access, auth, db
+from app import access, auth, db, voyage_creator
+from app.deps import get_http_transport
 from app.errors import GameError
 from app.schemas import ScenarioCreate, ScenarioUpdate
 
@@ -26,6 +28,9 @@ def _public(scenario: dict) -> dict:
     """O JSON de mundo guarda segredos de arco: só sai pela rota /world, ao dono."""
     out = dict(scenario)
     world_config = out.pop("world_config", None)
+    if world_config:
+        from app.sim import world
+        out["world_summary"] = world.summary(world_config)
     out["has_world"] = bool(world_config)
     return out
 
@@ -76,6 +81,34 @@ def put_world(scenario_id: str, body: WorldBody,
         scenario = db.set_scenario_world(conn, scenario_id, body.config)
     log.info("scenarios: %s gravou o mundo do cenário %s", info.user, scenario_id)
     return {"config": scenario.get("world_config") or {}, "warnings": warnings}
+
+
+class Premise(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(max_length=16000)
+    source: str = Field(default="", max_length=2000)
+
+
+def _world_from_premise(title, description, transport):
+    from app import llm_client, settings_store, world_draft
+    with db.session() as conn:
+        cfg = settings_store.effective_llm_settings(conn)
+    try:
+        return world_draft.generate(cfg, title, description, transport)
+    except llm_client.LlmError as exc:
+        raise GameError(503, exc.code, exc.message) from exc
+
+
+@router.post("/world/generate", status_code=201)
+def generate_world(body: Premise, info: auth.AuthInfo = Depends(auth.require_auth),
+                   transport=Depends(get_http_transport)) -> dict:
+    cards, starts, config = _world_from_premise(body.title, body.description, transport)
+    with db.session() as conn:
+        draft = db.insert_scenario(conn, title=body.title, owner=info.user,
+                                   description="\n\n".join(filter(None, [body.description, body.source])),
+                                   plot_essentials=body.description, story_cards=cards, story_starts=starts,
+                                   tags=["mundo"])
+        return _public(db.set_scenario_world(conn, draft["id"], config))
 
 
 @router.post("", status_code=201)
@@ -154,3 +187,74 @@ def delete_scenario(scenario_id: str,
         db.delete_scenario(conn, scenario_id)
     return {"deleted": True, "id": scenario_id}
 
+
+
+@router.get("/creator/voyage/worlds")
+def list_creator_worlds(response: Response, page: int = Query(0, ge=0),
+                        key: str = Header(alias="X-Voyage-Key")) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    data = voyage_creator.fetch("", key, {"type": "world", "page": page})
+    return {"worlds": [{"id": w["shortId"], "title": w["title"]} for w in data["worlds"]],
+            "total": data["totalCount"]}
+
+
+@router.get("/creator/voyage/worlds/{short_id}")
+def download_creator_world(short_id: str, response: Response, key: str = Header(alias="X-Voyage-Key")) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return voyage_creator.fetch("/" + _creator_id(short_id), key)
+
+
+def _creator_id(value: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", value):
+        raise GameError.bad_request("invalid_world_id", "Identificador inválido.")
+    return value
+
+
+@router.post("/creator/voyage/worlds/{short_id}/import", status_code=201)
+def import_creator_world(short_id: str, key: str = Header(alias="X-Voyage-Key"),
+                         info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    document = voyage_creator.fetch("/" + _creator_id(short_id), key)
+    fields, config, skipped = voyage_creator.adapt(document)
+    with db.session() as conn:
+        scenario = db.insert_scenario(conn, owner=info.user, **fields)
+        db.set_scenario_world(conn, scenario["id"], config)
+    return {"id": scenario["id"], "skipped": skipped}
+
+
+class PublicOption(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(max_length=4000)
+
+
+class SetupImport(Premise):
+    expand: bool = False
+    starts: list[PublicOption] = Field(min_length=1, max_length=30)
+    heroes: list[PublicOption] = Field(default_factory=list, max_length=20)
+    modes: list[PublicOption] = Field(default_factory=list, max_length=5)
+
+
+@router.post("/world/import-setup", status_code=201)
+def import_public_setup(body: SetupImport, info: auth.AuthInfo = Depends(auth.require_auth),
+                        transport=Depends(get_http_transport)) -> dict:
+    from app.sim import world
+    starts = [{"title": row.name, "text": row.description or row.name} for row in body.starts]
+    cards, config = [], {"rules": "d20"}
+    if body.expand:
+        details = "\n".join(f"{row.name}: {row.description[:140]}" for row in body.starts + body.heroes)
+        cards, _, config = _world_from_premise(body.title, f"{body.description}\n{details}", transport)
+    if body.heroes:
+        config["premade_characters"] = [row.model_dump() for row in body.heroes]
+    modes = [{"id": row.name.lower().replace(" ", "-"), "name": row.name,
+              "description": row.description, "difficulty": row.name.lower()} for row in body.modes]
+    if modes:
+        config["game_modes"] = modes
+        if any(mode["id"] == "medium" for mode in modes):
+            config["default_mode"] = "medium"
+    _, errors, _ = world.validate(config)
+    if errors:
+        raise GameError.bad_request("invalid_setup", "; ".join(errors))
+    with db.session() as conn:
+        draft = db.insert_scenario(conn, title=body.title, owner=info.user, story_starts=starts, story_cards=cards,
+                                   description="\n\n".join(filter(None, [body.description, body.source])),
+                                   plot_essentials=body.description, tags=["Voyage"])
+        return _public(db.set_scenario_world(conn, draft["id"], config))

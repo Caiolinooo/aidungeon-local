@@ -222,6 +222,30 @@ def _install_map(conn, adventure_id: str, plan: dict | None) -> None:
         world_map.set_current_location(conn, adventure_id, start)
 
 
+def _configure_start(conn, adventure_id: str, user: str, body: AdventureCreate) -> None:
+    from app.sim import packs, premade, quests, rules, state, world
+    sim = state.load(db.get_adventure(conn, adventure_id))
+    try:
+        if body.initial_mode:
+            world.set_mode(sim, body.initial_mode)
+        name = (body.premade_name or body.character_name or "").strip()
+        if name:
+            pack = packs.load_pack(sim["pack"]) if sim.get("pack") else None
+            actor = rules.ensure_actor(sim, pack, user, name, {})
+            if body.premade_name:
+                premade.choose(sim, actor, pack, body.premade_name)
+                name = actor["premade"]
+            elif not premade.custom_allowed(sim):
+                raise GameError.bad_request("premade_required", "Escolha um dos personagens do mundo.")
+            else:
+                actor["background"] = body.character_background
+            db.upsert_player_character(conn, adventure_id, user, title=name, entry=actor["background"],
+                                       sheet=json.dumps({"stats": actor["abilities"]}))
+    except quests.QuestError as exc:
+        raise GameError.bad_request(exc.code, exc.message) from exc
+    db.set_sim_state(conn, adventure_id, sim)
+
+
 @router.post("", status_code=201)
 def create_adventure(body: AdventureCreate,
                      info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
@@ -285,6 +309,8 @@ def create_adventure(body: AdventureCreate,
                 source="new",
             )
         adventure_id = adv["id"]
+        if body.initial_mode or body.premade_name or body.character_name:
+            _configure_start(conn, adventure_id, info.user, body)
     if body.scenario_id or body.publication_id:
         _enqueue_creation_jobs(adventure_id)
         try:

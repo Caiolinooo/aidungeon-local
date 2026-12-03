@@ -761,6 +761,9 @@ def _public_adjudication(adjudication: dict | None,
         "reactions": reactions,
         "initiative": initiative,
     }
+    for key in ("matched_rules", "npc_choices"):
+        if adjudication.get(key):
+            public[key] = adjudication[key]
     if adjudication.get("decision_model"):
         public["decision_model"] = adjudication["decision_model"]
     if include_changes:
@@ -1164,6 +1167,8 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
                 # Relação e visual no mesmo commit da prosa. Falha não apaga
                 # a narração. Story e retry não entram: um turno aplica uma vez.
                 if social_turn:
+                    from app.sim import triggers as sim_triggers
+                    sim_triggers.commit_narrative(conn, adventure_id, user, (adjudication or {}).get("matched_rules"), action["seq"])
                     try:
                         before_visual = _visual_map(conn, adventure_id)
                         social_text = raw_query_text if player_action is not None else ""

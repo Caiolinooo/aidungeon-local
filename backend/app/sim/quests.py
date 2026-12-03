@@ -20,7 +20,7 @@ TRANSITIONS = {
 FACTS = (
     "hp", "gold", "san", "resource", "item", "location", "relation",
     "outcome", "turn", "flag", "quest", "event", "arc", "faction", "stage",
-    "level", "party", "ended",
+    "level", "party", "ended", "semantic",
 )
 OPS = ("eq", "ne", "lt", "lte", "gt", "gte")
 EFFECT_TYPES = (
@@ -197,6 +197,11 @@ def _normalize_clause(raw: dict) -> dict:
     clause: dict = {"fact": fact}
     if op:
         clause["op"] = op
+    if fact == "semantic":
+        query = _text(raw.get("query") or "", 1000, "condição narrativa")
+        if not query or raw.get("source") not in ("action", "story"):
+            raise QuestError("invalid_trigger", "Condição narrativa inválida.")
+        return {"fact": fact, "query": query, "source": raw["source"]}
     if fact in _TEXT_FACTS:
         return _text_clause(clause, raw)
     if fact == "flag":
@@ -542,6 +547,16 @@ def create(sim: dict, payload: dict) -> dict:
         "stages": stages,
         "progress": _blank_progress(stages, target, status),
     }
+    if "delivery" in payload:
+        delivery = payload["delivery"]
+        if not isinstance(delivery, dict):
+            raise QuestError("invalid_quest", "entrega inválida")
+        item = _text(delivery.get("item") or "", 80, "item")
+        npc = _text(delivery.get("npc") or "", 80, "destinatário")
+        gold = delivery.get("gold", 0)
+        if not item or not npc or type(gold) is not int or not 0 <= gold <= 100000:
+            raise QuestError("invalid_quest", "Confira o item, destinatário e recompensa da entrega.")
+        quest["delivery"] = {"npc": npc, "item": item, "gold": gold}
     arc_id = (payload or {}).get("arc_id")
     if isinstance(arc_id, str) and arc_id.strip():
         quest["arc_id"] = arc_id.strip()[:80]
@@ -684,6 +699,7 @@ def public_quest(quest: dict) -> dict:
         "stages": stages,
         "progress": {"value": progress["value"], "target": progress["target"]},
         "arc_id": quest.get("arc_id") or "",
+        **({"delivery": quest["delivery"]} if quest.get("delivery") else {}),
     }
 
 
@@ -749,3 +765,37 @@ def folded_items(actor: dict | None) -> dict[str, int]:
             qty = 0
         totals[key] = totals.get(key, 0) + max(0, qty)
     return totals
+
+
+def perform_delivery(sim, actor, intent, pack, out):
+    from app.sim import gear
+    target = sim_state.fold(intent.get("target") or "")
+    quest_id = intent.get("quest_id")
+    matches = [q for q in quests_of(sim) if q.get("delivery") and
+               sim_state.fold(q["delivery"]["npc"]) == target and
+               (q["id"] == quest_id if quest_id else q["status"] in ("available", "accepted"))]
+    if len(matches) != 1:
+        out.refusal = "Escolha a missão e seu destinatário."
+        return
+    quest = matches[0]
+    delivery = quest["delivery"]
+    if intent["kind"] == "accept_quest" and quest["status"] == "available":
+        transition_status(quest, "accepted")
+        note = f"{delivery['npc']}: missão aceita — {quest['title']}."
+    elif intent["kind"] == "deliver" and quest["status"] == "accepted":
+        name = sim_state.fold(delivery["item"])
+        row = next((r for r in actor["inventory"] if sim_state.fold(r["name"]) == name), None)
+        if not row or (intent.get("item") and sim_state.fold(intent["item"]) != name):
+            out.refusal = f"Entregue {delivery['item']} a {delivery['npc']}."
+            return
+        transition_status(quest, "completed")
+        row["qty"] -= 1
+        if not row["qty"]:
+            actor["inventory"].remove(row)
+        actor["resources"]["gold"] += delivery["gold"]
+        gear.refresh(sim, actor, pack)
+        note = f"{delivery['npc']} recebeu {delivery['item']}. Recompensa: {delivery['gold']} de ouro."
+    else:
+        out.refusal = "A missão não está disponível para essa ação."
+        return
+    out.steps.append({"label": intent["kind"], "text": note})

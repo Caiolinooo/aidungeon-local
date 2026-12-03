@@ -208,10 +208,12 @@ def _view(adventure: dict, user: str, conn=None) -> dict:
         foe for foe in (sim.get("foes") or {}).values()
         if isinstance(foe, dict) and not foe.get("dead")
     ]
+    from app.sim import shops
     listed = _quest_lists(adventure, sim, user)
     return {
         "pack": sim.get("pack") or "",
         "packs": packs.list_packs(),
+        "shops": list(shops.merchants(sim).values()),
         "actor": actor if isinstance(actor, dict) else None,
         "foes": foes,
         "life": _clock_view(
@@ -617,6 +619,7 @@ def post_roll(adventure_id: str, body: RollBody,
 class ActionBody(BaseModel):
     """Ação mecânica direta (sem LLM): o jogador clicou, o servidor rola."""
     kind: str
+    quest_id: str = ""
     target: str = ""
     toughness: str = "normal"
     hostile: bool = False
@@ -631,7 +634,7 @@ class ActionBody(BaseModel):
     heal: bool = False
 
 
-_ACTION_KINDS = ("attack", "skill", "save", "use_item", "buy", "take", "rest")
+_ACTION_KINDS = ("attack", "skill", "save", "use_item", "buy", "sell", "take", "rest", "accept_quest", "deliver")
 
 
 @router.post("/{adventure_id}/sim/action")
@@ -653,6 +656,7 @@ def post_action(adventure_id: str, body: ActionBody,
         "difficulty": body.difficulty, "advantage": body.advantage,
         "minutes": minutes, "activity": activity, "shock": "none", "heal": body.heal,
     })
+    raw["quest_id"] = body.quest_id
     with game_engine.appending(adventure_id) as conn:
         adventure = _visible_adventure(conn, adventure_id, info.user)
         sim = state.load(adventure)

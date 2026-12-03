@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+from uuid import UUID, NAMESPACE_URL, uuid5
+
+from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, Depends, Response
 
@@ -187,6 +190,89 @@ def enrich_card(adventure_id: str, card_id: str, body: CardEnrichRequest | None 
         card = db.attach_portrait(conn, card)
     _publish_card(adventure_id, card_id, "updated")
     return card
+
+
+class NpcMessage(BaseModel):
+    text: str = Field(min_length=1, max_length=1400)
+    request_id: UUID
+
+
+def _dialogue(conn, adventure_id: str, card_id: str, limit: int):
+    return [dict(row) for row in conn.execute(
+        "SELECT id, text FROM npc_memories WHERE adventure_id=? AND card_id=? AND kind='dialogue' "
+        "ORDER BY created_at DESC, rowid DESC LIMIT ?", (adventure_id, card_id, limit))]
+
+
+def _last_dialogue(conn, adventure_id: str, card_id: str):
+    rows = _dialogue(conn, adventure_id, card_id, 1)
+    return rows[0] if rows else None
+
+
+@router.get("/{adventure_id}/cards/{card_id}/chat")
+def get_npc_chat(adventure_id: str, card_id: str) -> dict:
+    with db.session() as conn:
+        _card_or_404(conn, adventure_id, card_id)
+        return {"lines": [row["text"] for row in reversed(_dialogue(conn, adventure_id, card_id, 100))]}
+
+
+@router.post("/{adventure_id}/cards/{card_id}/chat")
+def talk_to_npc(adventure_id: str, card_id: str, body: NpcMessage,
+                info: auth.AuthInfo = Depends(auth.require_auth),
+                transport=Depends(get_http_transport)) -> dict:
+    from app import npc_life
+    message = body.text.strip()
+    if not message:
+        raise GameError.bad_request("empty_message", "Escreva uma mensagem.")
+    mid = uuid5(NAMESPACE_URL, json.dumps([adventure_id, card_id, info.user, str(body.request_id)])).hex
+    with db.session() as conn:
+        adv, card = _card_or_404(conn, adventure_id, card_id)
+        if card["type"] != "character" or card.get("player_username") or not npc_life._can_act(card):
+            raise GameError(409, "unavailable", "Este personagem não pode conversar agora.")
+        saved = conn.execute("SELECT text FROM npc_memories WHERE id=?", (mid,)).fetchone()
+        if saved:
+            return {"text": saved["text"]}
+        history = _dialogue(conn, adventure_id, card_id, 6)
+        last_chat = history[0] if history else None
+        memories = npc_life.list_memories(conn, adventure_id, card_id, limit=12)
+        recent = conn.execute("SELECT text FROM actions WHERE adventure_id=? AND type IN ('start','story','continue') "
+                              "ORDER BY seq DESC LIMIT 3", (adventure_id,)).fetchall()
+        player = db.player_character(conn, adventure_id, info.user) or {}
+        speaker = player.get("title") or info.user
+        cfg = settings_store.effective_llm_settings(conn)
+    sheet = npc_assets.parse_sheet(card.get("sheet"))
+    context = {"personagem": card["title"], "perfil": card["entry"],
+               "personalidade": sheet.get("personality"), "interlocutor": speaker,
+               "premissa": (adv.get("plot_essentials") or "")[:1500],
+               "cena": [row["text"][-600:] for row in reversed(recent)],
+               "memorias": [m["text"][:800] for m in reversed(memories) if m["kind"] != "dialogue"]}
+    messages = [{"role": "system", "content": "Interprete somente o NPC em conversa. Responda à última "
+                 "fala no idioma do interlocutor. Respeite o que sabe, lembra e deseja. Pode fazer promessas. "
+                 "Não avance o tempo, não resolva ações e não fale pelo jogador. Contexto da ficção:\n"
+                 + json.dumps(context, ensure_ascii=False)}]
+    for row in reversed(history):
+        question, separator, answer = row["text"].partition(f"\n{card['title']}: ")
+        if separator:
+            messages.extend([{"role": "user", "content": question}, {"role": "assistant", "content": answer}])
+    messages.append({"role": "user", "content": f"{speaker}: {message}"})
+    try:
+        reply = llm_client.chat_completion(cfg, messages, role="assistant", max_tokens=260, transport=transport).strip()
+    except llm_client.LlmError as exc:
+        raise GameError(503, exc.code, exc.message) from exc
+    if not reply:
+        raise GameError(502, "empty_reply", "O personagem não respondeu. Tente novamente.")
+    line = f"{speaker}: {message}\n{card['title']}: {reply}"
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _card_or_404(conn, adventure_id, card_id)
+        saved = conn.execute("SELECT text FROM npc_memories WHERE id=?", (mid,)).fetchone()
+        if saved:
+            return {"text": saved["text"]}
+        latest = _last_dialogue(conn, adventure_id, card_id)
+        if (latest or {}).get("id") != (last_chat or {}).get("id"):
+            raise GameError.conflict("chat_changed", "Outra fala chegou enquanto o personagem respondia. Tente novamente.")
+        db.insert_npc_memory(conn, adventure_id=adventure_id, card_id=card_id, kind="dialogue",
+                             text=line, memory_id=mid)
+    return {"text": line}
 
 
 @router.get("/{adventure_id}/cards/{card_id}/memories")

@@ -150,6 +150,10 @@ class ScenarioUpdate(BaseModel):
 
 
 class AdventureCreate(BaseModel):
+    initial_mode: str | None = Field(default=None, max_length=40)
+    character_name: str | None = Field(default=None, max_length=80)
+    character_background: str = Field(default="", max_length=1200)
+    premade_name: str | None = Field(default=None, min_length=1, max_length=80)
     scenario_id: str | None = None
     publication_id: str | None = None
     publication_version: int | None = Field(default=None, ge=1)

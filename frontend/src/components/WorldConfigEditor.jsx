@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getScenarioWorld, putScenarioWorld, validateWorld, worldTemplate } from '../api/world.js'
+import WorldEntitiesEditor from './WorldEntitiesEditor.jsx'
 import { useToast } from './Toast.jsx'
 
 const BTN = 'rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50'
@@ -81,6 +82,7 @@ export default function WorldConfigEditor({ scenarioId }) {
     setReport(null)
   })
 
+  const parsed = parse(text)
   return (
     <div className="mt-6 rounded-xl border border-zinc-800 p-4">
       <button
@@ -88,7 +90,7 @@ export default function WorldConfigEditor({ scenarioId }) {
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center justify-between text-left text-sm font-semibold text-zinc-200"
       >
-        Regras do mundo (JSON)
+        Editor do mundo
         <span className="text-xs text-zinc-500">{open ? 'fechar' : 'abrir'}</span>
       </button>
       {open && (
@@ -97,21 +99,26 @@ export default function WorldConfigEditor({ scenarioId }) {
             Desfechos, modos de jogo, facções, arcos com segredos, eventos, missões e gatilhos.
             Entra em cada aventura nova criada deste cenário. Quem joga não vê este JSON; os segredos só chegam ao narrador e ao painel do dono.
           </p>
+          {loaded && parsed.config && <WorldEntitiesEditor config={parsed.config} disabled={busy || !loaded}
+            onChange={config => { setText(JSON.stringify(config, null, 2)); setReport(null) }} />}
+          <details>
+            <summary className="cursor-pointer text-xs text-zinc-400">Configuração completa (JSON)</summary>
           <textarea
             value={text}
             onChange={(e) => { setText(e.target.value); setReport(null) }}
             rows={16}
             spellCheck={false}
             placeholder="{ }"
-            className="rounded-lg border border-zinc-700 bg-zinc-900 p-3 font-mono text-xs text-zinc-200 outline-none focus:border-emerald-600"
+            className="w-full rounded-lg border border-zinc-700 bg-zinc-900 p-3 font-mono text-xs text-zinc-200 outline-none focus:border-emerald-600"
           />
+          </details>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={example} disabled={busy} className={BTN}>Carregar exemplo</button>
-            <button type="button" onClick={check} disabled={busy} className={BTN}>Validar</button>
+            <button type="button" onClick={example} disabled={busy || !loaded} className={BTN}>Carregar exemplo</button>
+            <button type="button" onClick={check} disabled={busy || !loaded} className={BTN}>Validar</button>
             <button
               type="button"
               onClick={save}
-              disabled={busy}
+              disabled={busy || !loaded}
               className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
             >
               Salvar mundo

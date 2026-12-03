@@ -120,6 +120,12 @@ def resolve(state: dict, pack: dict | None, intent: dict, actor_key_: str,
         _use_item(out, actor, pack, intent, rng)
     elif kind == "equip":
         _equip(out, state, actor, pack, intent)
+    elif kind in ("accept_quest", "deliver"):
+        from app.sim import quests
+        quests.perform_delivery(state, actor, intent, pack, out)
+    elif kind in ("buy", "sell") and world.section(state, "shops"):
+        from app.sim import shops
+        shops.trade(state, actor, pack, intent, out)
     elif kind == "buy":
         _buy(out, actor, intent, state, pack)
     elif kind == "sell":

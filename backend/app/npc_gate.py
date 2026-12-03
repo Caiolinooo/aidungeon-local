@@ -400,7 +400,16 @@ def _call(llm_cfg: dict, payload: dict, transport, *, max_tokens: int = GATE_MAX
           cancel=None) -> dict | None:
     started = time.monotonic()
     selected = payload.get("jev_decision")
+    rules = payload.get("world_rules") or {}
+    extra = {}
     system = _SYSTEM
+    if rules:
+        extra["matched_rules"] = {"type": "array", "items": {"type": "string", "enum": list(rules)}}
+        system += ("\nReturn matched_rules containing only IDs for which ALL conditions hold now. "
+                   "Use the current player action for action conditions and established events for story conditions. "
+                   "Include matching story instructions in the cue. Return [] when nothing matches.")
+    if payload.get("npc_choices"):
+        system += "\nHonor npc_choices for the named people individually and reconcile their actions in the overall outcome."
     if selected:
         system += f"\nThe NPC reaction for this beat is {selected}. Express this result in the outcome, reactions and cue."
     try:
@@ -419,8 +428,9 @@ def _call(llm_cfg: dict, payload: dict, transport, *, max_tokens: int = GATE_MAX
                 "name": "turn_adjudication", "strict": True,
                 "schema": {
                     "type": "object", "additionalProperties": False,
-                    "required": ["decision", "outcome", "cue", "reactions", "initiative", "relation_updates"],
+                    "required": ["decision", "outcome", "cue", "reactions", "initiative", "relation_updates", *extra],
                     "properties": {
+                        **extra,
                         "decision": {"type": "string", "enum": [selected] if selected else list(DECISIONS)},
                         "outcome": {"type": "string"},
                         "cue": {"type": "string"},
@@ -577,26 +587,51 @@ def decide(adventure_id: str, text: str, llm_cfg: dict, transport, user: str = "
     Sem NPC vivo elegível a decisão é neutra (`allow`) e o LLM não é chamado.
     Jogador, morto e `missing` não contam como roster.
     """
+    from app.sim import triggers
     with db.session() as conn:
         ensure_saved(conn, adventure_id)
-        if not _has_living_npc(conn, adventure_id):
-            return _neutral_decision({
-                "action": plain(text),
-                "mode": "player_action" if plain(text) else "continue",
-            })
+        adventure = db.get_adventure(conn, adventure_id) or {}
+        candidates = triggers.narrative_candidates(adventure.get("sim_state") or {})
+        if not candidates and not _has_living_npc(conn, adventure_id):
+            return _neutral_decision({"action": plain(text), "mode": "player_action" if plain(text) else "continue"})
         packed = _payload(conn, adventure_id, text, user)
         if packed is None:
             return None
         payload, roster = packed
-    if not roster:
+    if not roster and not candidates:
         return _neutral_decision(payload)
+    if candidates:
+        payload["world_rules"] = {key: {"when": row["when"], "effects": row["apply"]}
+                                  for key, row in candidates.items()}
     if isinstance(world_check, dict):
         payload["world_check"] = world_check
-    judgment = jev.reaction(payload) if not (cancel and cancel.is_set()) else None
-    if judgment:
-        payload["jev_decision"] = judgment["decision"]
+    judgment = None
+    present = [p for p in roster if p["present"]]
+    if len(present) <= 1:
+        judgment = jev.reaction(payload) if not (cancel and cancel.is_set()) else None
+        if judgment:
+            payload["jev_decision"] = judgment["decision"]
+    else:
+        choices = {}
+        for person in present:
+            if len(choices) >= 3 or (cancel and cancel.is_set()):
+                break
+            vote = jev.reaction({**payload, "people": [person]})
+            if vote:
+                choices[person["card_id"]] = {"npc": person["name"], **vote}
+        if choices:
+            payload["npc_choices"] = choices
     data = _call(llm_cfg or {}, payload, transport, cancel=cancel)
     result = _normalize_payload(data, payload)
+    if result and candidates and isinstance(data.get("matched_rules"), list):
+        matched = list(dict.fromkeys(key for key in data["matched_rules"] if isinstance(key, str) and key in candidates))
+        result["matched_rules"] = matched
+        for key in matched:
+            for effect in candidates[key]["apply"]:
+                if effect.get("type") == "story":
+                    result["cue"] += "\n" + effect["text"]
+    if result and payload.get("npc_choices"):
+        result["npc_choices"] = list(payload["npc_choices"].values())
     if judgment and result and data.get("decision") == judgment["decision"]:
         result["decision_model"] = judgment["model"]
     return result

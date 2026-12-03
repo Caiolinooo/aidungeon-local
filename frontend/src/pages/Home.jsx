@@ -1,5 +1,6 @@
+import StartingCharacter from '../components/StartingCharacter.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api.js'
 import { storyStartsFromScenario } from '../api/storyStarts.js'
 import { clearToken } from '../auth.js'
@@ -51,6 +52,8 @@ export default function Home() {
   const navigate = useNavigate()
   const [adventures, setAdventures] = useState(null)
   const [error, setError] = useState(null) // backend fora do ar / erro de API
+  const [params, setParams] = useSearchParams()
+  const scenarioId = params.get("scenario")
   const [showNew, setShowNew] = useState(false)
   const [showImport, setShowImport] = useState(false)
   const [showGenerate, setShowGenerate] = useState(false)
@@ -282,9 +285,13 @@ export default function Home() {
         </section>
       )}
 
-      {showNew && (
+      {(showNew || scenarioId) && (
         <NewAdventureModal
-          onClose={() => setShowNew(false)}
+          initialId={scenarioId}
+          onClose={() => {
+            setShowNew(false)
+            if (scenarioId) setParams(prev => { prev.delete('scenario'); return prev }, {replace: true})
+          }}
           onDeleted={(id) => removeLocal(id)}
         />
       )}
@@ -311,7 +318,7 @@ export default function Home() {
 // ---------------------------------------------------------------------------
 // Modal "Nova aventura": escolher um scenario existente (GET /api/scenarios)
 // ou começar em branco → POST /api/adventures → navega p/ /play/:id.
-function NewAdventureModal({ onClose, onDeleted }) {
+function NewAdventureModal({ onClose, onDeleted, initialId }) {
   const toast = useToast()
   const navigate = useNavigate()
   const { ask, bar } = useConfirm()
@@ -320,16 +327,25 @@ function NewAdventureModal({ onClose, onDeleted }) {
   const [pendingDelete, setPendingDelete] = useState(null)
   const [deleting, setDeleting] = useState(false)
   const [selected, setSelected] = useState('blank') // 'blank' | scenario.id
+  const [hero, setHero] = useState({})
   const [startId, setStartId] = useState('')
   const [creating, setCreating] = useState(false)
 
   useEffect(() => {
-    api.listScenarios().then(setScenarios).catch((e) => {
+    api.listScenarios().then(rows => {
+      setScenarios(rows)
+      if (!initialId) return
+      const scenario = rows.find(s => s.id === initialId)
+      if (scenario) {
+        setSelected(scenario.id)
+        setStartId(storyStartsFromScenario(scenario)[0]?.id || '')
+      } else toast('Cenário indisponível nesta biblioteca.')
+    }).catch((e) => {
       toast(e.message)
       setScenarios([])
     })
     api.listAdventures().then(setStories).catch((e) => toast(e.message))
-  }, [toast])
+  }, [toast, initialId])
 
   const confirmDelete = async () => {
     if (!pendingDelete) return
@@ -347,6 +363,7 @@ function NewAdventureModal({ onClose, onDeleted }) {
   }
 
   const selectScenario = (id) => {
+    setHero({})
     setSelected(id)
     if (id === 'blank') {
       setStartId('')
@@ -362,7 +379,7 @@ function NewAdventureModal({ onClose, onDeleted }) {
     try {
       const payload = selected === 'blank'
         ? {}
-        : { scenario_id: selected, ...(startId ? { start_id: startId } : {}) }
+        : { scenario_id: selected, ...hero, ...(startId ? { start_id: startId } : {}) }
       const adv = await api.createAdventure(payload)
       navigate(`/play/${adv.id}`)
     } catch (e) {
@@ -503,6 +520,7 @@ function NewAdventureModal({ onClose, onDeleted }) {
                 </button>
               </div>
             </label>
+            {selected === s.id && <StartingCharacter summary={s.world_summary} value={hero} onChange={setHero} />}
             {selected === s.id && starts.length > 0 && (
               <div className="ml-8 flex flex-col gap-1">
                 {starts.map((startItem) => (

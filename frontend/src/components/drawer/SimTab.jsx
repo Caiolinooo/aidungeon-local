@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import { useToast } from '../Toast.jsx'
+import MerchantShop from './MerchantShop.jsx'
 import QuestPanel from './QuestPanel.jsx'
 import { setSimOptions } from '../../api/quests.js'
 import WorldPanel from './WorldPanel.jsx'
@@ -67,6 +68,8 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
   const toast = useToast()
   const [view, setView] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [purchase, setPurchase] = useState('')
+  const [price, setPrice] = useState('1')
   const [itemName, setItemName] = useState('')
   const [skillName, setSkillName] = useState('')
   const [expr, setExpr] = useState('4dF')
@@ -188,6 +191,14 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
         />
       )}
 
+      {view?.quests?.filter(q => q.delivery && ['available', 'accepted'].includes(q.status)).map(q =>
+        <button key={q.id} disabled={busy} className="rounded bg-accent-pri p-2 text-canvas"
+          onClick={() => act({kind: q.status === 'available' ? 'accept_quest' : 'deliver',
+            quest_id: q.id, target: q.delivery.npc, item: q.delivery.item})}>
+          {q.status === 'available' ? `Aceitar missão de ${q.delivery.npc}: ${q.title}`
+            : `Entregar ${q.delivery.item} a ${q.delivery.npc} (+${q.delivery.gold} ouro)`}
+        </button>)}
+      {view?.shops?.map(shop => <MerchantShop key={shop.name} shop={shop} inventory={inventory} busy={busy} act={act} />)}
       {view && <WorldPanel adventureId={id} view={view} busy={busy} onRun={run} />}
 
       {view && <CharacterPanel adventureId={id} view={view} busy={busy} onRun={run} />}
@@ -274,6 +285,10 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
                     >
                       usar
                     </button>
+                    {!view?.shops?.length && itemInfo[row.name]?.value > 0 && <button
+                      type="button" disabled={busy} className="text-[11px] text-accent-pri"
+                      onClick={() => act({ kind: 'sell', item: row.name })}
+                    >Vender 1</button>}
                     <button
                       type="button"
                       disabled={busy}
@@ -290,6 +305,20 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
                 </li>
               ))}
             </ul>
+            {!view?.shops?.length && <details className="my-2">
+              <summary>Comprar item</summary>
+              <form className="mt-2 flex flex-wrap gap-2" onSubmit={e => {
+                e.preventDefault()
+                act({ kind: 'buy', item: purchase.trim(), gold: Number(price) })
+              }}>
+                <input aria-label="Item para comprar" placeholder="Nome do item" required maxLength={80}
+                  value={purchase} onChange={e => setPurchase(e.target.value)} className="rounded bg-surface p-1" />
+                <label>Preço combinado <input type="number" min="1" max="9999" required className="w-16 rounded bg-surface p-1"
+                  value={price} onChange={e => setPrice(e.target.value)} /></label>
+                <button disabled={busy || !purchase.trim()}>Comprar 1</button>
+              </form>
+              <p className="text-muted">Itens com preço no catálogo usam o valor do mundo.</p>
+            </details>}
             <form
               className="mt-2 flex gap-1"
               onSubmit={(e) => {

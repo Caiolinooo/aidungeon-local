@@ -6,3 +6,5 @@ python-multipart>=0.0.9
 pillow>=10.0
 opencv-python-headless>=4.8
 numpy>=1.26
+beautifulsoup4>=4.12,<5
+playwright>=1.50,<2

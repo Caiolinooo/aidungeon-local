@@ -15,13 +15,14 @@ As rotas já exigem Bearer. Models ficam neste arquivo, não em schemas.py.
 
 from __future__ import annotations
 
+import httpx
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from app import auth, db, publications
+from app import auth, db, publications, voyage_catalog
 
 log = logging.getLogger("app.publications")
 
@@ -141,6 +142,15 @@ def _hide_world(result: dict, viewer: str) -> dict:
     return result
 
 
+@router.get("/voyage/worlds")
+def voyage_worlds(page: int = Query(1, ge=1, le=10000),
+                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    try:
+        return voyage_catalog.read_page(page)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "Não foi possível ler o catálogo do Voyage.") from exc
+
+
 @router.get("/{publication_id}", response_model=PublicationDetail)
 def get_publication(publication_id: str,
                     info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
@@ -192,3 +202,14 @@ def remix_publication(publication_id: str, body: RemixRequest | None = None,
             version=payload.version,
             title=payload.title,
         )
+
+
+@router.post("/voyage/setup/{world_id}")
+def voyage_setup(world_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", world_id):
+        raise HTTPException(422, "Identificador de mundo inválido.")
+    try:
+        return voyage_catalog.read_setup(world_id)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "O Atlas do Voyage está indisponível.") from exc

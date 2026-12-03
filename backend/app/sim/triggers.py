@@ -553,3 +553,31 @@ def install_hooks() -> None:
 
         apply_adjudication._sim_quest_hook = True
         npc_bonds.apply_adjudication = apply_adjudication
+
+
+def narrative_candidates(sim):
+    return {row["id"]: row for row in quests.triggers_of(sim)
+            if (row.get("recurring") or not row.get("applied")) and row.get("when")
+            and all(c["fact"] == "semantic" for c in row["when"])}
+
+
+def commit_narrative(conn, adventure_id, user, matched, seq):
+    if not matched:
+        return
+    from app import db
+    sim = sim_state.load(db.get_adventure(conn, adventure_id))
+    before = sim_state.snapshot(sim)
+    eligible = narrative_candidates(sim)
+    for key in dict.fromkeys(matched):
+        row = eligible.get(key)
+        if not row or row.get("last_seq") == seq:
+            continue
+        try:
+            apply_effects(sim, [e for e in row["apply"] if e.get("type") != "story"], sim_state.actor_key(user))
+        except quests.QuestError:
+            continue
+        row["applied"] = True
+        row["last_seq"] = seq
+    from app.sim import progress
+    progress.on_quests(sim, before, _pack(sim))
+    db.set_sim_state(conn, adventure_id, sim)

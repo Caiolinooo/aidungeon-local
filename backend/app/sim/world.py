@@ -78,10 +78,11 @@ _TABLE_KEYS = (
     "level_progression", "items", "item_settings", "resources", "traits", "powers",
     "trait_categories", "location_settings", "encounters", "death", "end_game",
     "premade_characters", "character_creation", "power_learning", "npc_types", "regions", "realms",
-    "attribute_names",
+    "attribute_names", "shops",
 )
 # Seções de personagem e viagem: (forma, normalizador de cada linha, limite).
 _LIST_SECTIONS = {
+    "shops": ("shops", "normalize", 40),
     "items": ("gear", "normalize_item", 200),
     "resources": ("gear", "normalize_resource", 8),
     "traits": ("traits", "normalize_trait", 80),
@@ -293,6 +294,9 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
         else:
             clean["default_mode"] = config["default_mode"]
     _check_sections(config, clean, errors)
+    shops = clean.get("shops") or []
+    if len({state.fold(row["name"]) for row in shops}) != len(shops):
+        errors.append("Nome repetido entre os comerciantes.")
     _check_setup(config, clean, errors)
     # Conteúdo: passa pelos mesmos normalizadores das rotas, num estado de rascunho.
     probe = state.empty()
@@ -400,12 +404,15 @@ def summary(config: dict | None) -> dict:
     premade = [
         {"name": _text(row.get("name"), 80), "description": _text(row.get("description"), 200)}
         for row in config.get("premade_characters") or [] if isinstance(row, dict) and _text(row.get("name"), 80)
-    ][:8] if isinstance(config.get("premade_characters"), list) else []
+    ][:20] if isinstance(config.get("premade_characters"), list) else []
     death = config.get("death") if isinstance(config.get("death"), dict) else {}
     modes_rows = config.get("game_modes") if isinstance(config.get("game_modes"), list) else []
     return {
         "rules": config.get("rules") if config.get("rules") in ("d20", "d100") else "",
         "premade": premade,
+        "custom_allowed": (config.get("character_creation") or {}).get("custom_allowed", True),
+        "mode_options": [{"id": row["id"], "name": row.get("name") or row["id"]}
+                         for row in modes({"world": config})],
         "classes": names("traits"),
         "powers": count("powers"),
         "items": count("items"),

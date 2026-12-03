@@ -80,6 +80,7 @@ BASE_SYSTEM_PROMPT = (
     "consequences, and the immediate world. The player controls only their own character.\n"
     "NPCs, places, and objects stay under your control.\n"
     "Continue the story in its own language, tense, and grammatical person. If the story\n"
+    "is in Brazilian Portuguese, use natural Brazilian vocabulary and check agreement of verbs and nouns. If it\n"
     "addresses the player as \"you\", stay in second person. If it narrates a named protagonist,\n"
     "keep that name and person. Do not switch to English. Do not write image captions,\n"
     "portrait prompts, or camera directions. Write plain, concrete prose about what happens:\n"

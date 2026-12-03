@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api } from '../api.js'
+import { api, request } from '../api.js'
 import {
   applyOpeningText,
   newStoryStartId,
@@ -180,6 +180,24 @@ export default function ScenarioEditor() {
     if (storyStartsAreValid(form.story_starts)) return false
     toast('Cada início precisa de título e texto.')
     return true
+  }
+
+  const generateWorld = async () => {
+    if (opRef.current) return
+    opRef.current = true
+    setPending('world')
+    try {
+      const created = await request('/scenarios/world/generate', {
+        method: 'POST',
+        body: { title: form.title.trim(), description: form.plot_essentials || form.description },
+      })
+      navigate('/scenarios/' + created.id + '/edit')
+    } catch (err) {
+      toast(err.message)
+    } finally {
+      opRef.current = false
+      setPending(null)
+    }
   }
 
   const regenerateEverything = async () => {
@@ -494,6 +512,8 @@ export default function ScenarioEditor() {
           <h1 className="text-2xl font-bold text-zinc-100">
             {isEdit ? (form.title || 'Editar cenário') : 'Novo cenário'}
           </h1>
+          <button type="button" onClick={generateWorld} disabled={busy || !form.title.trim()}
+            className={miniBtnCls}>{pending === 'world' ? 'Gerando mundo…' : 'Criar novo mundo desta premissa'}</button>
           <button
             type="button"
             onClick={regenerateEverything}
@@ -655,7 +675,7 @@ export default function ScenarioEditor() {
         </label>
       </fieldset>
 
-      {isEdit && <WorldConfigEditor scenarioId={id} />}
+      {isEdit && <WorldConfigEditor key={id} scenarioId={id} />}
 
       {isEdit ? (
         <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
