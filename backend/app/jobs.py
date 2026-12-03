@@ -1752,7 +1752,6 @@ def _execute_backdrop(job: dict, transport: Any) -> dict:
     if not img_cfg["enabled"]:
         raise GameError(503, "image_generation_disabled",
                         "Image generation is disabled in settings")
-    _read_missing_looks(job, transport, llm_cfg)
     img_cfg = _backdrop_cfg(img_cfg, explicit=bool(payload.get("explicit")))
     ban = ""
     if payload.get("explicit"):
@@ -1780,6 +1779,9 @@ def _execute_backdrop(job: dict, transport: Any) -> dict:
     )
     prompt = image_english.render_english(
         prompt, transport=transport, llm_cfg=llm_cfg)
+    # Só depois da tradução: as duas usam o mesmo slot do narrador, e com a
+    # leitura na frente o fundo esperava 25 s para começar a pintar.
+    _read_missing_looks(job, transport, llm_cfg)
     cache_key = backdrop_cache_key(
         img_cfg, prompt,
         include_people=bool(payload.get("include_people")),
