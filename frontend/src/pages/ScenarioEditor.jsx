@@ -15,6 +15,7 @@ import TagInput from '../components/TagInput.jsx'
 import StoryCardsEditor from '../components/StoryCardsEditor.jsx'
 import WorldConfigEditor from '../components/WorldConfigEditor.jsx'
 import ScenarioMods from '../components/ScenarioMods.jsx'
+import ScenarioLoras from '../components/ScenarioLoras.jsx'
 import { useConfirm } from '../confirm.jsx'
 
 // Editor de Scenario.
@@ -678,6 +679,7 @@ export default function ScenarioEditor() {
       </fieldset>
 
       {isEdit && <ScenarioMods key={`mods-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
+      {isEdit && <ScenarioLoras key={`loras-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
       {isEdit && <WorldConfigEditor key={`${id}-${worldRev}`} scenarioId={id} />}
 
       {isEdit ? (

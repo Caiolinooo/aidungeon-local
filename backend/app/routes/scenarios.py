@@ -191,17 +191,27 @@ def delete_scenario(scenario_id: str,
 
 @router.get("/creator/voyage/worlds")
 def list_creator_worlds(response: Response, page: int = Query(0, ge=0),
-                        key: str = Header(alias="X-Voyage-Key")) -> dict:
+                        key: str | None = Header(None, alias="X-Voyage-Key"),
+                        info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     response.headers["Cache-Control"] = "no-store"
-    data = voyage_creator.fetch("", key, {"type": "world", "page": page})
+    data = voyage_creator.fetch("", _creator_key(info.user, key), {"type": "world", "page": page})
     return {"worlds": [{"id": w["shortId"], "title": w["title"]} for w in data["worlds"]],
             "total": data["totalCount"]}
 
 
 @router.get("/creator/voyage/worlds/{short_id}")
-def download_creator_world(short_id: str, response: Response, key: str = Header(alias="X-Voyage-Key")) -> dict:
+def download_creator_world(short_id: str, response: Response,
+                           key: str | None = Header(None, alias="X-Voyage-Key"),
+                           info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     response.headers["Cache-Control"] = "no-store"
-    return voyage_creator.fetch("/" + _creator_id(short_id), key)
+    return voyage_creator.fetch("/" + _creator_id(short_id), _creator_key(info.user, key))
+
+
+def _creator_key(username: str, given: str | None) -> str:
+    """A chave do Studio enviada agora ou a que o usuário salvou."""
+    from app import voyage_mod
+    with db.session() as conn:
+        return voyage_mod.resolve_key(conn, username, given)
 
 
 def _creator_id(value: str) -> str:
@@ -211,9 +221,9 @@ def _creator_id(value: str) -> str:
 
 
 @router.post("/creator/voyage/worlds/{short_id}/import", status_code=201)
-def import_creator_world(short_id: str, key: str = Header(alias="X-Voyage-Key"),
+def import_creator_world(short_id: str, key: str | None = Header(None, alias="X-Voyage-Key"),
                          info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
-    document = voyage_creator.fetch("/" + _creator_id(short_id), key)
+    document = voyage_creator.fetch("/" + _creator_id(short_id), _creator_key(info.user, key))
     fields, config, skipped = voyage_creator.adapt(document)
     with db.session() as conn:
         scenario = db.insert_scenario(conn, owner=info.user, **fields)

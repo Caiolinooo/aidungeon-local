@@ -29,6 +29,8 @@ EFFECT_TYPES = (
 )
 # Fatos cujo valor é texto (status, faixa de desfecho) e não número.
 _TEXT_FACTS = ("outcome", "quest", "event", "arc")
+# Instrução de história de um gatilho. Mods trazidos do Voyage passam de 600.
+STORY_EFFECT_CHARS = 1500
 _RELATION_STATS = (
     "trust", "fear", "affinity", "relationship", "distrust", "desire", "boldness", "value",
 )
@@ -383,12 +385,18 @@ def _ident(raw: dict, key: str) -> str:
 
 def _world_effect(kind: str, raw: dict) -> dict:
     if kind == "story":
-        text = _text(raw.get("text") or "", 600, "texto")
+        text = _text(raw.get("text") or "", STORY_EFFECT_CHARS, "texto")
         if not text:
             raise QuestError("invalid_trigger", "instrução vazia")
         return {"type": kind, "text": text}
     if kind == "flag":
         name = _text(raw.get("name") or "", 60, "flag")
+        delta = raw.get("delta")
+        if delta is not None:
+            # Contador: soma ao valor atual (flag ausente vale 0).
+            if not name or type(delta) not in (int, float) or not delta or abs(delta) > 1_000_000:
+                raise QuestError("invalid_trigger", "contador inválido")
+            return {"type": kind, "name": name, "delta": delta}
         value = raw.get("value", True)
         if not name or not isinstance(value, (str, int, float, bool)):
             raise QuestError("invalid_trigger", "flag inválida")

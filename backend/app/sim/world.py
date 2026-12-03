@@ -78,7 +78,7 @@ _TABLE_KEYS = (
     "level_progression", "items", "item_settings", "resources", "traits", "powers",
     "trait_categories", "location_settings", "encounters", "death", "end_game",
     "premade_characters", "character_creation", "power_learning", "npc_types", "regions", "realms",
-    "attribute_names", "shops",
+    "attribute_names", "shops", "image_loras",
 )
 # Seções de personagem e viagem: (forma, normalizador de cada linha, limite).
 _LIST_SECTIONS = {
@@ -102,6 +102,35 @@ _SETUP_KEYS = ("rules", "map", "mods")
 KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS + _SETUP_KEYS
 MAX_CHARS = 120_000
 _ID = re.compile(r"^[a-z0-9_-]{1,40}$")
+
+
+MAX_LORAS = 4
+
+
+def clean_loras(rows) -> list[dict]:
+    """LoRAs de estilo do mundo: [{name, strength}], arquivo do ComfyUI."""
+    if not isinstance(rows, list) or len(rows) > MAX_LORAS:
+        raise ValueError(f"lista de até {MAX_LORAS} LoRAs {{name, strength}}")
+    out, seen = [], set()
+    for row in rows:
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name.strip() or len(name) > 200 \
+                or any(ord(ch) < 32 for ch in name) or ".." in name:
+            raise ValueError("cada LoRA precisa do nome do arquivo")
+        strength = row.get("strength", 0.8)
+        if type(strength) not in (int, float) or not 0 < strength <= 2:
+            raise ValueError("strength entre 0 e 2")
+        if name.strip() not in seen:
+            seen.add(name.strip())
+            out.append({"name": name.strip(), "strength": round(float(strength), 2)})
+    return out
+
+
+def loras(sim: dict | None) -> list[dict]:
+    try:
+        return clean_loras(section(sim, "image_loras") or [])
+    except ValueError:
+        return []
 
 
 def raw(sim: dict | None) -> dict:
@@ -258,6 +287,11 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
                 if len(_text(config[key], 100_000)) > limit:
                     warnings.append(f"{key}: passou de {limit} caracteres, o resto é cortado")
                 clean[key] = _text(config[key], limit)
+    if "image_loras" in config:
+        try:
+            clean["image_loras"] = clean_loras(config["image_loras"])
+        except ValueError as exc:
+            errors.append(f"image_loras: {exc}")
     if "success_levels" in config:
         levels = config["success_levels"]
         if not isinstance(levels, dict):

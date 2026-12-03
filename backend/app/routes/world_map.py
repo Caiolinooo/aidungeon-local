@@ -147,7 +147,7 @@ def post_location_image(adventure_id: str, card_id: str,
         prompt = world_map.generate_location_prompt(conn, adventure_id, card, adventure)
         if body.reference.strip():
             prompt = f"{prompt}, visual reference: {body.reference.strip()}"[:1400]
-        img_cfg = image_client.effective_settings(conn)
+        img_cfg = image_client.effective_settings(conn, adventure_id)
         if not img_cfg["enabled"]:
             raise GameError(503, "image_generation_disabled", "Image generation is disabled")
         cache_key = image_client.request_key(img_cfg, prompt, width=1344, height=768)

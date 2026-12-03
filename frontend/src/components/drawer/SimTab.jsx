@@ -93,6 +93,47 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
     load()
   }, [load, version])
 
+  // Nível e arte dos itens: o servidor classifica e pinta em segundo plano;
+  // a tela pergunta de novo enquanto houver algo pendente.
+  const itemNames = (Array.isArray(view?.actor?.inventory) ? view.actor.inventory : [])
+    .map((row) => row.name).join('|')
+  const enrichOn = !!(view?.item_options?.tiers || view?.item_options?.artwork)
+  useEffect(() => {
+    if (!id || !enrichOn || !itemNames) return undefined
+    let dead = false
+    let timer = null
+    const ask = async (left) => {
+      try {
+        const res = await api.simEnrichItems(id)
+        if (dead) return
+        setView((prev) => (prev ? { ...prev, items: res.items } : prev))
+        if (res.pending > 0 && left > 0) timer = setTimeout(() => ask(left - 1), 10000)
+      } catch {
+        // Sem IA ou sem placa agora: o inventário segue sem nível e sem ícone.
+      }
+    }
+    ask(30)
+    return () => {
+      dead = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [id, enrichOn, itemNames])
+
+  const [icons, setIcons] = useState({})
+  const iconIds = (view?.items || []).map((row) => row.image?.id).filter(Boolean).join('|')
+  useEffect(() => {
+    let dead = false
+    for (const imageId of iconIds ? iconIds.split('|') : []) {
+      if (icons[imageId]) continue
+      api.fetchImageBlob(imageId).then((blob) => {
+        if (dead) return
+        setIcons((prev) => (prev[imageId] ? prev : { ...prev, [imageId]: URL.createObjectURL(blob) }))
+      }).catch(() => {})
+    }
+    return () => { dead = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [iconIds])
+
   const applyView = (next) => {
     setView(next)
     if (onAdventureChange && adventure) {
@@ -252,7 +293,19 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
             <ul className="flex flex-col gap-1">
               {inventory.map((row) => (
                 <li key={row.name} className="flex items-center justify-between gap-2">
-                  <span title={itemInfo[row.name]?.text || itemInfo[row.name]?.description || ''}>
+                  <span
+                    className="flex min-w-0 items-center gap-2"
+                    title={itemInfo[row.name]?.text || itemInfo[row.name]?.description || ''}
+                  >
+                    {icons[itemInfo[row.name]?.image?.id] && (
+                      <img
+                        src={icons[itemInfo[row.name].image.id]}
+                        alt=""
+                        loading="lazy"
+                        className="h-9 w-9 shrink-0 rounded-md border border-subtle object-cover"
+                      />
+                    )}
+                    <span>
                     {row.name} × {row.qty}
                     {row.equipped && <span className="text-info"> · {row.equipped}</span>}
                     {(itemInfo[row.name]?.bonuses || []).length > 0 && (
@@ -265,6 +318,7 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
                     {itemInfo[row.name]?.damage_type && (
                       <span className="text-muted"> · dano {itemInfo[row.name].damage_type}</span>
                     )}
+                    </span>
                   </span>
                   <span className="flex items-center gap-2">
                     {itemInfo[row.name]?.slot && (

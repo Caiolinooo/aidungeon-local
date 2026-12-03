@@ -357,6 +357,11 @@ def adjust(sim: dict, actor: dict, name: str, delta: int) -> str:
         before = int(bucket.get("gold") or 0)
         bucket["gold"] = max(0, before + delta)
         return f"Ouro {before}→{bucket['gold']}."
+    if fold(name) in ("hp", "health", "vida") and isinstance(actor.get("hp"), int):
+        before = actor["hp"]
+        top = actor.get("hp_max") if isinstance(actor.get("hp_max"), int) else max(before, before + delta)
+        actor["hp"] = max(0, min(top, before + delta))
+        return f"Vida {before}→{actor['hp']}."
     spec = next((row for row in resource_defs(sim) if fold(row["name"]) == fold(name)), None)
     if spec is None:
         raise _qerr("invalid_resource", f"recurso desconhecido: {name}")

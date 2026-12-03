@@ -395,6 +395,17 @@ CREATE TABLE IF NOT EXISTS location_images(
   UNIQUE(adventure_id, card_id, state_key)
 );
 
+-- Nível e arte dos itens do inventário (migration 043).
+CREATE TABLE IF NOT EXISTS item_meta(
+  adventure_id TEXT NOT NULL REFERENCES adventures(id) ON DELETE CASCADE,
+  item_key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  tier TEXT DEFAULT '',
+  image_id TEXT DEFAULT '',
+  updated_at TEXT,
+  PRIMARY KEY(adventure_id, item_key)
+);
+
 -- Modo DM: intenções dos jogadores ficam fora da tabela actions até a aprovação.
 ALTER TABLE adventures ADD COLUMN dm_mode INTEGER NOT NULL DEFAULT 0;
 

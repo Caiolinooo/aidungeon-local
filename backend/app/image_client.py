@@ -2255,11 +2255,64 @@ def generate_image(cfg: dict, prompt: str, *, adventure_id: str, image_id: str,
             "provider": provider}
 
 
-def effective_settings(conn) -> dict:
-    """Config efetiva: defaults do arquivo seguidos dos overrides persistidos."""
+def effective_settings(conn, adventure_id: str | None = None) -> dict:
+    """Config efetiva: defaults do arquivo seguidos dos overrides persistidos.
+
+    Com `adventure_id`, os LoRAs de estilo do mundo daquela aventura entram
+    na frente dos LoRAs do modelo."""
     from app import settings_store
 
-    return settings_store.effective_image_settings(conn)
+    cfg = settings_store.effective_image_settings(conn)
+    if adventure_id:
+        extra = world_loras(conn, cfg, adventure_id)
+        if extra:
+            names = {item["name"] for item in extra}
+            cfg["comfyui_loras"] = extra + [
+                item for item in cfg.get("comfyui_loras") or [] if item.get("name") not in names]
+    return cfg
+
+
+_LORA_LIST_TTL_S = 300.0
+_lora_lists: dict[str, tuple[float, list[str] | None]] = {}
+
+
+def installed_loras(cfg: dict, transport: httpx.BaseTransport | None = None) -> list[str] | None:
+    """Arquivos em models/loras do ComfyUI em uso, ou None se não deu para saber."""
+    base = str(cfg.get("comfyui_base_url") or "").rstrip("/")
+    if not base:
+        return None
+    cached = _lora_lists.get(base)
+    if cached and time.monotonic() - cached[0] < _LORA_LIST_TTL_S:
+        return cached[1]
+    names: list[str] | None = None
+    try:
+        with httpx.Client(transport=transport, timeout=4.0) as client:
+            response = client.get(base + "/models/loras")
+            response.raise_for_status()
+            data = response.json()
+        if isinstance(data, list):
+            names = [str(item) for item in data if isinstance(item, str)]
+    except (httpx.HTTPError, ValueError):
+        names = None
+    _lora_lists[base] = (time.monotonic(), names)
+    return names
+
+
+def world_loras(conn, cfg: dict, adventure_id: str) -> list[dict]:
+    """LoRAs do mundo que este ComfyUI tem. Um arquivo ausente derrubaria toda
+    imagem da aventura, então ele fica de fora (acontece ao trocar de máquina)."""
+    from app import db
+    from app.sim import state as sim_state, world
+    if (cfg.get("provider") or "") != "comfyui":
+        return []
+    adventure = db.get_adventure(conn, adventure_id)
+    wanted = world.loras(sim_state.load(adventure)) if adventure else []
+    if not wanted:
+        return []
+    have = installed_loras(cfg)
+    if have is None:
+        return wanted
+    return [item for item in wanted if item["name"] in have]
 
 
 def health(cfg: dict, transport: httpx.BaseTransport | None = None) -> dict:

@@ -9,8 +9,8 @@ from app.sim import world
 
 
 def fetch(path, key, params=None):
-    if not key.startswith("sk-voyage-v1-") or len(key) > 256 or not key.isascii() or not key.isprintable():
-        raise GameError(400, "creator_key", "Informe uma chave válida do Voyage Studio.")
+    from app import voyage_mod
+    key = voyage_mod.check_key(key)
     try:
         response = httpx.get("https://api.aidungeon.com/creator/v1/worlds" + path,
                              headers={"Authorization": "Bearer " + key}, params=params, timeout=25)

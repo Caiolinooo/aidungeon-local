@@ -3,11 +3,12 @@ import { Link, useSearchParams } from 'react-router-dom'
 
 import { api } from '../api.js'
 import {
-  addScenarioMod, applyMod, generateMod, getModTargets, listMods,
+  addScenarioMod, applyMod, generateMod, getModTargets, importVoyageMod, listMods,
   removeAdventureMod, removeScenarioMod, updateMod,
 } from '../api/mods.js'
 import { contentChips } from '../components/modContents.js'
 import VoyageBrowser, { DetailDialog, inputCls } from '../components/VoyageBrowser.jsx'
+import VoyageKey from '../components/VoyageKey.jsx'
 
 function Chips({ rows }) {
   if (!rows.length) return null
@@ -142,11 +143,23 @@ function ModDialog({ mod, me, onClose, onChanged }) {
   )
 }
 
-function GenerateDialog({ seed, onClose, onCreated }) {
+function GenerateDialog({ seed, hasKey, onClose, onCreated }) {
   const [title, setTitle] = useState(seed?.title || '')
   const [description, setDescription] = useState(seed?.description || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  async function importOriginal() {
+    setBusy(true)
+    setError('')
+    try {
+      const made = await importVoyageMod({ url: seed.url, title: title.trim(), description: description.trim() })
+      onCreated(made.mod)
+    } catch (err) {
+      setError(err.message)
+      setBusy(false)
+    }
+  }
 
   async function submit(event) {
     event.preventDefault()
@@ -163,10 +176,31 @@ function GenerateDialog({ seed, onClose, onCreated }) {
 
   return (
     <DetailDialog item={seed?.genres ? seed : null} label={seed ? seed.title : 'Criar mod com IA'} onClose={onClose} testId="mod-generate-dialog">
+      {seed?.url && (
+        <div data-testid="mod-import-original" className="flex flex-col gap-2 rounded-xl border border-emerald-900 bg-emerald-950/30 p-3">
+          <p className="text-sm text-zinc-300">
+            Traz o mod de verdade pela API oficial do Voyage: instruções, gatilhos, contadores, lore e
+            listas de nomes. O que o jogo daqui não tem fica de fora e aparece na descrição do mod.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={busy || !hasKey}
+              onClick={importOriginal}
+              className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              {busy ? 'Aguarde…' : 'Importar o mod original'}
+            </button>
+            {!hasKey && (
+              <span className="text-xs text-zinc-500">Salve a chave do Voyage Studio no topo desta aba.</span>
+            )}
+          </div>
+        </div>
+      )}
       <form onSubmit={submit} className="flex flex-col gap-3">
         <p className="text-sm text-zinc-400">
-          A IA do jogo lê a descrição e monta um mod seu, com instruções ao narrador, gatilhos e
-          trocas de nomes. {seed?.url
+          {seed?.url ? 'Ou refaça o mod pela descrição: a' : 'A'} IA do jogo lê a descrição e monta um mod seu,
+          com instruções ao narrador, gatilhos e trocas de nomes. {seed?.url
             ? 'O catálogo público só mostra o começo da descrição: cole a descrição completa abaixo para o mod sair mais fiel.'
             : 'Descreva o comportamento que você quer: quando acontece e o que o narrador deve fazer.'}
         </p>
@@ -194,9 +228,11 @@ function GenerateDialog({ seed, onClose, onCreated }) {
         <div className="flex flex-wrap items-center gap-3">
           <button
             disabled={busy || !title.trim() || description.trim().length < 20}
-            className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+            className={`rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50 ${seed?.url
+              ? 'border border-zinc-700 text-zinc-100 hover:border-emerald-600'
+              : 'bg-emerald-600 text-white hover:bg-emerald-500'}`}
           >
-            {busy ? 'Gerando… pode levar um minuto' : 'Gerar mod com minha IA'}
+            {busy ? 'Aguarde… pode levar um minuto' : 'Gerar mod com minha IA'}
           </button>
           {seed?.url && (
             <a href={seed.url} target="_blank" rel="noreferrer" className="text-sm text-emerald-400 hover:underline">
@@ -288,6 +324,7 @@ export default function Mods() {
   const [params, setParams] = useSearchParams()
   const tab = params.get('tab') === 'voyage' ? 'voyage' : 'local'
   const [me, setMe] = useState(null)
+  const [hasKey, setHasKey] = useState(false)
 
   useEffect(() => {
     api.checkAuth().then(setMe).catch(() => setMe(null))
@@ -323,13 +360,16 @@ export default function Mods() {
           onOpen={(id) => go(id ? { mod: id } : {})}
         />
       ) : (
+        <>
+        <VoyageKey onChange={(state) => setHasKey(Boolean(state?.saved))} />
         <VoyageBrowser
           base="/mods/voyage"
           texts={VOYAGE_TEXTS}
           renderDialog={(item, { close }) => (
-            <GenerateDialog seed={item} onClose={close} onCreated={(mod) => go({ mod: mod.id })} />
+            <GenerateDialog seed={item} hasKey={hasKey} onClose={close} onCreated={(mod) => go({ mod: mod.id })} />
           )}
         />
+        </>
       )}
     </div>
   )

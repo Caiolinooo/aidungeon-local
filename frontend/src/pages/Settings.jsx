@@ -16,6 +16,7 @@ import LlmSamplingControls, { LLM_DEFAULTS } from '../components/settings/LlmSam
 import ProfileQuickBar from '../components/settings/ProfileQuickBar.jsx'
 import ProviderModelPicker from '../components/settings/ProviderModelPicker.jsx'
 import ProviderProfilesTab from '../components/settings/ProviderProfilesTab.jsx'
+import GameQuality from '../components/settings/GameQuality.jsx'
 import RuntimeSettings, {
   configFromRuntimeResponse,
   extractCatalog,
@@ -46,6 +47,7 @@ const TABS = [
   { id: 'image', label: 'Geração de imagem', icon: ImageIcon },
   { id: 'voice', label: 'Voz e fala', icon: Volume2 },
   { id: 'memory', label: 'Memória e scripts', icon: Brain },
+  { id: 'game', label: 'Qualidade do jogo', icon: Sliders },
   { id: 'runtime', label: 'Runtime e modelos', icon: Server },
 ]
 
@@ -773,7 +775,7 @@ export default function Settings() {
             <span className="hidden sm:inline">Tema / tipografia</span>
           </button>
 
-          {activeTab !== 'profiles' && (
+          {activeTab !== 'profiles' && activeTab !== 'game' && (
             <button
               onClick={handleSave}
               disabled={saving || loading || (activeTab === 'runtime' && !runtimeLoaded)}
@@ -1773,6 +1775,8 @@ export default function Settings() {
                   </div>
                 </div>
               )}
+
+              {activeTab === 'game' && <GameQuality />}
 
               {activeTab === 'runtime' && (
                 <RuntimeSettings

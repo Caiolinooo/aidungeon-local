@@ -207,6 +207,42 @@ def moment_for_painter(actions: list[dict], action_seq: int) -> str:
     return "\n".join(lines)
 
 
+_RELEVANCE_CHUNKS = {"high": (3, 900), "max": (6, 2000)}
+_RELEVANCE_NOTE = (
+    "Background for understanding only: who is who, which objects, creatures and place details "
+    "the moment refers to. Never paint an event from this background and never add its people "
+    "unless they are in the list above.\n")
+
+
+def relevance_background(level: str, adv: dict, actions: list[dict], action_seq: int) -> str:
+    """Contexto extra para o autor do prompt, conforme a relevância pedida.
+
+    No padrão não entra nada: o momento são só os dois últimos trechos. Em
+    "alta" entram os trechos anteriores; em "máxima", mais trechos e o resumo
+    da história. Tudo marcado como fundo, porque colado como cena o modelo
+    pintava a cena antiga.
+    """
+    spec = _RELEVANCE_CHUNKS.get(level)
+    if spec is None:
+        return ""
+    count, limit = spec
+    eligible = [
+        action for action in actions
+        if action.get("type") != "see"
+        and action.get("seq", 0) <= action_seq
+        and (action.get("text") or "").strip()
+    ]
+    earlier = "\n".join(action["text"].strip() for action in eligible[:-2][-count:])[-limit:]
+    parts = []
+    if level == "max":
+        summary = " ".join(str(adv.get("story_summary") or "").split())[-700:]
+        if summary:
+            parts.append("Story so far: " + summary)
+    if earlier:
+        parts.append("Earlier in this scene: " + earlier)
+    return _RELEVANCE_NOTE + "\n".join(parts) + "\n\n" if parts else ""
+
+
 def current_moment(actions: list[dict], action_seq: int) -> str:
     """Os últimos trechos até este seq para detectar elenco e estado da cena."""
     eligible = [
@@ -780,6 +816,15 @@ def put_image_settings(body: ImageSettingsUpdate,
 
 
 # ------------------------------------------------------------------ health
+@router.get("/settings/image/loras")
+def get_installed_loras(transport: Any = Depends(get_http_transport)) -> dict:
+    """LoRAs que o ComfyUI em uso tem instalados, para o editor de mundo sugerir."""
+    with db.session() as conn:
+        cfg = image_client.effective_settings(conn)
+    names = image_client.installed_loras(cfg, transport) if cfg.get("provider") == "comfyui" else None
+    return {"loras": sorted(names or []), "known": names is not None}
+
+
 @router.get("/health/image")
 def get_image_health(transport: Any = Depends(get_http_transport)) -> dict:
     """Sonda options/models, nunca txt2img/img2img; falhas do provider são dados."""
@@ -1196,6 +1241,8 @@ def _build_final_prompt(adv: dict, actions: list[dict], body: SeeRequest,
         + clothing_states
         + nude_instruction
         + place
+        + ("" if assessment.image_directive else
+           relevance_background(str(img_cfg.get("relevance") or ""), adv, actions, body.action_seq))
         + "Moment to paint:\n"
         + painted
     )
@@ -1495,7 +1542,7 @@ def _plan_see(adventure_id: str, body: SeeRequest, transport: Any,
         actions = db.list_actions(conn, adventure_id)
         cards = [npc_assets.ensure_portrait_prompt(conn, card)
                  for card in db.list_cards(conn, adventure_id)]
-        img_cfg = image_client.effective_settings(conn)
+        img_cfg = image_client.effective_settings(conn, adventure_id)
         llm_cfg = settings_store.effective_llm_settings(conn)
     # Todo mundo que pode entrar na cena leva os traços da própria referência.
     # Quem ainda não tem look é lido aqui (uma vez por card), fora da fila.
@@ -1569,7 +1616,7 @@ def post_see(adventure_id: str, body: SeeRequest,
     with db.session() as conn:
         if not db.get_adventure(conn, adventure_id):
             raise GameError.not_found(f"adventure {adventure_id} not found")
-        img_cfg = image_client.effective_settings(conn)
+        img_cfg = image_client.effective_settings(conn, adventure_id)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
                         "image generation is disabled (settings.image.enabled)")

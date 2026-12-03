@@ -11,6 +11,9 @@ Rotas:
     POST   /api/mods/generate
     GET    /api/mods/voyage/search
     POST   /api/mods/voyage/refresh
+    POST   /api/mods/voyage/import
+    GET    /api/voyage/key
+    PUT    /api/voyage/key
     GET    /api/mods?q=
     GET    /api/mods/{mod_id}/targets
     PATCH  /api/mods/{mod_id}
@@ -33,7 +36,7 @@ criadas a partir dele.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
 
 from app import access, auth, db, mods as mod_catalog, scripting, voyage_index
@@ -87,6 +90,16 @@ class ModGenerateBody(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     description: str = Field(min_length=20, max_length=12000)
     source: str = Field(default="", max_length=300)
+
+
+class VoyageImportBody(BaseModel):
+    url: str = Field(min_length=1, max_length=300)
+    title: str = Field(default="", max_length=120)
+    description: str = Field(default="", max_length=12000)
+
+
+class VoyageKeyBody(BaseModel):
+    key: str = Field(default="", max_length=256)
 
 
 class ModApplyBody(BaseModel):
@@ -156,6 +169,55 @@ def voyage_mods(q: str = Query("", max_length=120),
 def voyage_mods_refresh(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     voyage_index.ensure_fresh(kind="mods", force=True)
     return voyage_index.search(kind="mods", per_page=1)["index"]
+
+
+@router.get("/voyage/key")
+def get_voyage_key(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Diz se o usuário já salvou a chave do Voyage Studio. Nunca devolve a chave."""
+    from app import voyage_mod
+    with db.session() as conn:
+        return voyage_mod.key_view(conn, info.user)
+
+
+@router.put("/voyage/key")
+def put_voyage_key(body: VoyageKeyBody,
+                   info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Salva a chave do Studio deste usuário; chave vazia apaga."""
+    from app import voyage_mod
+    with db.session() as conn:
+        voyage_mod.save_key(conn, info.user, body.key)
+        return voyage_mod.key_view(conn, info.user)
+
+
+@router.post("/mods/voyage/import", status_code=201)
+def post_voyage_import(body: VoyageImportBody,
+                       key: str | None = Header(None, alias="X-Voyage-Key"),
+                       info: auth.AuthInfo = Depends(auth.require_auth),
+                       transport=Depends(get_http_transport)) -> dict:
+    """Traz um mod publicado no Voyage pela API oficial e o guarda como mod privado."""
+    from app import voyage_mod
+    ident = voyage_mod.short_id(body.url)
+    with db.session() as conn:
+        secret = voyage_mod.resolve_key(conn, info.user, key)
+    version, sections = voyage_mod.fetch(ident, secret, transport)
+    package, skipped = voyage_mod.adapt(sections)
+    if voyage_mod.is_empty(package):
+        raise GameError(422, "unsupported_mod",
+                        "Este mod só mexe em partes que o jogo daqui não tem. "
+                        + voyage_mod.summary(skipped))
+    source = body.url.strip() if body.url.strip().startswith("https://voyage.io/") \
+        else f"https://voyage.io/mod/{ident}"
+    note = " ".join(filter(None, [
+        f"Importado do Voyage pela API oficial (versão {version}).", voyage_mod.summary(skipped)]))
+    room = 1990 - len(note) - len(source) - 4
+    description = "\n\n".join(filter(None, [body.description.strip()[:max(0, room)], note, source]))
+    try:
+        with db.session() as conn:
+            made = publish_mod(conn, info.user, title=body.title.strip() or f"Mod do Voyage {ident}",
+                               description=description, visibility="private", package=package)
+    except (scripting.SecurityViolation, SyntaxError, ValueError) as exc:
+        raise _reject_package(exc) from exc
+    return {**made, "skipped": skipped, "voyage_version": version}
 
 
 @router.get("/mods")

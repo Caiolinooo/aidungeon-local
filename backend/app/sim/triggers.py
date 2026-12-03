@@ -67,6 +67,25 @@ def _int_map(raw: dict) -> dict[str, int]:
     return out
 
 
+TRAIT_FLAG = "traço:"
+
+
+def _flags(sim: dict, actor: dict | None) -> dict:
+    """Flags do mundo, mais uma marca por traço que o personagem tem na ficha.
+
+    Mods trazidos do Voyage perguntam "o jogador tem o traço X?" e dão ou
+    tiram traços; aqui isso é a flag `traço:X`. O que um gatilho escreveu vale
+    mais que a ficha.
+    """
+    out = {}
+    for name in (actor or {}).get("traits") or []:
+        if isinstance(name, str) and name.strip():
+            out[(TRAIT_FLAG + name.strip())[:60]] = True
+    if isinstance(sim.get("flags"), dict):
+        out.update(sim["flags"])
+    return out
+
+
 def build_facts(sim: dict, *, user: str = "", cards: list | None = None,
                 location: dict | None = None) -> dict:
     actor = _actor(sim, user)
@@ -119,7 +138,7 @@ def build_facts(sim: dict, *, user: str = "", cards: list | None = None,
         "ended": (ended or {}).get("result"),
         "turn": turn,
         "outcome": outcome,
-        "flags": dict(sim.get("flags") or {}) if isinstance(sim.get("flags"), dict) else {},
+        "flags": _flags(sim, actor),
         "quest_status": {
             row.get("id"): row.get("status")
             for row in quests.quests_of(sim) if isinstance(row, dict) and row.get("id")
@@ -222,7 +241,15 @@ def _flag_ok(clause: dict, facts: dict) -> bool:
     name = clause.get("name") or ""
     if "value" not in clause:
         return bool(flags.get(name))
-    return _cmp(clause.get("op") or "eq", flags.get(name), clause.get("value"))
+    want = clause.get("value")
+    have = flags.get(name)
+    # Flag que ainda não foi escrita vale falso, zero ou texto vazio: um
+    # contador começa em 0 e "não tem a marca" precisa dar verdadeiro.
+    if isinstance(want, bool):
+        have = bool(have)
+    elif have is None:
+        have = "" if isinstance(want, str) else 0
+    return _cmp(clause.get("op") or "eq", have, want)
 
 
 def _clause_ok(clause: dict, facts: dict, sim: dict | None = None) -> bool:
@@ -266,7 +293,10 @@ def _clause_ok(clause: dict, facts: dict, sim: dict | None = None) -> bool:
     if fact == "san":
         return _cmp(op or "lte", facts.get("san"), clause.get("value"))
     if fact == "resource":
-        return _cmp(op or "gte", (facts.get("resources") or {}).get(clause.get("name")), clause.get("value"))
+        want = sim_state.fold(clause.get("name") or "")
+        have = next((value for key, value in (facts.get("resources") or {}).items()
+                     if sim_state.fold(key) == want), None)
+        return _cmp(op or "gte", have, clause.get("value"))
     if fact == "item":
         have = (facts.get("items") or {}).get(sim_state.fold(clause.get("name") or ""), 0)
         return _cmp(op or "gte", have, int(clause.get("qty") if clause.get("qty") is not None else 1))
@@ -362,7 +392,14 @@ def apply_effect(sim: dict, effect: dict, actor_key: str = "") -> str:
         story.queue(sim, effect.get("text") or "")
         return ""
     if kind == "flag":
-        story.set_flag(sim, effect.get("name") or "", effect.get("value"))
+        name = effect.get("name") or ""
+        if effect.get("delta") is not None:
+            current = story.flags_of(sim).get(name)
+            if type(current) not in (int, float):
+                current = 0
+            story.set_flag(sim, name, current + effect["delta"])
+        else:
+            story.set_flag(sim, name, effect.get("value"))
         return ""
     if kind == "event_start":
         return story.start_event(sim, effect.get("event_id") or "")
@@ -575,10 +612,37 @@ def install_hooks() -> None:
         npc_bonds.apply_adjudication = apply_adjudication
 
 
-def narrative_candidates(sim):
-    return {row["id"]: row for row in quests.triggers_of(sim)
-            if (row.get("recurring") or not row.get("applied")) and row.get("when")
-            and all(c["fact"] == "semantic" for c in row["when"])}
+def _is_semantic(clause) -> bool:
+    return isinstance(clause, dict) and clause.get("fact") == "semantic"
+
+
+def narrative_candidates(sim, facts=None):
+    """Gatilhos que o juiz do turno precisa ler: os que têm condição narrativa.
+
+    Um gatilho pode misturar condição narrativa com condição de estado
+    (contador, marca, recurso, nível). As de estado são conferidas aqui, com
+    `facts`; sem `facts` só entram os gatilhos puramente narrativos.
+    """
+    out = {}
+    for row in quests.triggers_of(sim):
+        if not isinstance(row, dict) or not row.get("when"):
+            continue
+        if not (row.get("recurring") or not row.get("applied")):
+            continue
+        state = [c for c in row["when"] if not _is_semantic(c)]
+        if len(state) == len(row["when"]):
+            continue
+        if state and (facts is None or not all(_clause_ok(c, facts, sim) for c in state)):
+            continue
+        out[row["id"]] = row
+    return out
+
+
+def narrative_facts(conn, adventure_id, sim, user):
+    """Fatos para conferir as condições de estado dos gatilhos narrativos."""
+    from app import db
+    return build_facts(sim, user=user or "", cards=db.list_cards(conn, adventure_id),
+                       location=_location(conn, adventure_id))
 
 
 def commit_narrative(conn, adventure_id, user, matched, seq):
@@ -587,7 +651,7 @@ def commit_narrative(conn, adventure_id, user, matched, seq):
     from app import db
     sim = sim_state.load(db.get_adventure(conn, adventure_id))
     before = sim_state.snapshot(sim)
-    eligible = narrative_candidates(sim)
+    eligible = narrative_candidates(sim, narrative_facts(conn, adventure_id, sim, user))
     for key in dict.fromkeys(matched):
         row = eligible.get(key)
         if not row or row.get("last_seq") == seq:

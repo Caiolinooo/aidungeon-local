@@ -593,7 +593,9 @@ def decide(adventure_id: str, text: str, llm_cfg: dict, transport, user: str = "
         from app import mods as mod_catalog
         mod_catalog.sync_adventure(conn, adventure_id)
         adventure = db.get_adventure(conn, adventure_id) or {}
-        candidates = triggers.narrative_candidates(adventure.get("sim_state") or {})
+        sim = adventure.get("sim_state") or {}
+        candidates = triggers.narrative_candidates(
+            sim, triggers.narrative_facts(conn, adventure_id, sim, user) if sim.get("triggers") else None)
         if not candidates and not _has_living_npc(conn, adventure_id):
             return _neutral_decision({"action": plain(text), "mode": "player_action" if plain(text) else "continue"})
         packed = _payload(conn, adventure_id, text, user)
@@ -603,8 +605,10 @@ def decide(adventure_id: str, text: str, llm_cfg: dict, transport, user: str = "
     if not roster and not candidates:
         return _neutral_decision(payload)
     if candidates:
-        payload["world_rules"] = {key: {"when": row["when"], "effects": row["apply"]}
-                                  for key, row in candidates.items()}
+        # As condições de estado já foram conferidas: o juiz só lê as narrativas.
+        payload["world_rules"] = {
+            key: {"when": [c for c in row["when"] if c.get("fact") == "semantic"], "effects": row["apply"]}
+            for key, row in candidates.items()}
     if isinstance(world_check, dict):
         payload["world_check"] = world_check
     judgment = None

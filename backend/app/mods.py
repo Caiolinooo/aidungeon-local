@@ -43,7 +43,7 @@ _MAX_TEXT = 8_000
 _MAX_SCRIPT = 20_000
 _MAX_TITLE = 120
 _MAX_DESCRIPTION = 2_000
-_MAX_TRIGGERS = 40
+_MAX_TRIGGERS = 80
 _MAX_TERMS = 300
 _MAX_OPTIONS = 50
 _MAX_WORLD_MODS = 20
@@ -431,7 +431,8 @@ def publish_mod(conn: sqlite3.Connection, owner: str, *, title: str,
     )
     mod = _mod_or_none(conn, mod_id)
     version = conn.execute("SELECT * FROM mod_versions WHERE id=?", (version_id,)).fetchone()
-    return {"mod": _mod_dict(mod, [_version_summary(version)]), "version": _version_detail(version)}
+    return {"mod": _mod_dict(mod, [_version_summary(version)], normalized),
+            "version": _version_detail(version)}
 
 
 def publish_version(conn: sqlite3.Connection, username: str, mod_id: str, package: Any) -> dict:
@@ -457,7 +458,8 @@ def publish_version(conn: sqlite3.Connection, username: str, mod_id: str, packag
     conn.execute("UPDATE mods SET updated_at=? WHERE id=?", (now, mod_id))
     version = conn.execute("SELECT * FROM mod_versions WHERE id=?", (version_id,)).fetchone()
     fresh = _mod_or_none(conn, mod_id)
-    return {"mod": _mod_dict(fresh, _versions_for(conn, mod_id)), "version": _version_detail(version)}
+    return {"mod": _mod_dict(fresh, _versions_for(conn, mod_id), _latest_package(conn, mod_id)),
+            "version": _version_detail(version)}
 
 
 def update_mod(conn: sqlite3.Connection, username: str, mod_id: str, *,

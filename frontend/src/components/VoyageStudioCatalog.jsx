@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { request } from '../api.js'
+import VoyageKey from './VoyageKey.jsx'
 
 export default function VoyageStudioCatalog() {
-  const [key, setKey] = useState('')
+  const [hasKey, setHasKey] = useState(false)
   const [pageSize, setPageSize] = useState(0)
   const [page, setPage] = useState(0)
   const [rows, setRows] = useState(null)
@@ -11,7 +12,8 @@ export default function VoyageStudioCatalog() {
   const [error, setError] = useState('')
   const [imported, setImported] = useState(null)
   const base = '/scenarios/creator/voyage/worlds'
-  const headers = { 'X-Voyage-Key': key.trim() }
+  // O servidor usa a chave que o usuário salvou.
+  const headers = {}
 
   async function run(fn) {
     setBusy(true)
@@ -40,13 +42,12 @@ export default function VoyageStudioCatalog() {
   }
   return <details className="rounded-xl border border-zinc-800 p-4">
     <summary className="cursor-pointer font-semibold">Meus mundos do Voyage Studio</summary>
-    <label className="my-2 block">Chave da Creator API
-      <input type="password" autoComplete="off" value={key} disabled={busy}
-        className="ml-2 rounded bg-zinc-800 p-2" onChange={e => {
-          setKey(e.target.value); setRows(null); setImported(null)
-        }} />
-    </label>
-    <button disabled={busy || !key.trim()} onClick={() => load(0)}>Consultar meus mundos</button>
+    <div className="my-2">
+      <VoyageKey onChange={state => {
+        setHasKey(Boolean(state?.saved)); setRows(null); setImported(null)
+      }} />
+    </div>
+    <button disabled={busy || !hasKey} onClick={() => load(0)}>Consultar meus mundos</button>
     {busy && <p role="status">Consultando…</p>}
     {error && <p role="alert">{error}</p>}
     {rows && <p>{rows.total} mundo(s) na conta · Página {page + 1}</p>}

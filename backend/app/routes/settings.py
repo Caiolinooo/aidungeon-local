@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 
 from app import (
     access,
@@ -24,6 +25,7 @@ from app import (
     settings_store,
 )
 from app.deps import get_http_transport
+from app.errors import GameError
 from app.schemas import (
     EmbeddingsSettingsUpdate,
     LlmSettingsUpdate,
@@ -318,6 +320,87 @@ def health_embeddings(transport: Any = Depends(get_http_transport)) -> dict:
     with db.session() as conn:
         cfg = settings_store.effective_embeddings_settings(conn)
     return embeddings_client.health(cfg, transport=transport)
+
+
+class RoleModel(BaseModel):
+    base_url: str | None = Field(default=None, max_length=300)
+    model_alias: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=400)
+
+
+class RoleModelsUpdate(BaseModel):
+    groups: dict[str, RoleModel]
+
+
+def _roles_response(conn) -> dict:
+    main = settings_store.effective_llm_settings(conn)
+    groups = {}
+    for group, spec in settings_store.role_groups(conn).items():
+        groups[group] = {
+            "base_url": spec["base_url"], "model_alias": spec["model_alias"],
+            "api_key": settings_store.mask_api_key(spec["api_key"]),
+            "own": bool(spec["base_url"] or spec["model_alias"]),
+            "roles": list(settings_store.ROLE_GROUPS[group]),
+        }
+    return {"groups": groups,
+            "main": {"base_url": main["base_url"], "model_alias": main["model_alias"]}}
+
+
+@router.get("/settings/llm/roles")
+def get_role_models() -> dict:
+    """Modelo de cada função do jogo. Função sem modelo próprio usa o principal."""
+    with db.session() as conn:
+        return _roles_response(conn)
+
+
+@router.put("/settings/llm/roles")
+def put_role_models(body: RoleModelsUpdate,
+                    info: auth.AuthInfo = Depends(access.require_admin)) -> dict:
+    try:
+        with db.session() as conn:
+            settings_store.apply_role_groups(
+                conn, {group: spec.model_dump(exclude_none=True) for group, spec in body.groups.items()})
+            response = _roles_response(conn)
+    except ValueError as exc:
+        raise GameError.bad_request("invalid_role_models", str(exc)) from exc
+    llm_client.invalidate_discovery_cache()
+    llm_client.invalidate_slot_cache()
+    return response
+
+
+class GameSettingsUpdate(BaseModel):
+    preset: str | None = Field(default=None, max_length=20)
+    memory_depth: str | None = Field(default=None, max_length=20)
+    image_relevance: str | None = Field(default=None, max_length=20)
+    item_tiers: bool | None = None
+    item_artwork: bool | None = None
+
+
+def _game_response(conn) -> dict:
+    return {**settings_store.game_settings(conn),
+            "presets": settings_store.GAME_PRESETS,
+            "memory_depths": list(settings_store.MEMORY_DEPTHS),
+            "image_relevance_levels": list(settings_store.IMAGE_RELEVANCE)}
+
+
+@router.get("/settings/game")
+def get_game_settings() -> dict:
+    """Memória, relevância da imagem e itens, com o preset que isso forma."""
+    with db.session() as conn:
+        return _game_response(conn)
+
+
+@router.put("/settings/game")
+def put_game_settings(body: GameSettingsUpdate,
+                      info: auth.AuthInfo = Depends(access.require_admin)) -> dict:
+    if body.preset is not None and body.preset not in (*settings_store.GAME_PRESETS, "custom"):
+        raise GameError.bad_request("invalid_preset", "Preset desconhecido.")
+    try:
+        with db.session() as conn:
+            settings_store.apply_game_update(conn, body.model_dump(exclude_none=True))
+            return _game_response(conn)
+    except ValueError as exc:
+        raise GameError.bad_request("invalid_game_settings", str(exc)) from exc
 
 
 @router.get("/settings/scripting")

@@ -64,7 +64,7 @@ def has_world(sim: dict) -> bool:
 # --- instruções de uma vez -------------------------------------------------
 
 def queue(sim: dict, text: str) -> None:
-    line = _clip(text, 600)
+    line = _clip(text, 1500)  # quests.STORY_EFFECT_CHARS
     if not line:
         return
     rows = sim.get("story_queue") if isinstance(sim.get("story_queue"), list) else []

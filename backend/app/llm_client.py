@@ -1278,6 +1278,8 @@ def stream_chat_completion(cfg: dict, messages: list[dict], *, sampler: dict,
     A narrativa nunca espera na fila do scheduler e pede `return_progress`:
     parada sem token nem progresso, é repetida uma vez fora do slot 0."""
     role = normalize_role(role)
+    # Modelo próprio daquela função, quando há (Configurações > Modelos por função).
+    cfg = role_config(cfg, role)
     state = state if state is not None else StreamState()
     model = resolve_model(cfg, transport)
     if not model:
@@ -1332,6 +1334,7 @@ def chat_completion(cfg: dict, messages: list[dict], *, role: str = "assistant",
     vez. Levanta LlmError e subclasses.
     """
     role = normalize_role(role)
+    cfg = role_config(cfg, role)
     state = state if state is not None else StreamState()
     model = resolve_model(cfg, transport)
     if not model:

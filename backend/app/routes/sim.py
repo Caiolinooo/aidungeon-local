@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app import auth, db, events, npc_assets
+from app.deps import get_http_transport
 from app.errors import GameError
 from app.routes.adventures import _managed_adventure, _visible_adventure
 from app.schemas import (
@@ -210,6 +211,16 @@ def _view(adventure: dict, user: str, conn=None) -> dict:
     ]
     from app.sim import shops
     listed = _quest_lists(adventure, sim, user)
+    view = _full_view(adventure, sim, user, actor, foes, shops, listed, conn)
+    if conn is not None:
+        from app import item_meta, settings_store
+        item_meta.decorate(conn, adventure["id"], view["items"])
+        game = settings_store.game_settings(conn)
+        view["item_options"] = {"tiers": game["item_tiers"], "artwork": game["item_artwork"]}
+    return view
+
+
+def _full_view(adventure: dict, sim: dict, user: str, actor, foes: list, shops, listed: dict, conn) -> dict:
     return {
         "pack": sim.get("pack") or "",
         "packs": packs.list_packs(),
@@ -399,6 +410,42 @@ def get_sim(adventure_id: str, info: auth.AuthInfo = Depends(auth.require_auth))
     with db.session() as conn:
         adventure = _visible_adventure(conn, adventure_id, info.user)
         return _view(adventure, info.user, conn)
+
+
+@router.post("/{adventure_id}/sim/items/enrich")
+def post_enrich_items(adventure_id: str, info: auth.AuthInfo = Depends(auth.require_auth),
+                      transport=Depends(get_http_transport)) -> dict:
+    """Dá nível aos itens novos do inventário e pede os ícones que faltam.
+
+    Só faz o que estiver ligado em Configurações > Qualidade do jogo. A tela
+    chama de novo enquanto `pending` for maior que zero.
+    """
+    from app import image_client, item_meta, settings_store
+
+    def inventory(conn) -> tuple[dict, list[dict], dict | None]:
+        adventure = _visible_adventure(conn, adventure_id, info.user)
+        sim = state.load(adventure)
+        actor = (sim.get("actors") or {}).get(state.actor_key(info.user))
+        pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
+        return adventure, gear.public_items(sim, actor if isinstance(actor, dict) else None, pack), actor
+
+    with db.session() as conn:
+        adventure, items, actor = inventory(conn)
+        game = settings_store.game_settings(conn)
+        missing = item_meta.untiered(conn, adventure_id, items) if game["item_tiers"] else []
+        llm_cfg = settings_store.effective_llm_settings(conn)
+    # A classificação sai fora da transação: são alguns segundos de LLM.
+    graded = item_meta.classify(
+        llm_cfg, missing[:item_meta.TIER_BATCH], premise=adventure.get("plot_essentials") or "",
+        level=int((actor or {}).get("level") or 1) if isinstance(actor, dict) else 1,
+        transport=transport) if missing else {}
+    with db.session() as conn:
+        adventure, items, _ = inventory(conn)
+        item_meta.save_tiers(conn, adventure_id, graded)
+        pending = max(0, len(missing) - len(graded))
+        if game["item_artwork"] and image_client.effective_settings(conn).get("enabled"):
+            pending += item_meta.queue_art(conn, adventure, items)
+        return {"items": item_meta.decorate(conn, adventure_id, items), "pending": pending}
 
 
 @router.put("/{adventure_id}/sim/pack")

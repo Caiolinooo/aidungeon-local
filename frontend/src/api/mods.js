@@ -72,3 +72,15 @@ export function addScenarioMod(scenarioId, modVersionId) {
 export function removeScenarioMod(scenarioId, versionId) {
   return request(`/scenarios/${scenarioId}/mods/${versionId}`, { method: 'DELETE' })
 }
+
+export function importVoyageMod(body) {
+  return request('/mods/voyage/import', { method: 'POST', body })
+}
+
+export function getVoyageKey() {
+  return request('/voyage/key')
+}
+
+export function saveVoyageKey(key) {
+  return request('/voyage/key', { method: 'PUT', body: { key } })
+}

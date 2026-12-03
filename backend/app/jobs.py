@@ -906,7 +906,7 @@ def interrupt_image(job: dict, transport: Any = None) -> bool:
     """Melhor esforço para interromper o render de um job running cancelado."""
     if job["type"] not in ("character_portrait", "scene_backdrop", "see_image",
                            "location_image", "scene_clip", "character_turnaround",
-                           "turnaround_clip"):
+                           "turnaround_clip", "item_image"):
         return False
     is_clip = job["type"] in ("scene_clip", "turnaround_clip")
     if is_clip:
@@ -1144,7 +1144,7 @@ def _prepare_portrait_job(job: dict, transport: Any) -> None:
             needs = False
             llm_cfg = None
             if adv and card:
-                img_cfg = image_client.effective_settings(conn)
+                img_cfg = image_client.effective_settings(conn, job["adventure_id"])
                 if img_cfg.get("enabled") and _portrait_needs_prompt(card, payload):
                     llm_cfg = settings_store.effective_llm_settings(conn)
                     needs = True
@@ -1360,7 +1360,7 @@ def _execute_portrait(job: dict, transport: Any) -> dict:
                                 "portrait is already assigned but the image row is missing")
             return {"image": db.image_ref(existing), "card_id": card["id"],
                     "prompt": card.get("portrait_prompt") or "", "kept": True}
-        img_cfg = image_client.effective_settings(conn)
+        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
         llm_cfg = settings_store.effective_llm_settings(conn)
         if not img_cfg["enabled"]:
             raise GameError(503, "image_generation_disabled",
@@ -1698,7 +1698,7 @@ def _execute_backdrop(job: dict, transport: Any) -> dict:
         raise GameError(500, "generation_failed", "scene backdrop job has no prompt")
     payload = job.get("payload") or {}
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn)
+        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
         llm_cfg = settings_store.effective_llm_settings(conn)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_generation_disabled",
@@ -2237,7 +2237,7 @@ def _execute_see(job: dict, transport: Any) -> dict:
     if not prompt:
         raise GameError(500, "generation_failed", "see job has no prompt")
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn)
+        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
         llm_cfg = settings_store.effective_llm_settings(conn)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
@@ -2306,7 +2306,7 @@ def _execute_location_image(job: dict, transport: Any) -> dict:
     if not prompt:
         raise GameError(500, "generation_failed", "location image job has no prompt")
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn)
+        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
         llm_cfg = settings_store.effective_llm_settings(conn)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_generation_disabled", "Image generation is disabled")
@@ -2335,6 +2335,41 @@ def _execute_location_image(job: dict, transport: Any) -> dict:
         )
     return {"image": db.image_ref(image), "card_id": job["ref_id"]}
 
+
+
+def _execute_item_image(job: dict, transport: Any) -> dict:
+    """Pinta o ícone de um item do inventário e o liga ao item."""
+    from app import item_meta
+    payload = job.get("payload") or {}
+    prompt = str(payload.get("prompt") or "").strip()
+    name = str(payload.get("name") or "").strip()
+    if not prompt or not name:
+        raise GameError(500, "generation_failed", "item image job has no prompt")
+    with db.session() as conn:
+        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
+        llm_cfg = settings_store.effective_llm_settings(conn)
+    if not img_cfg["enabled"]:
+        raise GameError(503, "image_generation_disabled", "Image generation is disabled")
+    prompt = image_english.render_english(prompt, transport=transport, llm_cfg=llm_cfg)
+    size = item_meta.ICON_SIZE
+    cache_key = image_client.request_key(img_cfg, prompt, width=size, height=size)
+    image_id = db.new_id()
+    meta = image_client.generate_image(
+        img_cfg, prompt, adventure_id=job["adventure_id"],
+        image_id=image_id, transport=transport, width=size, height=size,
+        progress=_generation_progress(job, transport, watch_cancel=False),
+    )
+    with db.session() as conn:
+        image = db.insert_image(
+            conn, adventure_id=job["adventure_id"], action_seq=-1,
+            file_path=meta["file_path"], prompt=prompt,
+            negative_prompt=img_cfg["negative_prompt"],
+            provider=meta["provider"], width=meta["width"], height=meta["height"],
+            image_id=image_id, kind="item", ref_id=job["ref_id"],
+            cache_key=cache_key, job_id=job["id"],
+        )
+        item_meta.attach_image(conn, job["adventure_id"], name, image["id"])
+    return {"image": db.image_ref(image), "item": name}
 
 
 def _clip_source_png(job: dict) -> tuple[dict, bytes]:
@@ -2393,7 +2428,7 @@ def _execute_scene_clip(job: dict, transport: Any) -> dict:
     if not prompt:
         raise GameError(500, "generation_failed", "scene clip job has no prompt")
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn)
+        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
         llm_cfg = settings_store.effective_llm_settings(conn)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
@@ -2510,7 +2545,7 @@ def _execute_turnaround(job: dict, transport: Any) -> dict:
     → ficha e folha 2×2 montadas em grade fixa → quadro do Wan e giro de
     reserva. Publica tudo ou não publica nada."""
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn)
+        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
         llm_cfg = settings_store.effective_llm_settings(conn)
         card_id = str(job.get("ref_id") or "")
         card = db.get_card(conn, job["adventure_id"], card_id)
@@ -2784,7 +2819,7 @@ def _execute_turnaround_clip(job: dict, transport: Any) -> dict:
     if card is None or str(saved.get("split_image_id") or "") != split_id:
         return {"card_id": card_id, "clip": None, "stale": True}
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn)
+        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
                         "image generation is disabled (settings.image.enabled)")
@@ -2879,6 +2914,7 @@ _EXECUTORS: dict[str, Callable[[dict, Any], dict]] = {
     "see_image": _execute_see,
     "npc_day_tick": _execute_day_tick,
     "location_image": _execute_location_image,
+    "item_image": _execute_item_image,
     "scene_clip": _execute_scene_clip,
     "character_turnaround": _execute_turnaround,
     "turnaround_clip": _execute_turnaround_clip,
@@ -3017,7 +3053,7 @@ def _timeout_seconds(value: Any, default: float) -> float:
 
 def _deadline_seconds(job_type: str, img_cfg: dict, llm_cfg: dict) -> float | None:
     """Duração do prazo. A âncora é o mais recente entre started_at e heartbeat."""
-    if job_type in _IMAGE_JOB_TYPES:
+    if job_type in _IMAGE_JOB_TYPES or job_type == "item_image":
         timeout = _timeout_seconds(img_cfg.get("timeout_seconds"), 300.0)
         return max(360.0, timeout + 60.0)
     if job_type in ("scene_clip", "turnaround_clip"):

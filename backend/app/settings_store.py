@@ -80,6 +80,10 @@ OVERRIDE_KEYS = (
     "voice_runtime.stt", "voice_runtime.key", "voice_runtime.colab_url",
     "voice_runtime.colab_models",
     "runtime.local_identity.comfyui",
+    # qualidade do jogo: memória, relevância da imagem, itens
+    "game.memory_depth", "game.image_relevance", "game.item_tiers", "game.item_artwork",
+    # modelo por função (Narrador / Personagens / Estado / Memória)
+    "llm.role_groups",
 )
 
 _RUNTIME_MODES = ("local", "hybrid", "colab")
@@ -337,6 +341,66 @@ def _normalize_role_overrides(raw: Any) -> dict:
     return out
 
 
+# Funções do jogo que podem ter modelo próprio, e os papéis internos de cada uma.
+ROLE_GROUPS = {
+    "story": ("narrative", "choices"),
+    "character": ("chronicle", "turn_gate"),
+    "state": ("sim_intent", "turn_check"),
+    "memory": ("summary",),
+}
+
+
+def role_groups(conn: sqlite3.Connection) -> dict:
+    """{função: {base_url, model_alias, api_key}} salvo na tela. Vazio = modelo principal."""
+    raw = _get_override(conn, "llm.role_groups")
+    out: dict = {}
+    for group in ROLE_GROUPS:
+        spec = raw.get(group) if isinstance(raw, dict) and isinstance(raw.get(group), dict) else {}
+        item = {key: str(spec.get(key) or "").strip() for key in ("base_url", "model_alias")}
+        item["api_key"] = _usable_secret(spec.get("api_key")) or ""
+        out[group] = item
+    return out
+
+
+def apply_role_groups(conn: sqlite3.Connection, update: dict) -> dict:
+    """Grava as funções enviadas. `api_key` ausente ou mascarada mantém a salva; "" apaga."""
+    current = role_groups(conn)
+    for group, spec in (update or {}).items():
+        if group not in ROLE_GROUPS or not isinstance(spec, dict):
+            raise ValueError(f"unknown role group: {group}")
+        item = current[group]
+        for key in ("base_url", "model_alias"):
+            if spec.get(key) is not None:
+                text = str(spec[key]).strip()
+                if len(text) > 300 or not text.isascii() or not (text.isprintable() or not text):
+                    raise ValueError(f"{key} must be plain text of up to 300 characters")
+                item[key] = text
+        if item["base_url"] and not item["base_url"].startswith(("http://", "https://")):
+            raise ValueError("base_url must start with http:// or https://")
+        key = spec.get("api_key")
+        if key == "":
+            item["api_key"] = ""
+        elif _usable_secret(key):
+            item["api_key"] = key
+        if not item["base_url"]:
+            # Sem endereço próprio a função usa o servidor principal: a chave não se aplica.
+            item["api_key"] = ""
+    _set_override(conn, "llm.role_groups", current)
+    return current
+
+
+def _group_overrides(conn: sqlite3.Connection) -> dict:
+    """`role_overrides` que as funções salvas na tela geram."""
+    out: dict = {}
+    for group, spec in role_groups(conn).items():
+        item = {key: value for key, value in spec.items() if value}
+        if not (item.get("base_url") or item.get("model_alias")):
+            continue
+        for role in ROLE_GROUPS[group]:
+            out[role] = dict(item)
+    return out
+
+
 def effective_llm_settings(conn: sqlite3.Connection) -> dict:
     """Config efetiva do servidor LLM (arquivo + overrides + env/.env).
 
@@ -393,6 +457,13 @@ def effective_llm_settings(conn: sqlite3.Connection) -> dict:
     effective["role_timeouts"] = dict(scheduler.get("timeouts", {}) or {})
     effective["aux_cache_prompt"] = bool(scheduler.get("aux_cache_prompt", False))
     effective["scheduler"] = _scheduler_settings(scheduler)
+    # O que foi escolhido na tela vale mais que o arquivo; o slot fixado no
+    # arquivo só continua valendo se o servidor for o mesmo.
+    for role, spec in _group_overrides(conn).items():
+        kept = effective["scheduler"]["role_overrides"].get(role) or {}
+        if "slot" in kept and not spec.get("base_url"):
+            spec["slot"] = kept["slot"]
+        effective["scheduler"]["role_overrides"][role] = spec
     return effective
 
 
@@ -532,6 +603,7 @@ def effective_image_settings(conn: sqlite3.Connection) -> dict:
             if isinstance(item, dict)
         ],
         "prompt_builder": dict(prompt_builder),
+        "relevance": game_settings(conn)["image_relevance"],
     }
     if local_identity is None and colab_serving(conn, "comfyui"):
         hardware = _get_override(conn, "runtime.registration.hardware")
@@ -1552,6 +1624,66 @@ def _redact_values(value: Any, secrets: set[str]) -> Any:
     return value
 
 
+# ------------------------------------------------------- qualidade do jogo
+# Quanto do contexto vai para memórias, resumo e cartas. A janela recente
+# absorve a diferença (context_builder.recent_window_budget).
+MEMORY_DEPTHS = {"standard": 1.0, "enhanced": 1.75, "max": 2.5}
+IMAGE_RELEVANCE = ("standard", "high", "max")
+_DEPTH_BUDGETS = ("memory_bank", "story_summary", "story_cards")
+# Memória mais funda não pode comer mais que isto do contexto.
+_DEPTH_SHARE = 0.4
+GAME_PRESETS = {
+    "efficient": {"memory_depth": "standard", "image_relevance": "standard",
+                  "item_tiers": False, "item_artwork": False},
+    "balanced": {"memory_depth": "enhanced", "image_relevance": "high",
+                 "item_tiers": True, "item_artwork": False},
+    "advanced": {"memory_depth": "max", "image_relevance": "max",
+                 "item_tiers": True, "item_artwork": True},
+}
+
+
+def game_settings(conn: sqlite3.Connection) -> dict:
+    """Memória, relevância da imagem e itens. O padrão é o mais leve."""
+    depth = _get_override(conn, "game.memory_depth")
+    relevance = _get_override(conn, "game.image_relevance")
+    out = {
+        "memory_depth": depth if depth in MEMORY_DEPTHS else "standard",
+        "image_relevance": relevance if relevance in IMAGE_RELEVANCE else "standard",
+        "item_tiers": _get_override(conn, "game.item_tiers") is True,
+        "item_artwork": _get_override(conn, "game.item_artwork") is True,
+    }
+    out["preset"] = next((name for name, values in GAME_PRESETS.items() if values == out), "custom")
+    return out
+
+
+def apply_game_update(conn: sqlite3.Connection, update: dict) -> dict:
+    """Grava um preset inteiro ou campos avulsos. Devolve o estado novo."""
+    values = dict(GAME_PRESETS.get(update.get("preset") or "", {}))
+    for key in ("memory_depth", "image_relevance", "item_tiers", "item_artwork"):
+        if update.get(key) is not None:
+            values[key] = update[key]
+    if values.get("memory_depth") is not None and values["memory_depth"] not in MEMORY_DEPTHS:
+        raise ValueError("memory_depth must be standard, enhanced or max")
+    if values.get("image_relevance") is not None and values["image_relevance"] not in IMAGE_RELEVANCE:
+        raise ValueError("image_relevance must be standard, high or max")
+    for key, value in values.items():
+        _set_override(conn, "game." + key, bool(value) if key.startswith("item_") else value)
+    return game_settings(conn)
+
+
+def _deepen(budgets: dict, memory_bank: dict, depth: str, context_size: int) -> None:
+    """Aplica a profundidade de memória aos tetos, no lugar."""
+    factor = MEMORY_DEPTHS.get(depth, 1.0)
+    base = sum(int(budgets.get(key, 0) or 0) for key in _DEPTH_BUDGETS)
+    if factor <= 1.0 or base <= 0:
+        return
+    factor = max(1.0, min(factor, context_size * _DEPTH_SHARE / base))
+    for key in _DEPTH_BUDGETS:
+        if budgets.get(key):
+            budgets[key] = int(int(budgets[key]) * factor)
+    memory_bank["top_k"] = int(int(memory_bank.get("top_k", 12)) * factor)
+
+
 # ---------------------------------------------------- config p/ game engine
 def runtime_config(conn: sqlite3.Connection) -> dict:
     """Tudo que o context_builder/game_engine precisam (budgets, sampler, stops)."""
@@ -1571,13 +1703,18 @@ def runtime_config(conn: sqlite3.Connection) -> dict:
     sampler["dry_penalty_last_n"] = llm["dry_penalty_last_n"]
     sampler["retry_temperature_step"] = llm["retry_temperature_step"]
     sampler["max_retry_temperature"] = llm["max_retry_temperature"]
+    budgets = dict(cfg.get("context", {}).get("budgets", {}))
+    memory_bank = dict(cfg.get("memory_bank", {}))
+    game = game_settings(conn)
+    _deepen(budgets, memory_bank, game["memory_depth"], int(llm["context_size"]))
     return {
         "context_size": llm["context_size"],
-        "budgets": dict(cfg.get("context", {}).get("budgets", {})),
+        "budgets": budgets,
         "dynamic_scaling": dict(cfg.get("context", {}).get("dynamic_scaling", {})),
         "stop_sequences": list(cfg.get("stop_sequences", ["\n> You", "\n> you"])),
         "sampler": sampler,
-        "memory_bank": dict(cfg.get("memory_bank", {})),
+        "memory_bank": memory_bank,
+        "game": game,
         "embeddings": effective_embeddings_settings(conn),
         "story_cards": dict(cfg.get("story_cards", {})),
         "llm": llm,

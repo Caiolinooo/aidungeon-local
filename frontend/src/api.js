@@ -181,6 +181,8 @@ export const api = {
     request(`/adventures/${id}/sim/life/catchup`, { method: 'POST', body: { minutes, key: 'manual' } }),
   simPutActor: (id, body) =>
     request(`/adventures/${id}/sim/actor`, { method: 'PUT', body }),
+  simEnrichItems: (id) =>
+    request(`/adventures/${id}/sim/items/enrich`, { method: 'POST', body: {} }),
   simRoll: (id, expr, mode = '') =>
     request(`/adventures/${id}/sim/roll`, { method: 'POST', body: { expr, mode } }),
   simAction: (id, body) =>
