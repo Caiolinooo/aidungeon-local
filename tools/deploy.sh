@@ -83,9 +83,10 @@ fi
 
 [[ -d "$APP/backend" && -f "$APP/data/aidungeon.db" ]] || die "$APP não parece um app instalado"
 
+LLM_HEALTH=required
 smoke() {
     "$PY" "$CHECKOUT/tools/smoke_check.py" --base "http://127.0.0.1:$PORT" \
-        --env-file "$ENV_FILE" --db "$APP/data/aidungeon.db"
+        --env-file "$ENV_FILE" --db "$APP/data/aidungeon.db" --llm-health "$LLM_HEALTH"
 }
 
 backup() {
@@ -140,6 +141,17 @@ if [[ -n "$ROLLBACK" ]]; then
     smoke || die "smoke falhou depois do rollback (estado anterior em $SAFETY)"
     echo "rollback de $TARGET para $ROLLBACK ok"
     exit 0
+fi
+
+# Narrador que já não estava ok antes do deploy (API externa fora, modelo que o
+# provedor não lista) não reprova o deploy: em 03/12/2026 o dono trocou o
+# narrador por um modelo de API que responde mas não aparece em /models, e o
+# deploy de uma correção de tela voltou atrás sozinho. Estava ok: precisa
+# continuar ok.
+if ! "$PY" "$CHECKOUT/tools/smoke_check.py" --base "http://127.0.0.1:$PORT" \
+        --env-file "$ENV_FILE" --wait-s 5 >/dev/null 2>&1; then
+    LLM_HEALTH=report
+    echo "aviso: o narrador já não estava ok antes do deploy; o smoke confere o resto"
 fi
 
 COMMIT="$(git -C "$CHECKOUT" rev-parse HEAD)"

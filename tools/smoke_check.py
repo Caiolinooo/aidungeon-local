@@ -64,7 +64,10 @@ def wait_up(base: str, wait_s: float) -> bool:
         time.sleep(1)
 
 
-def check_api(base: str, token: str) -> bool:
+def check_api(base: str, token: str, llm_required: bool = True) -> bool:
+    """`llm_required=False`: o narrador já estava fora antes do deploy (API
+    externa caída, modelo que o provedor não lista). Mostra o estado e confere
+    só que a rota responde; o deploy não tem como consertar isso."""
     status, _ = get(f"{base}/api/adventures", token)
     print(f"  GET /api/adventures: HTTP {status}")
     if status != 200:
@@ -81,6 +84,8 @@ def check_api(base: str, token: str) -> bool:
     print(f"  GET /api/health/llm: HTTP {status} status={health.get('status')} "
           f"modelo={health.get('model_discovered')} slots={slots} breaker={breaker.get('state')}"
           + (f" ({health.get('details')})" if health.get("details") else ""))
+    if not llm_required:
+        return status == 200
     return (status == 200 and health.get("status") == "ok"
             and health.get("model_loaded") is True)
 
@@ -130,6 +135,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--env-file", default="/home/caio/aidungeon/.env")
     p.add_argument("--wait-s", type=float, default=60.0, help="espera o serviço subir")
     p.add_argument("--db", help="banco da instância (lido só para leitura)")
+    p.add_argument("--llm-health", choices=("required", "report"), default="required",
+                   help="report: mostra a saúde do narrador sem reprovar por ela")
     p.add_argument("--player-idle-min", type=float,
                    help="só confere se o jogador está parado há esses minutos")
     p.add_argument("--idle-db", help="banco do app principal, para --player-idle-min")
@@ -156,7 +163,8 @@ def main() -> int:
         return EXIT_USAGE
     base = args.base.rstrip("/")
     print(f"smoke {base}")
-    ok = wait_up(base, args.wait_s) and check_api(base, mint_token(user, secret, ttl_s=600))
+    ok = wait_up(base, args.wait_s) and check_api(
+        base, mint_token(user, secret, ttl_s=600), llm_required=args.llm_health == "required")
     if args.db:
         ok = check_db(args.db) and ok
     print("  OK" if ok else "  FALHOU")

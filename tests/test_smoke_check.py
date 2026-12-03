@@ -37,6 +37,18 @@ def test_smoke_accepts_only_healthy_loaded_llm(monkeypatch):
     assert smoke_check.check_api("http://app.local", "token") is True
 
 
+def test_smoke_reports_without_failing_when_the_llm_was_already_down(monkeypatch):
+    """Deploy com o narrador já fora: a saúde é mostrada, a rota precisa responder."""
+    health = {"status": "degraded", "model_loaded": True, "details": "alias não consta em /models"}
+    replies = iter([(200, b"[]"), (200, json.dumps(health).encode())])
+    monkeypatch.setattr(smoke_check, "get", lambda *args, **kwargs: next(replies))
+    assert smoke_check.check_api("http://app.local", "token", llm_required=False) is True
+
+    replies = iter([(200, b"[]"), (500, b"")])
+    monkeypatch.setattr(smoke_check, "get", lambda *args, **kwargs: next(replies))
+    assert smoke_check.check_api("http://app.local", "token", llm_required=False) is False
+
+
 def test_smoke_db_accepts_expected_migrations_and_integrity(tmp_db):
     assert smoke_check.check_db(str(tmp_db)) is True
 
