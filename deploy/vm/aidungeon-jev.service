@@ -1,0 +1,15 @@
+[Unit]
+Description=AI Dungeon local JevStyle NPC decisions
+
+[Service]
+WorkingDirectory=%h/.local/share/aidungeon-jev
+ExecStart=%h/.local/share/aidungeon-jev/venv/bin/uvicorn jev_service:app --uds %t/aidungeon-jev/model.sock --no-access-log
+RuntimeDirectory=aidungeon-jev
+RuntimeDirectoryMode=0700
+Environment=CUDA_VISIBLE_DEVICES=-1
+Environment=OPENBLAS_NUM_THREADS=1
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

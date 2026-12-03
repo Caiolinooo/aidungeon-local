@@ -25,14 +25,14 @@ import logging
 import re
 from typing import Any
 
-from app import body_state, db, llm_client, npc_assets, npc_bonds, npc_life
+from app import body_state, db, jev, llm_client, npc_assets, npc_bonds, npc_life
 from app.voice_emotion import (
     EMOTIONS, canonical_emotion, emotion_is_negated, emotions_for_subjects,
 )
 
 log = logging.getLogger("aidungeon.npc_gate")
 
-DECISIONS = ("allow", "partial", "refuse", "own_beat")
+DECISIONS = jev.REACTIONS
 ALIGNMENTS = ("aliado", "neutro", "desconfiado", "oposto")
 
 _SYSTEM = """You are the impartial GM/adjudicator of a persistent roleplaying game.
@@ -399,11 +399,15 @@ def _neutral_decision(payload: dict) -> dict:
 def _call(llm_cfg: dict, payload: dict, transport, *, max_tokens: int = GATE_MAX_TOKENS,
           cancel=None) -> dict | None:
     started = time.monotonic()
+    selected = payload.get("jev_decision")
+    system = _SYSTEM
+    if selected:
+        system += f"\nThe NPC reaction for this beat is {selected}. Express this result in the outcome, reactions and cue."
     try:
         raw = llm_client.chat_completion(
             llm_client.role_config(llm_cfg, "turn_gate"),
             [
-                {"role": "system", "content": _SYSTEM},
+                {"role": "system", "content": system},
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
             ],
             role="turn_gate",
@@ -417,7 +421,7 @@ def _call(llm_cfg: dict, payload: dict, transport, *, max_tokens: int = GATE_MAX
                     "type": "object", "additionalProperties": False,
                     "required": ["decision", "outcome", "cue", "reactions", "initiative", "relation_updates"],
                     "properties": {
-                        "decision": {"type": "string", "enum": list(DECISIONS)},
+                        "decision": {"type": "string", "enum": [selected] if selected else list(DECISIONS)},
                         "outcome": {"type": "string"},
                         "cue": {"type": "string"},
                         "reactions": {"type": "array", "maxItems": _MAX_REACTIONS, "items": {
@@ -588,8 +592,14 @@ def decide(adventure_id: str, text: str, llm_cfg: dict, transport, user: str = "
         return _neutral_decision(payload)
     if isinstance(world_check, dict):
         payload["world_check"] = world_check
+    judgment = jev.reaction(payload) if not (cancel and cancel.is_set()) else None
+    if judgment:
+        payload["jev_decision"] = judgment["decision"]
     data = _call(llm_cfg or {}, payload, transport, cancel=cancel)
-    return _normalize_payload(data, payload)
+    result = _normalize_payload(data, payload)
+    if judgment and result and data.get("decision") == judgment["decision"]:
+        result["decision_model"] = judgment["model"]
+    return result
 
 
 def own_beat(adventure_id: str, llm_cfg: dict | None = None, transport=None,

@@ -761,6 +761,8 @@ def _public_adjudication(adjudication: dict | None,
         "reactions": reactions,
         "initiative": initiative,
     }
+    if adjudication.get("decision_model"):
+        public["decision_model"] = adjudication["decision_model"]
     if include_changes:
         public["relation_changes"] = _public_relation_changes(relation_changes)
     return public

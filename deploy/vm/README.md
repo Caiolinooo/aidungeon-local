@@ -819,3 +819,16 @@ Medido com o llama-server carregado (~14424 MiB) e o alocador
 `expandable_segments:True`: 512² em 1 passo, HTTP 200, pico do A1111 5286 MiB
 (304 MiB livres na placa); 1344×768 em 4 passos, HTTP 200, pico 5568 MiB
 (21 MiB livres). Em idle o A1111 fica em ~300 MiB e a placa tem ~5286 MiB livres.
+
+### Decisões de NPC com JevStyle
+
+Na VM Linux, rode `bash deploy/vm/install_jev.sh` com o usuário do backend.
+O instalador usa o checkout de llama.cpp em `~/llama.cpp-upstream` ou no caminho
+passado como primeiro argumento. O serviço de usuário `aidungeon-jev` carrega
+o GGUF Q4_K_M em CPU. O jogo consulta o modelo quando a ação cita o único NPC
+presente e a checagem do mundo não tem impedimentos. Respostas abaixo de 0,65,
+serviço ocupado ou indisponível seguem para o adjudicador habitual.
+
+A API do turno informa `adjudication.decision_model` quando aplica a decisão.
+Para desativar apenas em uma instância do backend, configure
+`AIDUNGEON_JEV_SOCKET=` no ambiente do processo e reinicie essa instância.
