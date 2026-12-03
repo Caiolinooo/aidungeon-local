@@ -888,6 +888,38 @@ def capture_current_as_profile(
     return masked
 
 
+def key_for_new_llm_address(conn: sqlite3.Connection, update: dict[str, Any]) -> tuple[str | None, str] | None:
+    """Endereço novo sem chave nova: a chave salva era do servidor antigo.
+
+    Em produção (2026-12-03) o formulário trocou a OpenAI pela Nous e a chave
+    da OpenAI continuou indo, agora para a Nous: 401 em todo turno, e a chave
+    de um provedor entregue a outro. Devolve (perfil salvo desse endereço,
+    chave dele); (None, "") quando nenhum perfil é desse endereço, e a chave
+    antiga sai; ou None quando não há o que trocar.
+    """
+    new_url = str(update.get("base_url") or "").strip()
+    typed = update.get("api_key")
+    if not new_url or typed == "" or settings_store._usable_secret(typed) is not None:
+        return None  # endereço igual, chave apagada de propósito ou chave nova junto
+    stored = settings_store._get_override(conn, "llm.base_url")
+    if stored is None:
+        stored = settings_store.effective_llm_settings(conn).get("base_url")
+    host = _url_host(new_url)
+    if not host or host == _url_host(stored):
+        return None
+    for profile in _load_raw_profiles(conn):
+        key = effective_profile_key(profile, "llm")
+        if key and _url_host(effective_profile_url(profile, "llm")) == host:
+            return profile["id"], key
+    return None, ""
+
+
+def mark_active(conn: sqlite3.Connection, kind: str, profile_id: str) -> None:
+    active = _load_active_map(conn)
+    active[kind] = profile_id
+    _save_active_map(conn, active)
+
+
 def sync_active_profile_from_settings(
     conn: sqlite3.Connection,
     kind: str,

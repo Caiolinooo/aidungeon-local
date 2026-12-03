@@ -213,6 +213,41 @@ def test_tab_save_syncs_model_to_active_profile_and_unlinks_on_host_change(clien
     assert profs2["profiles"][0]["llm"]["model_alias"] == "gpt-4.1-mini"
 
 
+def test_a_new_address_never_keeps_the_key_of_the_old_server(client):
+    """Produção, 2026-12-03: a aba trocou a OpenAI pela Nous, a chave da OpenAI
+    ficou e passou a ir para a Nous (401 em todo turno)."""
+    ids = {}
+    for name, url, key in (("OpenAI", "https://api.openai.com/v1", "sk-openai-old-1111"),
+                           ("Nous", "https://inference-api.nousresearch.com/v1", "sk-nous-own-2222")):
+        ids[name] = client.post("/api/settings/profiles", json={
+            "name": name, "base_url": url, "api_key": key, "capabilities": ["llm"],
+            "llm": {"model_alias": "m"}}).json()["profile"]["id"]
+    client.post(f"/api/settings/profiles/{ids['OpenAI']}/activate", json={"kinds": ["llm"]})
+
+    def key_and_active():
+        with db.session() as conn:
+            return (settings_store.effective_llm_settings(conn)["api_key"],
+                    provider_profiles.list_profiles(conn)["active"]["llm"])
+
+    # Endereço de um perfil salvo, com a chave mascarada que a tela reenvia.
+    put = client.put("/api/settings/llm", json={
+        "base_url": "https://inference-api.nousresearch.com/v1", "api_key": "sk-…1111",
+        "model_alias": "deepseek"})
+    assert put.status_code == 200, put.text
+    assert key_and_active() == ("sk-nous-own-2222", ids["Nous"])
+
+    # Endereço que nenhum perfil conhece: a chave antiga sai, não vai para lá.
+    client.put("/api/settings/llm", json={"base_url": "https://api.deepseek.com/v1"})
+    key, active = key_and_active()
+    assert key not in ("sk-nous-own-2222", "sk-openai-old-1111") and active is None
+
+    # Chave digitada junto com o endereço vale; mesmo servidor mantém a chave.
+    client.put("/api/settings/llm", json={"base_url": "https://api.x.test/v1", "api_key": "sk-typed-3333"})
+    assert key_and_active()[0] == "sk-typed-3333"
+    client.put("/api/settings/llm", json={"base_url": "https://api.x.test/v2", "model_alias": "other"})
+    assert key_and_active()[0] == "sk-typed-3333"
+
+
 def test_discover_reuses_saved_profile_key_without_leaking_to_other_hosts(client):
     or_key = "sk-or-discover-5555"
     r = client.post("/api/settings/profiles", json={

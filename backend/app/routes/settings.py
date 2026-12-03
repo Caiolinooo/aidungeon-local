@@ -293,8 +293,15 @@ def put_llm_settings(body: LlmSettingsUpdate,
                      transport: Any = Depends(get_http_transport)) -> dict:
     update = body.model_dump(exclude_unset=True)
     with db.session() as conn:
+        # Endereço de outro servidor sem chave nova: a chave do servidor
+        # antigo não vai junto. Entra a do perfil salvo desse endereço, ou nenhuma.
+        moved = provider_profiles.key_for_new_llm_address(conn, update)
+        if moved is not None:
+            update["api_key"] = moved[1]
         changed = settings_store.apply_llm_update(conn, update)
         provider_profiles.sync_active_profile_from_settings(conn, "llm", update)
+        if moved and moved[0]:
+            provider_profiles.mark_active(conn, "llm", moved[0])
         # api_key (e qualquer outro campo) também: a sonda de slots fica
         # cacheada por base_url, então um 0 de falha sobreviveria ao PUT.
         llm_client.invalidate_discovery_cache()
