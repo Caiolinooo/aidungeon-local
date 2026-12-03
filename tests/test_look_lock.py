@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 from pathlib import Path
 
 import httpx
@@ -506,24 +507,66 @@ def test_masked_faces_keep_the_mask_and_drop_invented_features():
         "no glasses; face: bone-white skull mask")
 
 
-def test_backdrop_worker_reads_the_looks_its_cast_is_missing(tmp_db, monkeypatch):
-    """O prompt do fundo nasce sem LLM; quem pinta lê o look que falta para o
-    próximo fundo (produção, depois da v8: Caio sem linha e sem barba)."""
+def _looks_done() -> None:
+    thread = jobs._look_thread
+    if thread:
+        thread.join(5)
+        assert not thread.is_alive()
+
+
+def test_backdrop_does_not_wait_for_the_looks_its_cast_is_missing(tmp_db, tmp_path, monkeypatch):
+    """Em produção um fundo de 9 s levou mais de 3 min lendo o look de dois
+    personagens dentro da fila de imagens. A leitura vai para outra thread."""
     adv = make_adventure()
+    card = _photo_card(adv["id"], tmp_path, monkeypatch, (10, 10, 10))
     with db.session() as conn:
-        card = db.insert_card(conn, adv["id"], title="Bruno", type="character", entry="")
+        plain = db.insert_card(conn, adv["id"], title="Sem foto", type="character", entry="")
+    monkeypatch.setattr(jobs, "_LOOK_POLL_S", 0)
+    release = threading.Event()
     seen: list[list[str]] = []
-    monkeypatch.setattr(look_lock, "ensure_many",
-                        lambda adventure_id, cards, **kwargs: seen.append(
-                            [item["id"] for item in cards]) or cards)
+
+    def slow(adventure_id, cards, **kwargs):
+        release.wait(5)
+        seen.append([item["id"] for item in cards])
+        return cards
+
+    monkeypatch.setattr(look_lock, "ensure_many", slow)
     job = {"id": "j1", "adventure_id": adv["id"],
-           "payload": {"cast_card_ids": [card["id"], "gone"]}}
-    jobs._read_missing_looks(job, None, {})
-    assert seen == [[card["id"]]]
+           "payload": {"cast_card_ids": [card["id"], plain["id"], "gone"]}}
+    jobs._read_missing_looks(job, None, {})     # volta na hora, com a leitura parada
+    jobs._read_missing_looks(job, None, {})     # o mesmo card não entra duas vezes
+    assert seen == [] and jobs._look_queued == {card["id"]} and len(jobs._look_queue) <= 1
+    release.set()
+    _looks_done()
+    assert seen == [[card["id"]]]               # só quem tem referência e não tem look
     jobs._read_missing_looks({"id": "j2", "adventure_id": adv["id"], "payload": {}}, None, {})
+    _looks_done()
     assert len(seen) == 1                       # fundo sem elenco não lê nada
 
     def broken(*args, **kwargs):
         raise RuntimeError("vision offline")
     monkeypatch.setattr(look_lock, "ensure_many", broken)
     jobs._read_missing_looks(job, None, {})     # leitura quebrada não derruba o fundo
+    _looks_done()
+    assert jobs._look_queued == set()
+
+
+def test_background_look_reading_waits_for_the_turn_to_end(tmp_db, tmp_path, monkeypatch):
+    adv = make_adventure()
+    card = _photo_card(adv["id"], tmp_path, monkeypatch, (10, 10, 10))
+    monkeypatch.setattr(jobs, "_LOOK_POLL_S", 0)
+    order: list[str] = []
+    narrating = iter([True, True, False])
+
+    def active():
+        busy = next(narrating, False)
+        order.append("turno" if busy else "livre")
+        return busy
+
+    monkeypatch.setattr(jobs.game_engine, "is_any_generation_active", active)
+    monkeypatch.setattr(look_lock, "ensure_many",
+                        lambda adventure_id, cards, **kwargs: order.append("leitura") or cards)
+    jobs._read_missing_looks({"id": "j1", "adventure_id": adv["id"],
+                              "payload": {"cast_card_ids": [card["id"]]}}, None, {})
+    _looks_done()
+    assert order == ["turno", "turno", "livre", "leitura"]

@@ -1670,25 +1670,74 @@ def backdrop_cache_key(img_cfg: dict, prompt: str, *, include_people: bool,
     )
 
 
+# Leitura de look em segundo plano. Dentro do job do fundo ela segurava a
+# fila de imagens: em produção (2026-12-03) um fundo de 9 s levou 3 min 17 s
+# esperando o look de dois personagens, com dois retratos parados atrás dele.
+_look_guard = threading.Lock()
+_look_queue: deque[tuple[str, str, Any, dict]] = deque()
+_look_queued: set[str] = set()
+_look_thread: threading.Thread | None = None
+_look_running = False
+_LOOK_TURN_WAIT_S = 30.0
+_LOOK_POLL_S = 0.5
+
+
 def _read_missing_looks(job: dict, transport: Any, llm_cfg: dict) -> None:
-    """Lê o look de quem está no fundo e ainda não tem um.
+    """Agenda a leitura do look de quem está no fundo e ainda não tem um.
 
     O prompt do fundo nasce no pedido da cena, que não chama o LLM. Depois de
     uma versão nova do leitor ninguém tem look, e o fundo de produção saiu
-    sem a linha do Caio (sem barba, com os dentes do ladrão). Este fundo
-    ainda usa o prompt antigo; a leitura fica gravada e o próximo pedido da
-    cena já monta o prompt com os traços de cada um.
+    sem a linha do Caio (sem barba, com os dentes do ladrão). Este fundo usa
+    o prompt que já tem e não espera: a leitura roda em outra thread, fica
+    gravada, e o próximo pedido da cena monta o prompt com os traços de cada um.
     """
+    global _look_thread, _look_running
     ids = [str(item) for item in (job.get("payload") or {}).get("cast_card_ids") or []]
     if not ids:
         return
     try:
         with db.session() as conn:
             cards = [db.get_card(conn, job["adventure_id"], card_id) for card_id in ids]
-        look_lock.ensure_many(job["adventure_id"], [card for card in cards if card],
-                              transport=transport, llm_cfg=llm_cfg)
+        pending = look_lock.needs_reading([card for card in cards if card])
+        with _look_guard:
+            for card in pending:
+                if card["id"] not in _look_queued:
+                    _look_queued.add(card["id"])
+                    _look_queue.append((job["adventure_id"], card["id"], transport, llm_cfg))
+            if not _look_queue or _look_running:
+                return
+            _look_running = True
+            _look_thread = threading.Thread(target=_look_worker, name="look-read", daemon=True)
+            _look_thread.start()
     except Exception as exc:  # leitura é melhoria: nunca derruba o fundo
         log.warning("job %s: look do elenco indisponível: %s", job["id"], type(exc).__name__)
+
+
+def _look_worker() -> None:
+    global _look_running
+    while True:
+        with _look_guard:
+            if not _look_queue:
+                # Sob a trava: quem agendar depois já abre outra thread.
+                _look_running = False
+                return
+            adventure_id, card_id, transport, llm_cfg = _look_queue.popleft()
+        try:
+            # A leitura de imagem ocupa o narrador: espera o turno acabar para
+            # não estourar o prazo do juiz ("adjudicador indisponível").
+            waited = 0.0
+            while game_engine.is_any_generation_active() and waited < _LOOK_TURN_WAIT_S:
+                time.sleep(_LOOK_POLL_S)
+                waited += _LOOK_POLL_S
+            with db.session() as conn:
+                card = db.get_card(conn, adventure_id, card_id)
+            if card:
+                look_lock.ensure_many(adventure_id, [card], transport=transport, llm_cfg=llm_cfg)
+        except Exception as exc:
+            log.warning("look: card %s sem leitura em segundo plano: %s", card_id, type(exc).__name__)
+        finally:
+            with _look_guard:
+                _look_queued.discard(card_id)
 
 
 def _execute_backdrop(job: dict, transport: Any) -> dict:

@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import re
+import threading
 import time
 from io import BytesIO
 from typing import Any
@@ -30,6 +31,7 @@ log = logging.getLogger("aidungeon.look_lock")
 # cada See: espera uma hora por card.
 _FAILURE_PAUSE_S = 3600.0
 _failures: dict[str, float] = {}
+_reading = threading.Lock()
 
 # v2: "dark brown with reddish highlights" virava cabelo vinho no Flux, e
 # "black graphic t-shirt" ganhava estampa inventada. Cor dominante simples,
@@ -740,25 +742,34 @@ def visible_clothing(look: dict | None) -> dict[str, str]:
     return found
 
 
+def needs_reading(cards: list[dict]) -> list[dict]:
+    """Personagens com referência e ainda sem look (fora os que acabaram de falhar)."""
+    now = time.monotonic()
+    return [card for card in cards
+            if card.get("type") == "character" and current(card) is None
+            and now - _failures.get(str(card.get("id")), -_FAILURE_PAUSE_S) >= _FAILURE_PAUSE_S
+            and not likeness.is_minor(card)
+            and (likeness.visual_reference_images(card)[:1]
+                 or likeness.reference_bytes(card)
+                 or card.get("portrait_anchor_id") or card.get("portrait_image_id"))]
+
+
 def ensure_many(adventure_id: str, cards: list[dict], *, transport=None,
                 llm_cfg: dict | None = None, limit: int = 6) -> list[dict]:
     """Lê o look de quem tem referência e ainda não tem look; devolve os cards
     atualizados. Teto por chamada: elenco grande não trava o See."""
-    now = time.monotonic()
-    pending = [card for card in cards
-               if card.get("type") == "character" and current(card) is None
-               and now - _failures.get(str(card.get("id")), -_FAILURE_PAUSE_S) >= _FAILURE_PAUSE_S
-               and not likeness.is_minor(card)
-               and (likeness.visual_reference_images(card)[:1]
-                    or likeness.reference_bytes(card)
-                    or card.get("portrait_anchor_id") or card.get("portrait_image_id"))]
+    pending = needs_reading(cards)
     if not pending:
         return cards
     updated: dict[str, dict] = {}
     for card in pending[:limit]:
         try:
-            with db.session() as conn:
-                if ensure(conn, card, transport=transport, llm_cfg=llm_cfg):
+            # Uma leitura por vez: o See e a leitura em segundo plano do fundo
+            # podem pedir o mesmo card. Quem chega depois acha o look gravado
+            # (`ensure` confere a base) e não chama o modelo de novo.
+            with _reading, db.session() as conn:
+                fresh = db.get_card(conn, adventure_id, card["id"]) or card
+                if ensure(conn, fresh, transport=transport, llm_cfg=llm_cfg):
                     fresh = db.get_card(conn, adventure_id, card["id"])
                     if fresh:
                         updated[card["id"]] = fresh
