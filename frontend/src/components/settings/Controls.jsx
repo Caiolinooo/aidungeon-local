@@ -1,12 +1,18 @@
-import { cloneElement, useId, useState } from 'react'
+import { Children, cloneElement, isValidElement, useId, useState } from 'react'
 import { api } from '../../api.js'
 
+// O rótulo aponta para o primeiro filho; o que vier depois (uma dica, um
+// seletor extra) entra como está. Com `cloneElement(children)` direto, um
+// segundo filho derrubava a tela inteira: foi assim que a aba Voz e fala
+// ficou em branco de 30/11 a 03/12/2026.
 export function SettingField({ label, children, className = '', labelClassName = '' }) {
   const id = useId()
+  const [first, ...rest] = Children.toArray(children)
   return (
     <div className={className}>
       <label htmlFor={id} className={labelClassName}>{label}</label>
-      {cloneElement(children, { id })}
+      {isValidElement(first) ? cloneElement(first, { id }) : first}
+      {rest}
     </div>
   )
 }

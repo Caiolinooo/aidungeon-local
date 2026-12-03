@@ -83,7 +83,7 @@ OVERRIDE_KEYS = (
     # qualidade do jogo: memória, relevância da imagem, itens
     "game.memory_depth", "game.image_relevance", "game.item_tiers", "game.item_artwork",
     # modelo por função (Narrador / Personagens / Estado / Memória)
-    "llm.role_groups",
+    "llm.role_groups", "npc.jev",
 )
 
 _RUNTIME_MODES = ("local", "hybrid", "colab")
@@ -351,12 +351,17 @@ ROLE_GROUPS = {
 
 
 def role_groups(conn: sqlite3.Connection) -> dict:
-    """{função: {base_url, model_alias, api_key}} salvo na tela. Vazio = modelo principal."""
+    """{função: {profile_id, base_url, model_alias, api_key}} salvo na tela.
+
+    Tudo vazio = modelo principal. `profile_id` aponta um perfil salvo em
+    Provedores: o endereço e a chave vêm dele na hora de usar.
+    """
     raw = _get_override(conn, "llm.role_groups")
     out: dict = {}
     for group in ROLE_GROUPS:
         spec = raw.get(group) if isinstance(raw, dict) and isinstance(raw.get(group), dict) else {}
-        item = {key: str(spec.get(key) or "").strip() for key in ("base_url", "model_alias")}
+        item = {key: str(spec.get(key) or "").strip()
+                for key in ("profile_id", "base_url", "model_alias")}
         item["api_key"] = _usable_secret(spec.get("api_key")) or ""
         out[group] = item
     return out
@@ -364,6 +369,8 @@ def role_groups(conn: sqlite3.Connection) -> dict:
 
 def apply_role_groups(conn: sqlite3.Connection, update: dict) -> dict:
     """Grava as funções enviadas. `api_key` ausente ou mascarada mantém a salva; "" apaga."""
+    from app import provider_profiles
+
     current = role_groups(conn)
     for group, spec in (update or {}).items():
         if group not in ROLE_GROUPS or not isinstance(spec, dict):
@@ -375,6 +382,16 @@ def apply_role_groups(conn: sqlite3.Connection, update: dict) -> dict:
                 if len(text) > 300 or not text.isascii() or not (text.isprintable() or not text):
                     raise ValueError(f"{key} must be plain text of up to 300 characters")
                 item[key] = text
+        if spec.get("profile_id") is not None:
+            profile_id = str(spec["profile_id"]).strip()
+            if profile_id and provider_profiles.get_raw_profile(conn, profile_id) is None:
+                raise ValueError("unknown provider profile")
+            item["profile_id"] = profile_id
+        if item["profile_id"]:
+            # O perfil dá o endereço e a chave; os da função ficam vazios.
+            item["base_url"] = ""
+            item["api_key"] = ""
+            continue
         if item["base_url"] and not item["base_url"].startswith(("http://", "https://")):
             raise ValueError("base_url must start with http:// or https://")
         key = spec.get("api_key")
@@ -389,16 +406,50 @@ def apply_role_groups(conn: sqlite3.Connection, update: dict) -> dict:
     return current
 
 
+def role_group_target(conn: sqlite3.Connection, spec: dict) -> dict:
+    """Endereço, chave e modelo que a função usa de fato ({} = modelo principal)."""
+    from app import provider_profiles
+
+    if spec.get("profile_id"):
+        profile = provider_profiles.get_raw_profile(conn, spec["profile_id"])
+        if profile is None:
+            # Perfil apagado depois: a função volta ao modelo principal.
+            return {}
+        block = profile.get("llm") if isinstance(profile.get("llm"), dict) else {}
+        target = {
+            "base_url": provider_profiles.effective_profile_url(profile, "llm"),
+            "api_key": provider_profiles.effective_profile_key(profile, "llm") or "",
+            "model_alias": spec.get("model_alias") or str(block.get("model_alias") or "").strip(),
+        }
+        if not target["base_url"]:
+            return {}
+    else:
+        target = {key: spec.get(key) or "" for key in ("base_url", "api_key", "model_alias")}
+    item = {key: value for key, value in target.items() if value}
+    if not (item.get("base_url") or item.get("model_alias")):
+        return {}
+    return item
+
+
 def _group_overrides(conn: sqlite3.Connection) -> dict:
     """`role_overrides` que as funções salvas na tela geram."""
     out: dict = {}
     for group, spec in role_groups(conn).items():
-        item = {key: value for key, value in spec.items() if value}
-        if not (item.get("base_url") or item.get("model_alias")):
+        item = role_group_target(conn, spec)
+        if not item:
             continue
         for role in ROLE_GROUPS[group]:
             out[role] = dict(item)
     return out
+
+
+def jev_enabled(conn: sqlite3.Connection) -> bool:
+    """O Jev decide a reação do NPC quando instalado, salvo se desligado na tela."""
+    return _get_override(conn, "npc.jev") is not False
+
+
+def set_jev_enabled(conn: sqlite3.Connection, enabled: bool) -> None:
+    _set_override(conn, "npc.jev", bool(enabled))
 
 
 def effective_llm_settings(conn: sqlite3.Connection) -> dict:
@@ -457,6 +508,7 @@ def effective_llm_settings(conn: sqlite3.Connection) -> dict:
     effective["role_timeouts"] = dict(scheduler.get("timeouts", {}) or {})
     effective["aux_cache_prompt"] = bool(scheduler.get("aux_cache_prompt", False))
     effective["scheduler"] = _scheduler_settings(scheduler)
+    effective["jev"] = jev_enabled(conn)
     # O que foi escolhido na tela vale mais que o arquivo; o slot fixado no
     # arquivo só continua valendo se o servidor for o mesmo.
     for role, spec in _group_overrides(conn).items():

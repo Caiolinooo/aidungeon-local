@@ -80,10 +80,42 @@ function isWavContentType(contentType) {
   return ct.includes('audio/wav') || ct.includes('audio/x-wav') || ct.includes('audio/wave')
 }
 
+// Reinício do servidor (um deploy) deixa o proxy respondendo 502 por alguns
+// segundos. Em 03/12/2026 o botão de retrato caiu nessa janela e só mostrou
+// "Request failed (502)". O pedido espera o servidor voltar e tenta de novo.
+const RESTART_WAITS_MS = [1000, 2000, 3000, 4000, 5000, 5000, 5000]
+
+// 502 sem JSON é do proxy: o servidor não chegou a receber o pedido, então
+// repetir é seguro em qualquer método. 503 e 504 só em leitura: num 504 o
+// servidor pode ainda estar executando o pedido.
+function serverRestarting(res, method) {
+  const gateway = res.status === 502
+    || (method === 'GET' && (res.status === 503 || res.status === 504))
+  return gateway && !(res.headers.get('content-type') || '').includes('application/json')
+}
+
+function pause(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }, { once: true })
+  })
+}
+
 async function parseError(res) {
   let code = 'http_error'
   let message = `Request failed (${res.status})`
   let hint = ''
+  if (res.status === 502 && !(res.headers.get('content-type') || '').includes('application/json')) {
+    return new ApiError(502, 'server_restarting',
+      'O servidor está reiniciando. Tente de novo em alguns segundos.')
+  }
   try {
     const data = await res.json()
     if (data?.error?.code) code = data.error.code
@@ -96,19 +128,23 @@ async function parseError(res) {
 export async function request(path, { method = 'GET', body, signal, headers } = {}) {
   const extra = headers || {}
   let res
-  try {
-    res = await fetch(`${API_BASE}/api${path}`, {
-      method,
-      // FormData (upload multipart) define o próprio Content-Type com boundary
-      headers: body instanceof FormData
-        ? authHeaders(extra)
-        : authHeaders({ 'Content-Type': 'application/json', ...extra }),
-      body: body instanceof FormData ? body : body != null ? JSON.stringify(body) : undefined,
-      signal,
-    })
-  } catch (e) {
-    if (e.name === 'AbortError') throw e
-    throw new ApiError(0, 'network_error', 'Cannot reach the backend server.')
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      res = await fetch(`${API_BASE}/api${path}`, {
+        method,
+        // FormData (upload multipart) define o próprio Content-Type com boundary
+        headers: body instanceof FormData
+          ? authHeaders(extra)
+          : authHeaders({ 'Content-Type': 'application/json', ...extra }),
+        body: body instanceof FormData ? body : body != null ? JSON.stringify(body) : undefined,
+        signal,
+      })
+    } catch (e) {
+      if (e.name === 'AbortError') throw e
+      throw new ApiError(0, 'network_error', 'Cannot reach the backend server.')
+    }
+    if (attempt >= RESTART_WAITS_MS.length || !serverRestarting(res, method)) break
+    await pause(RESTART_WAITS_MS[attempt], signal)
   }
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/auth/login')) notifyUnauthorized()

@@ -11,11 +11,32 @@ REACTIONS = ("allow", "partial", "refuse", "own_beat")
 MIN_PROBABILITY = 0.65
 
 
-def reaction(payload: dict) -> dict | None:
-    if not hasattr(os, "getuid") or payload["mode"] != "player_action":
-        return None
+def _socket() -> str:
+    if not hasattr(os, "getuid"):
+        return ""
     path = os.environ.get("AIDUNGEON_JEV_SOCKET", f"/run/user/{os.getuid()}/aidungeon-jev/model.sock")
-    if not path or not Path(path).is_socket():
+    return path if path and Path(path).is_socket() else ""
+
+
+def status() -> dict:
+    """{installed, ready, model} para a tela de modelos. Não levanta."""
+    path = _socket()
+    if not path:
+        return {"installed": False, "ready": False, "model": MODEL}
+    try:
+        with httpx.Client(transport=httpx.HTTPTransport(uds=path), timeout=2.0) as client:
+            data = client.get("http://localhost/health").json()
+        return {"installed": True, "ready": data.get("ready") is True,
+                "model": str(data.get("model") or MODEL)[:80]}
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return {"installed": True, "ready": False, "model": MODEL}
+
+
+def reaction(payload: dict) -> dict | None:
+    if payload["mode"] != "player_action":
+        return None
+    path = _socket()
+    if not path:
         return None
 
     people = [person for person in payload["people"] if person["present"]]

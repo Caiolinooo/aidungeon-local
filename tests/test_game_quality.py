@@ -81,8 +81,10 @@ def test_image_relevance_adds_labelled_background_only():
 def test_each_function_can_have_its_own_model(admin):
     listed = admin.get("/api/settings/llm/roles").json()
     assert set(listed["groups"]) == {"story", "character", "state", "memory"}
-    assert listed["groups"]["state"] == {"base_url": "", "model_alias": "", "api_key": None, "own": False,
-                                         "roles": ["sim_intent", "turn_check"]}
+    assert listed["groups"]["state"] == {
+        "profile_id": "", "base_url": "", "model_alias": "", "api_key": None, "own": False,
+        "effective": {"base_url": listed["main"]["base_url"], "model_alias": listed["main"]["model_alias"]},
+        "roles": ["sim_intent", "turn_check"]}
 
     saved = admin.put("/api/settings/llm/roles", json={"groups": {
         "state": {"base_url": "http://127.0.0.1:1240/v1", "model_alias": "qwen-small", "api_key": "sk-state-9999"},
@@ -111,6 +113,68 @@ def test_each_function_can_have_its_own_model(admin):
     assert back.json()["groups"]["state"]["own"] is False and back.json()["groups"]["state"]["api_key"] is None
     assert admin.put("/api/settings/llm/roles", json={"groups": {"state": {"base_url": "ftp://x"}}}).status_code == 400
     assert admin.put("/api/settings/llm/roles", json={"groups": {"villain": {}}}).status_code == 400
+
+
+def test_a_function_can_use_a_saved_profile(admin):
+    """O perfil dá endereço e chave; a função só guarda qual perfil e, se quiser, outro modelo."""
+    profile = admin.post("/api/settings/profiles", json={
+        "name": "Nous", "base_url": "https://inference.test/v1", "api_key": "sk-nous-secret-1234",
+        "capabilities": ["llm"], "llm": {"model_alias": "hermes-4"},
+    }).json()
+    profile_id = (profile.get("profile") or profile)["id"]
+
+    saved = admin.put("/api/settings/llm/roles", json={"groups": {
+        "character": {"profile_id": profile_id},
+        "state": {"profile_id": profile_id, "model_alias": "hermes-small"},
+    }})
+    assert saved.status_code == 200, saved.text
+    assert "sk-nous-secret-1234" not in saved.text
+    groups = saved.json()["groups"]
+    assert groups["character"]["own"] is True and groups["character"]["profile_id"] == profile_id
+    assert groups["character"]["effective"] == {"base_url": "https://inference.test/v1", "model_alias": "hermes-4"}
+    assert groups["state"]["effective"]["model_alias"] == "hermes-small"
+
+    with db.session() as conn:
+        cfg = settings_store.effective_llm_settings(conn)
+    gate = llm_client.role_config(cfg, "turn_gate")
+    assert (gate["base_url"], gate["model_alias"], gate["api_key"]) == (
+        "https://inference.test/v1", "hermes-4", "sk-nous-secret-1234")
+    assert llm_client.role_config(cfg, "sim_intent")["model_alias"] == "hermes-small"
+    assert llm_client.role_config(cfg, "narrative")["base_url"] == cfg["base_url"]
+
+    assert admin.put("/api/settings/llm/roles", json={"groups": {"memory": {"profile_id": "nope"}}}).status_code == 400
+    # Perfil apagado depois: a função volta ao modelo principal, sem erro.
+    assert admin.delete(f"/api/settings/profiles/{profile_id}").status_code == 200
+    after = admin.get("/api/settings/llm/roles").json()["groups"]["character"]
+    assert after["own"] is False
+    with db.session() as conn:
+        assert "turn_gate" not in settings_store.effective_llm_settings(conn)["scheduler"]["role_overrides"]
+
+
+def test_model_list_uses_the_key_typed_for_that_function(admin):
+    from app.routes import settings as settings_routes
+
+    admin.put("/api/settings/llm/roles", json={"groups": {
+        "memory": {"base_url": "http://memory.test/v1", "model_alias": "resumidor", "api_key": "sk-memory-0001"}}})
+    with db.session() as conn:
+        same = settings_routes._resolve_discover_credentials(conn, "llm", None, "http://memory.test/v1/", None)
+        other = settings_routes._resolve_discover_credentials(conn, "llm", None, "http://evil.test/v1", None)
+    assert same[1] == "sk-memory-0001" and other[1] is None
+
+
+def test_jev_can_be_switched_off_on_the_screen(admin):
+    from app import jev
+
+    listed = admin.get("/api/settings/llm/roles").json()["jev"]
+    assert listed == {"installed": False, "ready": False, "model": jev.MODEL, "enabled": True}
+    with db.session() as conn:
+        assert settings_store.effective_llm_settings(conn)["jev"] is True
+
+    off = admin.put("/api/settings/llm/roles", json={"jev": False})
+    assert off.status_code == 200 and off.json()["jev"]["enabled"] is False
+    with db.session() as conn:
+        cfg = settings_store.effective_llm_settings(conn)
+    assert cfg["jev"] is False
 
 
 def test_a_call_goes_to_the_model_of_its_function(admin):

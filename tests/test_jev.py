@@ -70,3 +70,21 @@ def test_game_gate_honors_choice_and_records_its_source(judge, tmp_db, monkeypat
     public = game_engine._public_adjudication(result)
     assert public["decision"] == "refuse"
     assert public["decision_model"] == jev.MODEL
+
+
+def test_switched_off_the_gate_does_not_ask_it(judge, tmp_db, monkeypatch):
+    _, requests = judge
+    with db.session() as conn:
+        adventure = db.insert_adventure(conn, title="Na ponte")
+        db.insert_card(conn, adventure["id"], title="Lia", type="character", entry="Sentinela.")
+    monkeypatch.setattr(npc_gate.llm_client, "chat_completion", lambda cfg, messages, **opts: json.dumps(
+        {"decision": "allow", "outcome": "Lia entrega a chave."}))
+    result = npc_gate.decide(adventure["id"], "Lia, entregue a chave.", {"jev": False}, None)
+    assert requests == []
+    assert "decision_model" not in game_engine._public_adjudication(result)
+
+
+def test_status_tells_the_screen_if_it_is_there(judge, monkeypatch):
+    assert jev.status() == {"installed": True, "ready": False, "model": jev.MODEL}
+    monkeypatch.setenv("AIDUNGEON_JEV_SOCKET", "")
+    assert jev.status() == {"installed": False, "ready": False, "model": jev.MODEL}

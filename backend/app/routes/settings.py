@@ -19,6 +19,7 @@ from app import (
     auth,
     db,
     embeddings_client,
+    jev,
     llm_client,
     provider_models,
     provider_profiles,
@@ -139,8 +140,17 @@ def _resolve_discover_credentials(
     elif not raw_url_clean or base_url.rstrip("/") == saved_url.rstrip("/"):
         api_key = saved_key
     else:
-        api_key = None
+        api_key = _role_key_for_url(conn, base_url) if kind == "llm" else None
     return base_url, api_key, eff_provider
+
+
+def _role_key_for_url(conn, base_url: str) -> str | None:
+    """Chave digitada num "modelo por função", só para o mesmo endereço dela."""
+    wanted = base_url.strip().rstrip("/").lower()
+    for spec in settings_store.role_groups(conn).values():
+        if spec["api_key"] and spec["base_url"].rstrip("/").lower() == wanted:
+            return spec["api_key"]
+    return None
 
 
 @router.get("/settings/providers")
@@ -323,27 +333,35 @@ def health_embeddings(transport: Any = Depends(get_http_transport)) -> dict:
 
 
 class RoleModel(BaseModel):
+    profile_id: str | None = Field(default=None, max_length=64)
     base_url: str | None = Field(default=None, max_length=300)
     model_alias: str | None = Field(default=None, max_length=300)
     api_key: str | None = Field(default=None, max_length=400)
 
 
 class RoleModelsUpdate(BaseModel):
-    groups: dict[str, RoleModel]
+    groups: dict[str, RoleModel] = Field(default_factory=dict)
+    jev: bool | None = None
 
 
 def _roles_response(conn) -> dict:
     main = settings_store.effective_llm_settings(conn)
     groups = {}
     for group, spec in settings_store.role_groups(conn).items():
+        target = settings_store.role_group_target(conn, spec)
         groups[group] = {
+            "profile_id": spec["profile_id"],
             "base_url": spec["base_url"], "model_alias": spec["model_alias"],
             "api_key": settings_store.mask_api_key(spec["api_key"]),
-            "own": bool(spec["base_url"] or spec["model_alias"]),
+            "own": bool(target),
+            # O que a função usa de fato, já com o perfil resolvido.
+            "effective": {"base_url": target.get("base_url") or main["base_url"],
+                          "model_alias": target.get("model_alias") or main["model_alias"]},
             "roles": list(settings_store.ROLE_GROUPS[group]),
         }
     return {"groups": groups,
-            "main": {"base_url": main["base_url"], "model_alias": main["model_alias"]}}
+            "main": {"base_url": main["base_url"], "model_alias": main["model_alias"]},
+            "jev": {**jev.status(), "enabled": settings_store.jev_enabled(conn)}}
 
 
 @router.get("/settings/llm/roles")
@@ -360,6 +378,8 @@ def put_role_models(body: RoleModelsUpdate,
         with db.session() as conn:
             settings_store.apply_role_groups(
                 conn, {group: spec.model_dump(exclude_none=True) for group, spec in body.groups.items()})
+            if body.jev is not None:
+                settings_store.set_jev_enabled(conn, body.jev)
             response = _roles_response(conn)
     except ValueError as exc:
         raise GameError.bad_request("invalid_role_models", str(exc)) from exc

@@ -325,3 +325,21 @@ def test_forgotten_channel_ends_the_stream(live_server, auth_token):
         reader.next()
         events.forget(adv["id"])
         assert reader.remaining() == []
+
+
+def test_drain_closes_open_streams_and_the_ones_that_arrive_later():
+    """Reinício do serviço: o stream aberto fecha na hora, e o que chegar depois também."""
+    first = events.subscribe("adv")
+    other = events.subscribe("outra")
+    try:
+        events.drain()
+        assert first.closed and other.closed
+        assert first.get(0.05) is None
+        late = events.subscribe("adv")
+        assert late.closed
+    finally:
+        events.reset()
+    with events.subscribe("adv") as fresh:
+        assert not fresh.closed
+        events.publish("adv", "turn_done", {})
+        assert fresh.get(1.0) is not None

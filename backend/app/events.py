@@ -139,6 +139,7 @@ class _Channel:
 
 
 _lock = threading.Lock()
+_draining = False
 _channels: dict[str, _Channel] = {}
 _ids = itertools.count(int(time.time() * 1000))
 _pending_lock = threading.Lock()
@@ -448,6 +449,8 @@ def subscribe(adventure_id: str, last_event_id: int | None = None, *,
         subscription = Subscription(adventure_id, initial, cursor,
                                     filter_durable=filter_durable)
         channel.subscribers.add(subscription)
+    if _draining:
+        subscription.close()
     return subscription
 
 
@@ -467,8 +470,27 @@ def forget(adventure_id: str) -> None:
             subscription.close()
 
 
+def drain() -> None:
+    """Processo saindo: fecha os streams abertos e os que ainda chegarem.
+
+    O stream de eventos do navegador nunca fecha sozinho, e o uvicorn espera
+    as conexões abertas antes de sair. Sem isto cada reinício do serviço
+    esperava os 15 s do prazo e terminava em SIGKILL (20 s respondendo 502).
+    O navegador reconecta sozinho com o Last-Event-ID.
+    """
+    global _draining
+    _draining = True
+    with _lock:
+        channels = list(_channels.values())
+    for channel in channels:
+        for subscription in list(channel.subscribers):
+            subscription.close()
+
+
 def reset() -> None:
     """Testes: descarta canais e inscritos, nunca o log durável."""
+    global _draining
+    _draining = False
     with _lock:
         channels = list(_channels.values())
         _channels.clear()

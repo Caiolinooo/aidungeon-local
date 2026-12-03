@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { request } from '../../api.js'
 import { useToast } from '../Toast.jsx'
+import ProviderModelPicker from './ProviderModelPicker.jsx'
 
 const PRESETS = [
   { id: 'efficient', label: 'Econômico', hint: 'O mais leve: memória padrão, imagem pelo momento, itens sem extras.' },
@@ -75,43 +76,103 @@ function Toggle({ label, hint, checked, onChange, disabled }) {
   )
 }
 
+const SAME_SERVER = 'main'
+const OTHER_SERVER = 'custom'
+
+function rowFromSaved(group) {
+  const source = group.profile_id
+    ? `profile:${group.profile_id}`
+    : group.base_url ? OTHER_SERVER : SAME_SERVER
+  return {
+    own: group.own, source, base_url: group.base_url, model_alias: group.model_alias, api_key: '',
+  }
+}
+
+function JevSwitch({ jev, busy, onChange }) {
+  const state = !jev.installed
+    ? ['Não instalado nesta máquina', 'border-subtle text-muted']
+    : jev.ready
+      ? ['Instalado e respondendo', 'border-accent-800 text-accent-pri']
+      : ['Instalado, mas não respondeu agora', 'border-warn-800 text-warn-300']
+  return (
+    <div className="space-y-1.5 border-t border-subtle pt-2.5" data-testid="jev-switch">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-primary">Jev, o juiz de reações</span>
+        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${state[1]}`}>{state[0]}</span>
+      </div>
+      <Toggle
+        label="Usar o Jev nas reações dos NPCs"
+        hint={`${jev.model} roda na CPU desta máquina e escolhe a reação do NPC (aceita, aceita em parte, recusa ou age por conta própria) em menos de um segundo. O modelo de Personagens escreve o resto. Sem certeza, ou com mais de três NPCs na cena, quem decide é o modelo de Personagens.`}
+        checked={jev.enabled}
+        disabled={busy || !jev.installed}
+        onChange={onChange}
+      />
+    </div>
+  )
+}
+
 function RoleModels() {
   const toast = useToast()
   const [data, setData] = useState(null)
+  const [profiles, setProfiles] = useState([])
   const [form, setForm] = useState({})
   const [busy, setBusy] = useState(false)
 
   function took(next) {
     setData(next)
-    setForm(Object.fromEntries(Object.entries(next.groups).map(([id, group]) => [id, {
-      own: group.own, base_url: group.base_url, model_alias: group.model_alias, api_key: '',
-    }])))
+    setForm(Object.fromEntries(Object.entries(next.groups).map(([id, group]) => [id, rowFromSaved(group)])))
   }
 
   useEffect(() => {
     request('/settings/llm/roles').then(took).catch((err) => toast(err.message))
+    request('/settings/profiles')
+      .then((res) => setProfiles((res.profiles || []).filter((prof) => (prof.capabilities || []).includes('llm'))))
+      .catch(() => setProfiles([]))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   if (!data) return null
   const set = (id, patch) => setForm((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
 
-  async function save() {
+  // `keepForm`: o interruptor do Jev salva na hora e não desfaz o que está sendo editado.
+  async function send(body, done, keepForm = false) {
     setBusy(true)
     try {
-      const groups = {}
-      for (const [id, row] of Object.entries(form)) {
-        groups[id] = row.own
-          ? { base_url: row.base_url.trim(), model_alias: row.model_alias.trim(), ...(row.api_key ? { api_key: row.api_key } : {}) }
-          : { base_url: '', model_alias: '', api_key: '' }
-      }
-      took(await request('/settings/llm/roles', { method: 'PUT', body: { groups } }))
-      toast('Modelos por função salvos.')
+      const next = await request('/settings/llm/roles', { method: 'PUT', body })
+      if (keepForm) setData(next)
+      else took(next)
+      toast(done, 'ok')
     } catch (err) {
       toast(err.message)
     } finally {
       setBusy(false)
     }
+  }
+
+  function save() {
+    const groups = {}
+    for (const [id, row] of Object.entries(form)) {
+      const model_alias = row.model_alias.trim()
+      if (!row.own) {
+        groups[id] = { profile_id: '', base_url: '', model_alias: '', api_key: '' }
+      } else if (row.source.startsWith('profile:')) {
+        groups[id] = { profile_id: row.source.slice(8), model_alias }
+      } else if (row.source === OTHER_SERVER) {
+        groups[id] = {
+          profile_id: '', base_url: row.base_url.trim(), model_alias,
+          ...(row.api_key ? { api_key: row.api_key } : {}),
+        }
+      } else {
+        groups[id] = { profile_id: '', base_url: '', model_alias, api_key: '' }
+      }
+    }
+    const empty = Object.entries(form).find(([id, row]) => row.own
+      && !groups[id].profile_id && !groups[id].base_url && !groups[id].model_alias)
+    if (empty) {
+      toast(`Escolha o modelo de ${GROUPS.find((group) => group.id === empty[0])?.label}, ou volte para o modelo principal.`)
+      return
+    }
+    send({ groups }, 'Modelos por função salvos.')
   }
 
   return (
@@ -120,18 +181,26 @@ function RoleModels() {
         <h2 className="text-sm font-bold uppercase tracking-wider text-primary">Modelos por função</h2>
         <p className="mt-0.5 text-xs text-secondary">
           Cada função pode usar um modelo diferente do principal ({data.main.model_alias || 'auto'} em {data.main.base_url}).
-          Serve qualquer servidor compatível com a API da OpenAI: outro llama.cpp nesta máquina ou uma API externa.
+          Escolha um perfil salvo em Perfis e APIs, o próprio servidor principal com outro modelo, ou outro endereço compatível com a API da OpenAI.
         </p>
       </div>
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid gap-3 xl:grid-cols-2">
         {GROUPS.map((group) => {
           const row = form[group.id] || {}
           const saved = data.groups[group.id]
+          const profile = row.source?.startsWith('profile:')
+            ? profiles.find((prof) => prof.id === row.source.slice(8))
+            : null
           return (
-            <div key={group.id} className="space-y-2 rounded-xl border border-subtle bg-surface/50 p-3">
+            <div key={group.id} className="space-y-2.5 rounded-xl border border-subtle bg-surface/50 p-3">
               <div>
                 <div className="text-xs font-semibold text-primary">{group.label}</div>
                 <p className="text-[11px] text-secondary">{group.hint}</p>
+                {saved.own && (
+                  <p className="mt-1 break-all font-mono text-[11px] text-accent-pri">
+                    Em uso: {saved.effective.model_alias || 'auto'} · {saved.effective.base_url}
+                  </p>
+                )}
               </div>
               <div className="flex gap-1.5">
                 {[[false, 'Modelo principal'], [true, 'Modelo próprio']].map(([own, label]) => (
@@ -149,31 +218,75 @@ function RoleModels() {
                 ))}
               </div>
               {row.own && (
-                <div className="space-y-1.5">
-                  <input
-                    className={inputCls}
-                    aria-label={`Endereço do servidor de ${group.label}`}
-                    placeholder="Endereço (vazio = mesmo servidor do principal)"
-                    value={row.base_url}
-                    onChange={(event) => set(group.id, { base_url: event.target.value })}
-                  />
-                  <input
-                    className={inputCls}
-                    aria-label={`Modelo de ${group.label}`}
-                    placeholder="Nome do modelo (vazio = o primeiro do servidor)"
-                    value={row.model_alias}
-                    onChange={(event) => set(group.id, { model_alias: event.target.value })}
-                  />
-                  <input
-                    className={inputCls}
-                    type="password"
-                    autoComplete="off"
-                    aria-label={`Chave da API de ${group.label}`}
-                    placeholder={saved.api_key ? `Chave salva (${saved.api_key})` : 'Chave da API (se o servidor pedir)'}
-                    value={row.api_key}
-                    onChange={(event) => set(group.id, { api_key: event.target.value })}
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-semibold text-secondary">
+                    Servidor
+                    <select
+                      className={`${inputCls} mt-1`}
+                      value={row.source}
+                      onChange={(event) => set(group.id, { source: event.target.value, model_alias: '' })}
+                    >
+                      <option value={SAME_SERVER}>O mesmo do modelo principal</option>
+                      {profiles.map((prof) => (
+                        <option key={prof.id} value={`profile:${prof.id}`}>Perfil: {prof.name}</option>
+                      ))}
+                      {row.source?.startsWith('profile:') && !profile && (
+                        <option value={row.source}>Perfil apagado</option>
+                      )}
+                      <option value={OTHER_SERVER}>Outro endereço…</option>
+                    </select>
+                  </label>
+                  {row.source === OTHER_SERVER && (
+                    <>
+                      <input
+                        className={inputCls}
+                        aria-label={`Endereço do servidor de ${group.label}`}
+                        placeholder="https://servidor/v1"
+                        value={row.base_url}
+                        onChange={(event) => set(group.id, { base_url: event.target.value })}
+                      />
+                      <input
+                        className={inputCls}
+                        type="password"
+                        autoComplete="new-password"
+                        aria-label={`Chave da API de ${group.label}`}
+                        placeholder={saved.api_key ? `Chave salva (${saved.api_key})` : 'Chave da API (se o servidor pedir)'}
+                        value={row.api_key}
+                        onChange={(event) => set(group.id, { api_key: event.target.value })}
+                      />
+                    </>
+                  )}
+                  <label className="block text-[11px] font-semibold text-secondary">
+                    Modelo
+                    <input
+                      className={`${inputCls} mt-1 font-mono`}
+                      aria-label={`Modelo de ${group.label}`}
+                      placeholder={profile?.llm?.model_alias
+                        ? `${profile.llm.model_alias} (o do perfil)`
+                        : 'Escolha na lista abaixo ou digite o nome'}
+                      value={row.model_alias}
+                      onChange={(event) => set(group.id, { model_alias: event.target.value })}
+                    />
+                  </label>
+                  <ProviderModelPicker
+                    kind="llm"
+                    profileId={profile?.id || null}
+                    baseUrl={row.source === OTHER_SERVER ? row.base_url : (profile ? '' : data.main.base_url)}
+                    apiKey={row.source === OTHER_SERVER ? row.api_key : ''}
+                    selectedModel={row.model_alias}
+                    onSelectModel={(model) => set(group.id, { model_alias: model })}
+                    title={`Modelos para ${group.label}`}
+                    subtitle="Puxe a lista do servidor escolhido, pesquise e clique em Usar. Vale depois de Salvar modelos."
                   />
                 </div>
+              )}
+              {group.id === 'character' && (
+                <JevSwitch
+                  jev={data.jev}
+                  busy={busy}
+                  onChange={(enabled) => send({ groups: {}, jev: enabled },
+                    enabled ? 'Jev ligado.' : 'Jev desligado.', true)}
+                />
               )}
             </div>
           )

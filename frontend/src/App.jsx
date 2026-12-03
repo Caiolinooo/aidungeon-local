@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import AuthGate from './components/AuthGate.jsx'
+import ErrorBoundary from './components/ErrorBoundary.jsx'
 import OfflineBanner from './components/OfflineBanner.jsx'
 import { ToastProvider } from './components/Toast.jsx'
 import { ThemeProvider } from './themeContext.jsx'
@@ -22,7 +23,7 @@ const routeFallback = (
 )
 
 function Page({ children }) {
-  return <Suspense fallback={routeFallback}>{children}</Suspense>
+  return <ErrorBoundary><Suspense fallback={routeFallback}>{children}</Suspense></ErrorBoundary>
 }
 
 export default function App() {

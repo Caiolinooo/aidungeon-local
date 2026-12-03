@@ -613,7 +613,9 @@ def decide(adventure_id: str, text: str, llm_cfg: dict, transport, user: str = "
         payload["world_check"] = world_check
     judgment = None
     present = [p for p in roster if p["present"]]
-    if len(present) <= 1:
+    if (llm_cfg or {}).get("jev") is False:
+        pass  # desligado na tela (Qualidade do jogo → Personagens)
+    elif len(present) <= 1:
         judgment = jev.reaction(payload) if not (cancel and cancel.is_set()) else None
         if judgment:
             payload["jev_decision"] = judgment["decision"]

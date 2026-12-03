@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from app import llm_client, npc_assets
 
@@ -41,7 +42,41 @@ Regras:
 - power é o nome de um poder de personagem.poderes que a ação usa de forma clara, ou "".
 - creature é o tipo de tipos_de_criatura que melhor descreve o alvo de um ataque novo, ou "".
 - kind "sell" quando o jogador vende um item do inventário (item = o item, gold = o preço pedido ou 0).
+- item é o nome curto de um objeto (até seis palavras), nunca a frase da ação. Falar, sussurrar, chamar ou tocar alguém não usa item: kind "none".
 """
+
+# Kinds que só valem com o nome de um objeto em `item`.
+_ITEM_KINDS = ("use_item", "equip", "sell", "take", "buy", "deliver")
+_ITEM_MAX_WORDS = 6
+_SENTENCE_BREAK = re.compile(r"[.!?]\s+[^\W\d]")
+
+
+def _is_sentence(item: str, action: str) -> bool:
+    """O modelo devolveu a fala do jogador no lugar do nome de um objeto."""
+    words = item.split()
+    if len(words) > _ITEM_MAX_WORDS:
+        return True
+    if len(words) < 4:
+        return False
+    if _SENTENCE_BREAK.search(item):
+        return True
+    return " ".join(action.split()).casefold().strip(" .!?") == item.casefold().strip(" .!?")
+
+
+def drop_false_item(intent: dict, action: str, inventory=()) -> dict:
+    """Fala classificada como uso de item vira "none": o turno segue com a narração.
+
+    Em produção (03/12/2026) "falar no ouvido dela, vamos. Vc e minha agr" voltou
+    como use_item com a frase inteira em `item`, e o turno foi recusado com
+    "Você não tem '...' no inventário". O que está no inventário nunca é descartado.
+    """
+    item = (intent.get("item") or "").casefold()
+    owned = any(isinstance(name, str) and name.strip() and name.casefold() in item
+                for name in inventory or ())
+    if intent.get("kind") in _ITEM_KINDS and not owned and _is_sentence(intent.get("item") or "", action or ""):
+        log.info("sim intent: %s com frase no lugar do item; segue sem mecânica", intent["kind"])
+        return {**intent, "kind": "none", "item": "", "gold": 0}
+    return intent
 
 
 def _clip(value, limit: int = 80) -> str:
@@ -120,7 +155,8 @@ def classify(text: str, actor_view: dict, foes: list[str], pack: dict | None,
             timeout_s=cfg.get("timeout_seconds", 20),
             transport=transport, cancel=cancel,
         )
-        return normalize(npc_assets._extract_json(reply))
+        owned = actor_view.get("inventory") if isinstance(actor_view, dict) else None
+        return drop_false_item(normalize(npc_assets._extract_json(reply)), text, owned or ())
     except llm_client.LlmCancelled:
         raise
     except Exception:

@@ -13,6 +13,8 @@ Rodar a partir de backend/:  uvicorn app.main:app --port 8000
 from __future__ import annotations
 
 import logging
+import signal
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -24,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import auth as auth_core
-from app import access, db, jobs, settings_store, users
+from app import access, db, events, jobs, settings_store, users
 from app.sim import runtime as sim_runtime
 from app.auth import require_auth
 from app.errors import GameError
@@ -49,9 +51,31 @@ logging.basicConfig(level=logging.INFO,
 log = logging.getLogger(__name__)
 
 
+def _drain_events_on_term() -> None:
+    """No SIGTERM, fecha os streams de eventos antes de o uvicorn esperar por eles.
+
+    O handler só dispara uma thread: `events.drain` pega locks, e um handler de
+    sinal roda no meio da thread principal, que pode estar com um deles.
+    """
+    try:
+        previous = signal.getsignal(signal.SIGTERM)
+        if not callable(previous):
+            return
+
+        def handler(signum, frame):
+            threading.Thread(target=events.drain, name="events-drain", daemon=True).start()
+            previous(signum, frame)
+
+        signal.signal(signal.SIGTERM, handler)
+    except ValueError:
+        # Fora da thread principal (TestClient): não há sinal para tratar.
+        pass
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    _drain_events_on_term()
     cfg = auth_core.auth_config()
     if cfg is not None:
         with db.session() as conn:

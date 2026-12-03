@@ -17,6 +17,7 @@ import ProfileQuickBar from '../components/settings/ProfileQuickBar.jsx'
 import ProviderModelPicker from '../components/settings/ProviderModelPicker.jsx'
 import ProviderProfilesTab from '../components/settings/ProviderProfilesTab.jsx'
 import GameQuality from '../components/settings/GameQuality.jsx'
+import ErrorBoundary from '../components/ErrorBoundary.jsx'
 import RuntimeSettings, {
   configFromRuntimeResponse,
   extractCatalog,
@@ -819,7 +820,7 @@ export default function Settings() {
               Carregando configurações…
             </div>
           ) : (
-            <>
+            <ErrorBoundary key={activeTab}>
               {/* TAB 0: Provider Profiles & Shared APIs */}
               {activeTab === 'profiles' && (
                 <ProviderProfilesTab
@@ -1801,7 +1802,7 @@ export default function Settings() {
                   labelCls={labelCls}
                 />
               )}
-            </>
+            </ErrorBoundary>
           )}
         </main>
       </div>
