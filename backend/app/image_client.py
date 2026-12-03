@@ -2208,6 +2208,10 @@ def generate_image(cfg: dict, prompt: str, *, adventure_id: str, image_id: str,
     """
     provider = cfg.get("provider") or "sdwebui"
     timeout = float(cfg.get("timeout_seconds", 300))
+    trigger = str(cfg.get("lora_trigger") or "").strip()
+    if trigger and provider == "comfyui" and trigger.lower() not in prompt.lower():
+        # Palavras que o LoRA do mundo pede para o estilo aparecer.
+        prompt = f"{prompt.rstrip().rstrip(',')}, {trigger}"
     if negative_extra:
         # Cópia rasa: o cfg efetivo é reusado no pedido seguinte.
         cfg = dict(cfg)
@@ -2269,6 +2273,9 @@ def effective_settings(conn, adventure_id: str | None = None) -> dict:
             names = {item["name"] for item in extra}
             cfg["comfyui_loras"] = extra + [
                 item for item in cfg.get("comfyui_loras") or [] if item.get("name") not in names]
+            triggers = [item["trigger"] for item in extra if item.get("trigger")]
+            if triggers:
+                cfg["lora_trigger"] = ", ".join(triggers)
     return cfg
 
 
@@ -2298,9 +2305,17 @@ def installed_loras(cfg: dict, transport: httpx.BaseTransport | None = None) -> 
     return names
 
 
+def forget_lora_lists() -> None:
+    """Um LoRA acabou de ser baixado: a próxima consulta relê a pasta."""
+    _lora_lists.clear()
+
+
 def world_loras(conn, cfg: dict, adventure_id: str) -> list[dict]:
     """LoRAs do mundo que este ComfyUI tem. Um arquivo ausente derrubaria toda
-    imagem da aventura, então ele fica de fora (acontece ao trocar de máquina)."""
+    imagem da aventura, então ele fica de fora (acontece ao trocar de máquina).
+
+    Mundo sem LoRA: com a escolha automática ligada, a IA procura um em
+    segundo plano (lora_scout) e as próximas imagens já saem com ele."""
     from app import db
     from app.sim import state as sim_state, world
     if (cfg.get("provider") or "") != "comfyui":
@@ -2308,6 +2323,9 @@ def world_loras(conn, cfg: dict, adventure_id: str) -> list[dict]:
     adventure = db.get_adventure(conn, adventure_id)
     wanted = world.loras(sim_state.load(adventure)) if adventure else []
     if not wanted:
+        if adventure:
+            from app import lora_scout
+            lora_scout.kick(conn, cfg, adventure_id)
         return []
     have = installed_loras(cfg)
     if have is None:

@@ -394,6 +394,7 @@ class GameSettingsUpdate(BaseModel):
     image_relevance: str | None = Field(default=None, max_length=20)
     item_tiers: bool | None = None
     item_artwork: bool | None = None
+    auto_lora: bool | None = None
 
 
 def _game_response(conn) -> dict:

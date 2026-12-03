@@ -43,6 +43,7 @@ from app.routes import rulesets as rulesets_routes
 from app.routes import sim as sim_routes
 from app.routes import publications as publication_routes
 from app.routes import mods as mods_routes
+from app.routes import loras as loras_routes
 from app.routes import world_map as world_map_routes
 from app.routes import users as users_routes
 
@@ -161,6 +162,8 @@ app.include_router(adventure_scripts.router, prefix="/api/adventures",
 app.include_router(publication_routes.router, prefix="/api/publications",
                    tags=["publications"], dependencies=_protected)
 app.include_router(mods_routes.router, prefix="/api", tags=["mods"],
+                   dependencies=_protected)
+app.include_router(loras_routes.router, prefix="/api", tags=["loras"],
                    dependencies=_protected)
 app.include_router(rulesets_routes.router, prefix="/api", tags=["rulesets"],
                    dependencies=_protected)

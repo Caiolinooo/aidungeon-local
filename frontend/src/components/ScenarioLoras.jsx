@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { request } from '../api.js'
+import AutoLora from './AutoLora.jsx'
 
 const MAX = 4
 const inputCls = 'rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-zinc-100'
@@ -14,11 +15,16 @@ export default function ScenarioLoras({ scenarioId, onChange }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
+  function reload() {
     request(`/scenarios/${scenarioId}/world`)
       .then((data) => setRows(Array.isArray(data.config?.image_loras) ? data.config.image_loras : []))
       .catch((err) => setError(err.message))
     request('/settings/image/loras').then(setInstalled).catch(() => {})
+  }
+
+  useEffect(() => {
+    reload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scenarioId])
 
   async function save(next) {
@@ -61,13 +67,18 @@ export default function ScenarioLoras({ scenarioId, onChange }) {
         O arquivo precisa estar na pasta de LoRAs do ComfyUI; um arquivo que a máquina não tem é ignorado.
       </p>
       {error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
+      <div className="mt-3">
+        <AutoLora scenarioId={scenarioId} onChange={() => { reload(); onChange?.() }} />
+      </div>
       <ul className="mt-2 flex flex-col gap-2">
         {(rows || []).map((row) => (
           <li key={row.name} className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800 p-3 text-sm">
             <span className="min-w-0">
               <span className="block break-all font-medium">{row.name}</span>
               <span className="block text-xs text-zinc-500">
-                força {row.strength}{missing(row.name) ? ' · não está instalado no ComfyUI em uso' : ''}
+                força {row.strength}{row.auto ? ' · escolhido pela IA' : ''}
+                {row.trigger ? ` · palavras do estilo: ${row.trigger}` : ''}
+                {missing(row.name) ? ' · não está instalado no ComfyUI em uso' : ''}
               </span>
             </span>
             <button

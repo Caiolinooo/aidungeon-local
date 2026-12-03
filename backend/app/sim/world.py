@@ -108,7 +108,11 @@ MAX_LORAS = 4
 
 
 def clean_loras(rows) -> list[dict]:
-    """LoRAs de estilo do mundo: [{name, strength}], arquivo do ComfyUI."""
+    """LoRAs de estilo do mundo: [{name, strength}], arquivo do ComfyUI.
+
+    `trigger` são as palavras que o LoRA pede no prompt; `auto` marca o que a
+    IA escolheu (lora_scout), para ela trocar só o dela na próxima escolha.
+    """
     if not isinstance(rows, list) or len(rows) > MAX_LORAS:
         raise ValueError(f"lista de até {MAX_LORAS} LoRAs {{name, strength}}")
     out, seen = [], set()
@@ -120,9 +124,18 @@ def clean_loras(rows) -> list[dict]:
         strength = row.get("strength", 0.8)
         if type(strength) not in (int, float) or not 0 < strength <= 2:
             raise ValueError("strength entre 0 e 2")
+        trigger = row.get("trigger")
+        if trigger is not None and (not isinstance(trigger, str) or len(trigger) > 160
+                                    or any(ord(ch) < 32 for ch in trigger)):
+            raise ValueError("trigger: texto de até 160 caracteres")
         if name.strip() not in seen:
             seen.add(name.strip())
-            out.append({"name": name.strip(), "strength": round(float(strength), 2)})
+            item = {"name": name.strip(), "strength": round(float(strength), 2)}
+            if trigger and trigger.strip():
+                item["trigger"] = trigger.strip()
+            if row.get("auto") is True:
+                item["auto"] = True
+            out.append(item)
     return out
 
 

@@ -82,6 +82,7 @@ OVERRIDE_KEYS = (
     "runtime.local_identity.comfyui",
     # qualidade do jogo: memória, relevância da imagem, itens
     "game.memory_depth", "game.image_relevance", "game.item_tiers", "game.item_artwork",
+    "game.auto_lora",
     # modelo por função (Narrador / Personagens / Estado / Memória)
     "llm.role_groups", "npc.jev",
 )
@@ -1705,6 +1706,8 @@ def game_settings(conn: sqlite3.Connection) -> dict:
         "item_artwork": _get_override(conn, "game.item_artwork") is True,
     }
     out["preset"] = next((name for name, values in GAME_PRESETS.items() if values == out), "custom")
+    # Fora dos presets: baixa arquivos da internet, então é uma escolha à parte.
+    out["auto_lora"] = _get_override(conn, "game.auto_lora") is True
     return out
 
 
@@ -1720,6 +1723,8 @@ def apply_game_update(conn: sqlite3.Connection, update: dict) -> dict:
         raise ValueError("image_relevance must be standard, high or max")
     for key, value in values.items():
         _set_override(conn, "game." + key, bool(value) if key.startswith("item_") else value)
+    if update.get("auto_lora") is not None:
+        _set_override(conn, "game.auto_lora", bool(update["auto_lora"]))
     return game_settings(conn)
 
 

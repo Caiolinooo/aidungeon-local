@@ -4,6 +4,7 @@ import { api } from '../../api.js'
 import { getAdventureScripts, putAdventureScripts } from '../../api/adventureScripts.js'
 import { useToast } from '../Toast.jsx'
 import VoiceCloneModal from '../VoiceCloneModal.jsx'
+import AutoLora from '../AutoLora.jsx'
 import { HealthCheck } from '../settings/Controls.jsx'
 import ImageAdvancedControls from '../settings/ImageAdvancedControls.jsx'
 import ImageEngineFields, { imageEngineFrom, imageEnginePayload } from '../settings/ImageEngineFields.jsx'
@@ -241,6 +242,9 @@ export default function ConfigTab({ adventure = null }) {
 
       {/* v2 — seção Images: config do provedor de geração de imagens ("See") */}
       <ImageSettingsSection inputCls={inputCls} labelCls={labelCls} />
+
+      {/* LoRA de estilo desta aventura, escolhido pela IA */}
+      {adventure?.id && <AutoLora adventureId={adventure.id} showList />}
 
       {/* v0.4.0 — seção Voice: TTS (OmniVoice) + STT (Whisper) da stack da VM */}
       <VoiceSettingsSection inputCls={inputCls} labelCls={labelCls} />

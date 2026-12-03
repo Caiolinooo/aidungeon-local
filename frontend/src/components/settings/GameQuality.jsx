@@ -394,6 +394,16 @@ export default function GameQuality() {
             onChange={(value) => change({ item_artwork: value })}
           />
         </div>
+        <div className="space-y-2">
+          <div className="text-xs font-semibold text-primary">Estilo das imagens</div>
+          <Toggle
+            label="A IA escolhe o LoRA de cada mundo"
+            hint="Na primeira imagem de uma aventura sem LoRA, a IA procura um estilo que combine com o mundo: primeiro nos LoRAs que esta máquina já tem; se nenhum serve, baixa um do CivitAI ou do CivitAI Red, do mesmo modelo de imagem em uso e dentro do que a placa aguenta. Fora dos presets. O botão para escolher na hora fica no editor do mundo e nas Configurações da aventura."
+            checked={Boolean(game.auto_lora)}
+            disabled={busy}
+            onChange={(value) => change({ auto_lora: value })}
+          />
+        </div>
       </section>
       <RoleModels />
     </div>
