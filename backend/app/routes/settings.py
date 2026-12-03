@@ -295,13 +295,10 @@ def put_llm_settings(body: LlmSettingsUpdate,
     with db.session() as conn:
         # Endereço de outro servidor sem chave nova: a chave do servidor
         # antigo não vai junto. Entra a do perfil salvo desse endereço, ou nenhuma.
-        moved = provider_profiles.key_for_new_llm_address(conn, update)
-        if moved is not None:
-            update["api_key"] = moved[1]
+        moved = provider_profiles.key_for_new_address(conn, "llm", update)
         changed = settings_store.apply_llm_update(conn, update)
         provider_profiles.sync_active_profile_from_settings(conn, "llm", update)
-        if moved and moved[0]:
-            provider_profiles.mark_active(conn, "llm", moved[0])
+        provider_profiles.mark_active(conn, "llm", moved)
         # api_key (e qualquer outro campo) também: a sonda de slots fica
         # cacheada por base_url, então um 0 de falha sobreviveria ao PUT.
         llm_client.invalidate_discovery_cache()
@@ -327,8 +324,10 @@ def put_embeddings_settings(body: EmbeddingsSettingsUpdate,
                             info: auth.AuthInfo = Depends(access.require_admin)) -> dict:
     update = body.model_dump(exclude_unset=True)
     with db.session() as conn:
+        moved = provider_profiles.key_for_new_address(conn, "embeddings", update)
         settings_store.apply_embeddings_update(conn, update)
         provider_profiles.sync_active_profile_from_settings(conn, "embeddings", update)
+        provider_profiles.mark_active(conn, "embeddings", moved)
         return _embeddings_settings_response(conn)
 
 

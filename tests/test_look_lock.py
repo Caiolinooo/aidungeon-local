@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -570,3 +571,33 @@ def test_background_look_reading_waits_for_the_turn_to_end(tmp_db, tmp_path, mon
                               "payload": {"cast_card_ids": [card["id"]]}}, None, {})
     _looks_done()
     assert order == ["turno", "turno", "livre", "leitura"]
+
+
+def test_cloud_servers_read_several_looks_at_once_and_the_local_one_reads_one(tmp_db, tmp_path, monkeypatch):
+    adv = make_adventure()
+    cards = [_photo_card(adv["id"], tmp_path, monkeypatch, (60 * n, 10, 10)) for n in (1, 2, 3)]
+    guard = threading.Lock()
+    running: list[str] = []
+    peak: list[int] = []
+
+    def slow(conn, card, **kwargs):
+        with guard:
+            running.append(card["id"])
+            peak.append(len(running))
+        time.sleep(0.2)
+        with guard:
+            running.remove(card["id"])
+        return None
+
+    monkeypatch.setattr(look_lock, "ensure", slow)
+    look_lock.ensure_many(adv["id"], cards, llm_cfg={"base_url": "https://api.openai.com/v1"})
+    assert max(peak) == 3 and len(peak) == 3
+    peak.clear()
+    look_lock.ensure_many(adv["id"], cards, llm_cfg={"base_url": "http://127.0.0.1:1234/v1"})
+    assert max(peak) == 1 and len(peak) == 3
+    # A função "Aparência e fichas" num servidor de nuvem vale mesmo com o narrador local.
+    peak.clear()
+    look_lock.ensure_many(adv["id"], cards, llm_cfg={
+        "base_url": "http://127.0.0.1:1234/v1",
+        "scheduler": {"role_overrides": {"assets": {"base_url": "https://openrouter.ai/api/v1"}}}})
+    assert max(peak) == 3

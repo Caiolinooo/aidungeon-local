@@ -27,6 +27,8 @@ const GROUPS = [
   { id: 'character', label: 'Personagens', hint: 'Decide como os NPCs reagem e o que fazem entre os turnos.' },
   { id: 'state', label: 'Estado', hint: 'Entende a ação, confere regras e classifica itens. Um modelo pequeno e rápido serve.' },
   { id: 'memory', label: 'Memória', hint: 'Resume o que saiu da janela de contexto.' },
+  { id: 'vision', label: 'Aparência e fichas', hint: 'Lê as fotos e os retratos dos personagens e completa as fichas. Precisa de um modelo que enxergue imagens. Num servidor de nuvem, lê até três personagens ao mesmo tempo.' },
+  { id: 'image_prompt', label: 'Prompts de imagem', hint: 'Monta e traduz o texto que vai para o gerador de imagens. Um modelo pequeno e rápido serve, e deixa cada imagem começar mais cedo.' },
 ]
 
 const inputCls = 'w-full rounded-lg border border-subtle bg-canvas px-3 py-2 text-xs text-primary placeholder:text-muted focus:border-accent-pri focus:outline-none'

@@ -120,9 +120,11 @@ def put_voice_settings(body: VoiceSettingsUpdate,
                 raise GameError.bad_request(
                     "invalid_voice",
                     f"unknown narrator_voice {narrator!r}")
-        settings_store.apply_voice_update(conn, update)
         from app import provider_profiles
+        moved = provider_profiles.key_for_new_address(conn, "voice", update)
+        settings_store.apply_voice_update(conn, update)
         provider_profiles.sync_active_profile_from_settings(conn, "voice", update)
+        provider_profiles.mark_active(conn, "voice", moved)
         return _voice_settings_response(conn)
 
 

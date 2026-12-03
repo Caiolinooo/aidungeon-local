@@ -888,33 +888,51 @@ def capture_current_as_profile(
     return masked
 
 
-def key_for_new_llm_address(conn: sqlite3.Connection, update: dict[str, Any]) -> tuple[str | None, str] | None:
+# modalidade: (campo do endereço, campo da chave, override do endereço, leitura do salvo)
+_ADDRESS_FIELDS = {
+    "llm": ("base_url", "api_key", "llm.base_url",
+            lambda conn: settings_store.effective_llm_settings(conn).get("base_url")),
+    "embeddings": ("base_url", "api_key", "embeddings.base_url",
+                   lambda conn: settings_store.effective_embeddings_settings(conn).get("base_url")),
+    "voice": ("base_url", "api_key", "voice.base_url",
+              lambda conn: settings_store.configured_voice_settings(conn).get("base_url")),
+    "image": ("openai_base_url", "openai_api_key", "image.openai_base_url",
+              lambda conn: settings_store.effective_image_settings(conn).get("openai_base_url")),
+}
+
+
+def key_for_new_address(conn: sqlite3.Connection, kind: str, update: dict[str, Any]) -> str | None:
     """Endereço novo sem chave nova: a chave salva era do servidor antigo.
 
     Em produção (2026-12-03) o formulário trocou a OpenAI pela Nous e a chave
     da OpenAI continuou indo, agora para a Nous: 401 em todo turno, e a chave
-    de um provedor entregue a outro. Devolve (perfil salvo desse endereço,
-    chave dele); (None, "") quando nenhum perfil é desse endereço, e a chave
-    antiga sai; ou None quando não há o que trocar.
+    de um provedor entregue a outro. Aqui a chave em `update` passa a ser a do
+    perfil salvo desse endereço, ou "" (a antiga sai) quando nenhum perfil é
+    de lá. Devolve o perfil a marcar como ativo depois de gravar, se houver.
     """
-    new_url = str(update.get("base_url") or "").strip()
-    typed = update.get("api_key")
+    url_field, key_field, override, saved_url = _ADDRESS_FIELDS[kind]
+    new_url = str(update.get(url_field) or "").strip()
+    typed = update.get(key_field)
     if not new_url or typed == "" or settings_store._usable_secret(typed) is not None:
         return None  # endereço igual, chave apagada de propósito ou chave nova junto
-    stored = settings_store._get_override(conn, "llm.base_url")
+    stored = settings_store._get_override(conn, override)
     if stored is None:
-        stored = settings_store.effective_llm_settings(conn).get("base_url")
+        stored = saved_url(conn)
     host = _url_host(new_url)
     if not host or host == _url_host(stored):
         return None
+    update[key_field] = ""
     for profile in _load_raw_profiles(conn):
-        key = effective_profile_key(profile, "llm")
-        if key and _url_host(effective_profile_url(profile, "llm")) == host:
-            return profile["id"], key
-    return None, ""
+        key = effective_profile_key(profile, kind)
+        if key and _url_host(effective_profile_url(profile, kind)) == host:
+            update[key_field] = key
+            return profile["id"] if kind in _normalize_capabilities(profile.get("capabilities")) else None
+    return None
 
 
-def mark_active(conn: sqlite3.Connection, kind: str, profile_id: str) -> None:
+def mark_active(conn: sqlite3.Connection, kind: str, profile_id: str | None) -> None:
+    if not profile_id:
+        return
     active = _load_active_map(conn)
     active[kind] = profile_id
     _save_active_map(conn, active)

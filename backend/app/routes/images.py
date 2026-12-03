@@ -810,8 +810,10 @@ def put_image_settings(body: ImageSettingsUpdate,
     from app import provider_profiles
     update = body.model_dump(exclude_unset=True)
     with db.session() as conn:
+        moved = provider_profiles.key_for_new_address(conn, "image", update)
         settings_store.apply_image_update(conn, update)
         provider_profiles.sync_active_profile_from_settings(conn, "image", update)
+        provider_profiles.mark_active(conn, "image", moved)
         return _image_settings_response(conn)
 
 

@@ -348,6 +348,10 @@ ROLE_GROUPS = {
     "character": ("chronicle", "turn_gate"),
     "state": ("sim_intent", "turn_check"),
     "memory": ("summary",),
+    # Leitura das fotos e retratos (precisa de modelo que veja imagem) e fichas.
+    "vision": ("assets",),
+    # Texto que vai para o gerador de imagens (montagem e tradução).
+    "image_prompt": ("image_prompt",),
 }
 
 

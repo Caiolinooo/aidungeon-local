@@ -1721,7 +1721,13 @@ def _look_worker() -> None:
                 # Sob a trava: quem agendar depois já abre outra thread.
                 _look_running = False
                 return
-            adventure_id, card_id, transport, llm_cfg = _look_queue.popleft()
+            # O elenco da mesma aventura vai junto: num servidor de nuvem o
+            # `ensure_many` lê os personagens ao mesmo tempo.
+            adventure_id, _, transport, llm_cfg = _look_queue[0]
+            batch = [item for item in _look_queue if item[0] == adventure_id]
+            for item in batch:
+                _look_queue.remove(item)
+        card_ids = [item[1] for item in batch]
         try:
             # A leitura de imagem ocupa o narrador: espera o turno acabar para
             # não estourar o prazo do juiz ("adjudicador indisponível").
@@ -1730,14 +1736,15 @@ def _look_worker() -> None:
                 time.sleep(_LOOK_POLL_S)
                 waited += _LOOK_POLL_S
             with db.session() as conn:
-                card = db.get_card(conn, adventure_id, card_id)
-            if card:
-                look_lock.ensure_many(adventure_id, [card], transport=transport, llm_cfg=llm_cfg)
+                cards = [db.get_card(conn, adventure_id, card_id) for card_id in card_ids]
+            cards = [card for card in cards if card]
+            if cards:
+                look_lock.ensure_many(adventure_id, cards, transport=transport, llm_cfg=llm_cfg)
         except Exception as exc:
-            log.warning("look: card %s sem leitura em segundo plano: %s", card_id, type(exc).__name__)
+            log.warning("look: elenco sem leitura em segundo plano: %s", type(exc).__name__)
         finally:
             with _look_guard:
-                _look_queued.discard(card_id)
+                _look_queued.difference_update(card_ids)
 
 
 def _execute_backdrop(job: dict, transport: Any) -> dict:

@@ -19,6 +19,7 @@ import logging
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from typing import Any
 
@@ -31,7 +32,11 @@ log = logging.getLogger("aidungeon.look_lock")
 # cada See: espera uma hora por card.
 _FAILURE_PAUSE_S = 3600.0
 _failures: dict[str, float] = {}
-_reading = threading.Lock()
+_reading_guard = threading.Lock()
+_reading: dict[str, threading.Lock] = {}
+# Leituras ao mesmo tempo num provedor de nuvem. No llama local é uma por vez:
+# ele tem um slot só para elas e segura os outros enquanto codifica a imagem.
+PARALLEL_READS = 3
 
 # v2: "dark brown with reddish highlights" virava cabelo vinho no Flux, e
 # "black graphic t-shirt" ganhava estampa inventada. Cor dominante simples,
@@ -754,25 +759,45 @@ def needs_reading(cards: list[dict]) -> list[dict]:
                  or card.get("portrait_anchor_id") or card.get("portrait_image_id"))]
 
 
+def _card_lock(card_id: str) -> threading.Lock:
+    with _reading_guard:
+        return _reading.setdefault(card_id, threading.Lock())
+
+
+def _parallel_reads(llm_cfg: dict) -> int:
+    target = llm_client.role_config(llm_cfg, "assets")
+    return PARALLEL_READS if llm_client._is_cloud_openai(target) else 1
+
+
 def ensure_many(adventure_id: str, cards: list[dict], *, transport=None,
                 llm_cfg: dict | None = None, limit: int = 6) -> list[dict]:
     """Lê o look de quem tem referência e ainda não tem look; devolve os cards
     atualizados. Teto por chamada: elenco grande não trava o See."""
-    pending = needs_reading(cards)
+    pending = needs_reading(cards)[:limit]
     if not pending:
         return cards
-    updated: dict[str, dict] = {}
-    for card in pending[:limit]:
+    if llm_cfg is None:
+        with db.session() as conn:
+            llm_cfg = settings_store.effective_llm_settings(conn)
+
+    def read(card: dict) -> dict | None:
         try:
-            # Uma leitura por vez: o See e a leitura em segundo plano do fundo
-            # podem pedir o mesmo card. Quem chega depois acha o look gravado
+            # Um leitor por card: o See e a leitura em segundo plano do fundo
+            # podem pedir o mesmo. Quem chega depois acha o look gravado
             # (`ensure` confere a base) e não chama o modelo de novo.
-            with _reading, db.session() as conn:
+            with _card_lock(card["id"]), db.session() as conn:
                 fresh = db.get_card(conn, adventure_id, card["id"]) or card
                 if ensure(conn, fresh, transport=transport, llm_cfg=llm_cfg):
-                    fresh = db.get_card(conn, adventure_id, card["id"])
-                    if fresh:
-                        updated[card["id"]] = fresh
+                    return db.get_card(conn, adventure_id, card["id"])
         except Exception as exc:  # leitura falhou: o See segue com o que tem
             log.warning("look: card %s sem leitura: %s", card.get("id"), type(exc).__name__)
+        return None
+
+    workers = min(_parallel_reads(llm_cfg), len(pending))
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="look") as pool:
+            results = list(pool.map(read, pending))
+    else:
+        results = [read(card) for card in pending]
+    updated = {card["id"]: fresh for card, fresh in zip(pending, results) if fresh}
     return [updated.get(card.get("id"), card) for card in cards]

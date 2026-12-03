@@ -80,7 +80,9 @@ def test_image_relevance_adds_labelled_background_only():
 
 def test_each_function_can_have_its_own_model(admin):
     listed = admin.get("/api/settings/llm/roles").json()
-    assert set(listed["groups"]) == {"story", "character", "state", "memory"}
+    assert set(listed["groups"]) == {"story", "character", "state", "memory", "vision", "image_prompt"}
+    assert listed["groups"]["vision"]["roles"] == ["assets"]
+    assert listed["groups"]["image_prompt"]["roles"] == ["image_prompt"]
     assert listed["groups"]["state"] == {
         "profile_id": "", "base_url": "", "model_alias": "", "api_key": None, "own": False,
         "effective": {"base_url": listed["main"]["base_url"], "model_alias": listed["main"]["model_alias"]},
@@ -104,6 +106,18 @@ def test_each_function_can_have_its_own_model(admin):
     assert llm_client.role_config(cfg, "summary")["base_url"] == cfg["base_url"]
     assert llm_client.role_config(cfg, "summary")["model_alias"] == "resumidor"
     assert llm_client.role_config(cfg, "narrative")["model_alias"] == cfg["model_alias"]
+
+    # Leitura de aparência e prompts de imagem também podem ir para outro modelo.
+    admin.put("/api/settings/llm/roles", json={"groups": {
+        "vision": {"base_url": "https://vision.test/v1", "model_alias": "olho", "api_key": "sk-vision-7777"},
+        "image_prompt": {"model_alias": "tradutor"}}})
+    with db.session() as conn:
+        cfg = settings_store.effective_llm_settings(conn)
+    seen = llm_client.role_config(cfg, "assets")
+    assert (seen["base_url"], seen["model_alias"], seen["api_key"]) == (
+        "https://vision.test/v1", "olho", "sk-vision-7777")
+    assert llm_client.role_config(cfg, "image_prompt")["model_alias"] == "tradutor"
+    assert llm_client.role_config(cfg, "image_prompt")["base_url"] == cfg["base_url"]
 
     # A chave mascarada que a tela reenvia não apaga a salva; base_url vazia volta ao principal.
     admin.put("/api/settings/llm/roles", json={"groups": {"state": {"api_key": "sk-…9999"}}})

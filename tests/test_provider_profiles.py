@@ -248,6 +248,38 @@ def test_a_new_address_never_keeps_the_key_of_the_old_server(client):
     assert key_and_active()[0] == "sk-typed-3333"
 
 
+def test_embeddings_voice_and_image_forms_follow_the_same_key_rule(client):
+    forms = {
+        "embeddings": ("/api/settings/embeddings", "base_url", "api_key", {},
+                       lambda conn: settings_store.effective_embeddings_settings(conn)["api_key"]),
+        "voice": ("/api/settings/voice", "base_url", "api_key", {},
+                  lambda conn: settings_store.configured_voice_settings(conn)["api_key"]),
+        "image": ("/api/settings/image", "openai_base_url", "openai_api_key", {"provider": "openai_compatible"},
+                  lambda conn: settings_store.effective_image_settings(conn)["openai_api_key"]),
+    }
+    saved = client.post("/api/settings/profiles", json={
+        "name": "Nous", "base_url": "https://inference-api.nousresearch.com/v1", "api_key": "sk-nous-own-2222",
+        "capabilities": ["llm", "image", "embeddings"]}).json()["profile"]["id"]
+    for kind, (path, url_field, key_field, extra, read_key) in forms.items():
+        first = client.put(path, json={**extra, url_field: "https://api.openai.com/v1", key_field: "sk-openai-old-1111"})
+        assert first.status_code == 200, first.text
+        # Mesmo servidor: a chave fica.
+        client.put(path, json={**extra, url_field: "https://api.openai.com/v1/"})
+        with db.session() as conn:
+            assert read_key(conn) == "sk-openai-old-1111", kind
+        # Endereço de um perfil salvo, com a chave mascarada que a tela reenvia.
+        client.put(path, json={**extra, url_field: "https://inference-api.nousresearch.com/v1", key_field: "sk-…1111"})
+        with db.session() as conn:
+            assert read_key(conn) == "sk-nous-own-2222", kind
+            active = provider_profiles.list_profiles(conn)["active"][kind]
+        # A voz não é uma modalidade desse perfil: ele empresta a chave, não vira o ativo.
+        assert active == (None if kind == "voice" else saved), kind
+        # Endereço que ninguém conhece: nenhuma das chaves salvas vai para lá.
+        client.put(path, json={**extra, url_field: "https://api.unknown.test/v1"})
+        with db.session() as conn:
+            assert read_key(conn) not in ("sk-openai-old-1111", "sk-nous-own-2222"), kind
+
+
 def test_discover_reuses_saved_profile_key_without_leaking_to_other_hosts(client):
     or_key = "sk-or-discover-5555"
     r = client.post("/api/settings/profiles", json={
