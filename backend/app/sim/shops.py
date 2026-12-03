@@ -45,7 +45,10 @@ def merchants(sim):
 
 
 def minimum(sim, shop, row):
-    rep = (sim.get("factions") or {}).get(shop["faction"], {}).get("rep", 0)
+    factions = sim.get("factions") or {}
+    faction = factions.get(shop["faction"]) or next(
+        (f for f in factions.values() if fold(f["name"]) == fold(shop["faction"])), {})
+    rep = faction.get("rep", 0)
     discount = min(35, max(0, 10 + rep // 4))
     return max(1, (row["price"] * (100 - discount) + 99) // 100)
 

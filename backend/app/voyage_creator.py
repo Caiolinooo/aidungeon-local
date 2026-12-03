@@ -178,6 +178,13 @@ def adapt(document):
                 config.setdefault("resources", []).append(row)
             else:
                 skipped[kind] += 1
+    # Native quests otherwise add the world's default completion XP on top of the author's payout.
+    paid = {effect["quest_id"] for trigger in config.get("triggers", [])
+            if any(e.get("type") == "xp" for e in trigger["apply"])
+            for effect in trigger["apply"] if effect.get("status") == "completed"}
+    for quest in config.get("quests", []):
+        if quest["id"] in paid:
+            quest.setdefault("xp", 0)
     from app.sim.gear import DEFAULT_SLOTS
     slots = (state.get("itemSettings") or {}).get("itemSlots") or []
     slots = [dict(row) for row in slots if isinstance(row, dict) and row.get("slot")]

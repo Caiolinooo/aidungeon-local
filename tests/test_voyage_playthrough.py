@@ -67,3 +67,35 @@ def test_return_to_merchant_and_claim_once(client, monkeypatch):
         assert not triggers.narrative_candidates(saved)
         assert saved["actors"][TEST_AUTH_USER]["xp"] == 52
         assert saved["actors"][TEST_AUTH_USER]["inventory"] == [{"name":"Sinete","qty":1}]
+
+
+def test_authored_delivery_trigger_consumes_exact_item_and_pays_once(client, monkeypatch):
+    entities = {
+        "ring0001": {"components": {"ItemDefinition": {"name": "Sinete", "category": "Armor",
+                                                       "description": "Anel antigo", "bonuses": []}}},
+        "ques0001": {"components": {"Quest": {"name": "O sinete", "questSource": "Lia", "questLocation": "Cais",
+                                              "creationTick": 0, "detailType": "basic", "status": "accepted"}}},
+        "trig0001": {"components": {"TriggerDefinition": {
+            "name": "Entrega", "recurring": True,
+            "conditions": [{"type": "action", "query": "Brisa entrega o sinete a Lia."}],
+            "effects": [{"type": "item-remove", "item": "ring0001", "quantity": 1},
+                        {"type": "quest-complete", "questId": "ques0001"},
+                        {"type": "player-experience", "operator": "add", "value": 40}]}}},
+    }
+    monkeypatch.setattr(voyage_creator, "fetch", lambda *a: {"world": {"title": "Entrega", "initialGameState": {"entities": entities}}})
+    res = client.post("/api/scenarios/creator/voyage/worlds/example/import", headers={"X-Voyage-Key": "test"})
+    assert res.is_success and not res.json()["skipped"]
+    aid = client.post("/api/adventures", json={"scenario_id": res.json()["id"], "character_name": "Brisa"}).json()["id"]
+    path = f"/api/adventures/{aid}/sim"
+    assert client.put(path + "/actor", json={"inventory": [{"name": "Sinete falso", "qty": 1}]}).is_success
+    with db.session() as conn:
+        triggers.commit_narrative(conn, aid, TEST_AUTH_USER, ["trig0001"], 2)
+    view = client.get(path).json()
+    assert view["actor"]["xp"] == 0 and view["quests"][0]["status"] == "accepted"
+    assert client.put(path + "/actor", json={"inventory": [{"name": "Sinete", "qty": 2}]}).is_success
+    with db.session() as conn:
+        for seq in (4, 4, 6):
+            triggers.commit_narrative(conn, aid, TEST_AUTH_USER, ["trig0001"], seq)
+    view = client.get(path).json()
+    assert view["actor"]["inventory"] == [{"name": "Sinete", "qty": 1}]
+    assert view["quests"][0]["status"] == "completed" and view["actor"]["xp"] == 40
