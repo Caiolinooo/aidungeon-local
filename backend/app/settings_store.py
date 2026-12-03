@@ -18,7 +18,7 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from app.errors import GameError
 from app import db
@@ -436,14 +436,7 @@ def effective_image_settings(conn: sqlite3.Connection) -> dict:
     openai = image.get("providers", {}).get("openai_compatible", {})
     prompt_builder = image.get("prompt_builder", {})
 
-    stored_url = _get_override(conn, "image.comfyui_base_url")
-    stored_url = comfyui.get("base_url", "") if stored_url is None else stored_url
-    # Esta máquina cobrindo o Colab pinta com o modelo dela: o escolhido para
-    # o Colab pode nem existir aqui.
-    local_identity = None
-    if _colab_missing(conn, "comfyui", stored_url):
-        snapshot = _get_override(conn, "runtime.local_identity.comfyui")
-        local_identity = snapshot if isinstance(snapshot, dict) else {}
+    local_identity = _covering_identity(conn)
 
     def identity(key: str) -> Any:
         return local_identity.get(key) if local_identity is not None else _get_override(conn, key)
@@ -551,6 +544,22 @@ def effective_image_settings(conn: sqlite3.Connection) -> dict:
     return settings
 
 
+def _covering_identity(conn: sqlite3.Connection) -> dict | None:
+    """Modelos de imagem e vídeo desta máquina enquanto ela cobre o Colab;
+    None quando quem vale é a escolha gravada em `image.comfyui_*`.
+
+    O modelo escolhido para o Colab pode nem existir aqui.
+    """
+    stored_url = _get_override(conn, "image.comfyui_base_url")
+    if stored_url is None:
+        stored_url = (load_file_settings().get("image", {}).get("providers", {})
+                      .get("comfyui", {}).get("base_url", ""))
+    if not _colab_missing(conn, "comfyui", stored_url):
+        return None
+    snapshot = _get_override(conn, "runtime.local_identity.comfyui")
+    return dict(snapshot) if isinstance(snapshot, dict) else {}
+
+
 def apply_image_update(conn: sqlite3.Connection, update: dict) -> set[str]:
     """Persiste overrides de imagem (campos omitidos permanecem).
 
@@ -563,6 +572,19 @@ def apply_image_update(conn: sqlite3.Connection, update: dict) -> set[str]:
     shown = effective_image_settings(conn)
     update = {key: value for key, value in update.items()
               if key not in ("comfyui_base_url", "comfyui_engine") or value != shown[key]}
+    # Engine, amostragem e vídeo trocados enquanto esta máquina cobre o Colab
+    # são dela: vão para a cópia que ela usa e a escolha do Colab não muda.
+    local = _covering_identity(conn)
+
+    def read(key: str) -> Any:
+        return _get_override(conn, key) if local is None else local.get(key)
+
+    def write(key: str, value: Any) -> None:
+        if local is None:
+            _set_override(conn, key, value)
+        else:
+            local[key] = value
+            _set_override(conn, "runtime.local_identity.comfyui", local)
     if update.get("comfyui_steps") is not None:
         sigmas = load_file_settings().get("image", {}).get(
             "providers", {}).get("comfyui", {}).get("sigmas", _DEFAULT_COMFY_SIGMAS)
@@ -603,27 +625,28 @@ def apply_image_update(conn: sqlite3.Connection, update: dict) -> set[str]:
         changed.add("openai_api_key")
     if update.get("comfyui_engine"):
         engine_val = str(update["comfyui_engine"]).strip().lower()
-        _set_override(conn, "image.comfyui_engine", engine_val)
+        write("image.comfyui_engine", engine_val)
         runtime_img = {
             "flux2_klein": "flux2_klein",
             "qwen": "fineview_qwen",
             "z_image_turbo": "z_image_turbo",
         }.get(engine_val)
-        if runtime_img:
+        if runtime_img and local is None:
             _set_override(conn, "runtime.models.image", runtime_img)
         changed.add("comfyui_engine")
-    if _apply_sampling_block(conn, "image.comfyui_flux2", update, (
+    if _apply_sampling_block(read, write, "image.comfyui_flux2", update, (
             ("flux2_steps", "steps"), ("flux2_cfg", "cfg"),
             ("flux2_sampler", "sampler"), ("flux2_megapixels", "megapixels"))):
         changed.update(key for key in (
             "flux2_steps", "flux2_cfg", "flux2_sampler", "flux2_megapixels")
             if key in update and update[key] is not None)
-    if _apply_sampling_block(conn, "image.comfyui_zimage", update, (
+    if _apply_sampling_block(read, write, "image.comfyui_zimage", update, (
             ("zimage_steps", "steps"), ("zimage_cfg", "cfg"),
             ("zimage_shift", "shift"))):
         changed.update(key for key in ("zimage_steps", "zimage_cfg", "zimage_shift")
                        if key in update and update[key] is not None)
-    if _apply_video_choice(conn, update):
+    if _apply_video_choice(conn, update, shown["comfyui_video"], write,
+                           runtime_choice=local is None):
         changed.update(key for key in (
             "video_engine", "video_steps", "video_cfg", "video_width",
             "video_height", "video_frames", "video_fps")
@@ -631,17 +654,18 @@ def apply_image_update(conn: sqlite3.Connection, update: dict) -> set[str]:
     return changed
 
 
-def _apply_sampling_block(conn: sqlite3.Connection, key: str, update: dict,
+def _apply_sampling_block(read: Callable[[str], Any], write: Callable[[str, Any], None],
+                          key: str, update: dict,
                           mapping: tuple[tuple[str, str], ...]) -> bool:
     """Grava steps/cfg no override do bloco sem apagar a identidade já salva."""
     if not any(src in update and update[src] is not None for src, _dest in mapping):
         return False
-    current = _get_override(conn, key)
+    current = read(key)
     merged = dict(current) if isinstance(current, dict) else {}
     for src, dest in mapping:
         if src in update and update[src] is not None:
             merged[dest] = update[src]
-    _set_override(conn, key, merged)
+    write(key, merged)
     return True
 
 
@@ -660,15 +684,19 @@ def _explicit_video_fields(update: dict) -> dict:
     return picked
 
 
-def _apply_video_choice(conn: sqlite3.Connection, update: dict) -> bool:
+def _apply_video_choice(conn: sqlite3.Connection, update: dict, shown: dict,
+                        write: Callable[[str, Any], None], *,
+                        runtime_choice: bool) -> bool:
     """Troca o engine de vídeo e preenche o preset só nos campos omitidos.
 
     Leitura não regrava. Engine que já é `h3` não recebe de novo o quadro 56.
+    `shown` é o bloco de vídeo em uso; `runtime_choice` diz se a troca também
+    é a escolha da tela de Runtime (não é enquanto esta máquina cobre o Colab).
     """
     names = ("video_engine",) + tuple(src for src, _dest in _VIDEO_API_FIELDS)
     if not any(key in update and update[key] is not None for key in names):
         return False
-    current = dict(effective_image_settings(conn)["comfyui_video"])
+    current = dict(shown)
     explicit = _explicit_video_fields(update)
     current_engine = str(current.get("engine") or "ltxv").strip().lower() or "ltxv"
     requested = str(update.get("video_engine") or "").strip().lower()
@@ -693,9 +721,9 @@ def _apply_video_choice(conn: sqlite3.Connection, update: dict) -> bool:
         base.update(explicit)
         if requested:
             base["engine"] = requested
-    if requested in ("ltxv", "wan", "h3"):
+    if runtime_choice and requested in ("ltxv", "wan", "h3"):
         _set_override(conn, "runtime.models.video", requested)
-    _set_override(conn, "image.comfyui_video", _identity_from(base, _VIDEO_FIELDS))
+    write("image.comfyui_video", _identity_from(base, _VIDEO_FIELDS))
     return True
 
 
