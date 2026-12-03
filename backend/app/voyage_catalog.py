@@ -1,4 +1,4 @@
-"""Read a single public Voyage listing page on demand."""
+"""Read a single public Voyage listing page (worlds or mods) on demand."""
 import re
 from threading import BoundedSemaphore
 
@@ -10,14 +10,16 @@ _SETUP_SLOTS = BoundedSemaphore(2)
 ORIGIN = "https://voyage.io"
 
 
-def read_page(page: int) -> dict:
-    response = httpx.get(f"{ORIGIN}/catalog/worlds/page/{page}", timeout=8)
+def read_page(page: int, kind: str = "worlds") -> dict:
+    """Uma página da listagem pública: `kind` é "worlds" ou "mods"."""
+    item = {"worlds": "world", "mods": "mod"}[kind]
+    response = httpx.get(f"{ORIGIN}/catalog/{kind}/page/{page}", timeout=8)
     response.raise_for_status()
     doc = BeautifulSoup(response.text, "html.parser")
     worlds = []
     for article in doc.select("article"):
         link = article.select_one("h2 a[href]")
-        if not link or not re.fullmatch(r"/world/[\w-]+/[^/?#\s]+", link["href"]):
+        if not link or not re.fullmatch(rf"/{item}/[\w-]+/[^/?#\s]+", link["href"]):
             continue
         description = article.select_one("p:not([class])")
         rating = article.select_one(".rating")
@@ -28,9 +30,9 @@ def read_page(page: int) -> dict:
             "url": ORIGIN + link["href"],
         })
     if not worlds:
-        raise ValueError("Página sem mundos reconhecíveis.")
+        raise ValueError("Página sem itens reconhecíveis.")
     return {"worlds": worlds, "next": bool(doc.select_one(
-        f'a[href="/catalog/worlds/page/{page + 1}"]'
+        f'a[href="/catalog/{kind}/page/{page + 1}"]'
     ))}
 
 

@@ -1125,6 +1125,9 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
             beat = (adjudication or {}).get("initiative") or {}
             if beat.get("line") and beat.get("npc") and beat["npc"].casefold() not in text.casefold():
                 text = (text.rstrip() + "\n\n" + beat["line"]).strip()
+            # Trocas de nomes e frases dos mods ligados, sobre o texto final.
+            from app import mods as mod_catalog
+            text = mod_catalog.apply_replacements(adventure_id, text)
             if not text.strip():
                 # Só notas de contexto (cortadas pela stop ou pelo sanitizer) ou
                 # resposta vazia: um continue vazio quebraria choices e chronicle.

@@ -45,3 +45,30 @@ export function disableAdventureMod(adventureId, versionId) {
 export function removeAdventureMod(adventureId, versionId) {
   return request(`/adventures/${adventureId}/mods/${versionId}`, { method: 'DELETE' })
 }
+
+export function updateMod(modId, body) {
+  return request(`/mods/${modId}`, { method: 'PATCH', body })
+}
+
+export function generateMod(body) {
+  return request('/mods/generate', { method: 'POST', body })
+}
+
+export function getModTargets(modId) {
+  return request(`/mods/${modId}/targets`)
+}
+
+export function listScenarioMods(scenarioId) {
+  return request(`/scenarios/${scenarioId}/mods`)
+}
+
+export function addScenarioMod(scenarioId, modVersionId) {
+  return request(`/scenarios/${scenarioId}/mods`, {
+    method: 'POST',
+    body: { mod_version_id: modVersionId },
+  })
+}
+
+export function removeScenarioMod(scenarioId, versionId) {
+  return request(`/scenarios/${scenarioId}/mods/${versionId}`, { method: 'DELETE' })
+}

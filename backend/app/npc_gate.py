@@ -590,6 +590,8 @@ def decide(adventure_id: str, text: str, llm_cfg: dict, transport, user: str = "
     from app.sim import triggers
     with db.session() as conn:
         ensure_saved(conn, adventure_id)
+        from app import mods as mod_catalog
+        mod_catalog.sync_adventure(conn, adventure_id)
         adventure = db.get_adventure(conn, adventure_id) or {}
         candidates = triggers.narrative_candidates(adventure.get("sim_state") or {})
         if not candidates and not _has_living_npc(conn, adventure_id):

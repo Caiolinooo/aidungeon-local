@@ -1,12 +1,18 @@
 """Catálogo de mods, versões imutáveis e aplicação seletiva numa aventura.
 
 O pacote JSON guarda cards, links, append (ai_instructions, plot_essentials,
-authors_note) e os três hooks de script. Aplicar só insere cards e links
-novos, marcados com a versão de origem, e a linha em adventure_mods.
-Não atualiza card existente, action, texto da aventura, sim_state nem map_state.
+authors_note), os três hooks de script, gatilhos (`triggers`) e trocas de
+nomes e frases (`replacements`). Aplicar só insere cards e links novos,
+marcados com a versão de origem, e a linha em adventure_mods.
+Não atualiza card existente, action, texto da aventura nem map_state.
 
-Append e scripts entram na composição só enquanto enabled=1. Desativar não
-apaga conteúdo. Remover apaga só as linhas cuja origem é aquela versão.
+Append, scripts, gatilhos e trocas valem só enquanto enabled=1. Os gatilhos
+ficam em `sim["triggers"]` com id `mod:<versão>:<id>`; `sync_adventure` os
+põe e tira conforme os mods ligados. Desativar não apaga conteúdo. Remover
+apaga só as linhas cuja origem é aquela versão.
+
+Um mundo lista seus mods em `world_config["mods"]`; a aventura criada dele
+já nasce com eles (`apply_world_mods`).
 
 Bancos novos marcam a migration 038 sem rodá-la (o DDL também precisa estar
 no schema.sql). Este módulo não cria tabela sozinho.
@@ -17,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 from typing import Any
 
@@ -36,6 +43,13 @@ _MAX_TEXT = 8_000
 _MAX_SCRIPT = 20_000
 _MAX_TITLE = 120
 _MAX_DESCRIPTION = 2_000
+_MAX_TRIGGERS = 40
+_MAX_TERMS = 300
+_MAX_OPTIONS = 50
+_MAX_WORLD_MODS = 20
+# Efeitos que não dependem de missão, arco ou facção do mundo em que o mod entra.
+_TRIGGER_EFFECTS = ("story", "flag", "xp", "item", "resource")
+_LOCAL_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
 _GUARD_UPDATE = """
 CREATE TRIGGER IF NOT EXISTS mod_versions_no_update
@@ -219,13 +233,90 @@ def normalize_package(raw: Any) -> dict:
             scripting.validate_script_ast(script)
         scripts[hook] = script
 
+    triggers = _normalize_triggers(raw.get("triggers") or [])
+    replacements = _normalize_replacements(raw.get("replacements") or {})
+
     package = {"cards": cards, "links": links, "append": append, "scripts": scripts}
-    if not cards and not links and not any(append.values()) and not any(s.strip() for s in scripts.values()):
+    # Só entram quando existem: o hash dos pacotes antigos não muda.
+    if triggers:
+        package["triggers"] = triggers
+    if replacements:
+        package["replacements"] = replacements
+    if (not cards and not links and not any(append.values())
+            and not any(s.strip() for s in scripts.values()) and not triggers and not replacements):
         raise ValueError("package is empty")
     encoded = canonical_json(package)
     if len(encoded) > _MAX_PACKAGE_CHARS:
         raise ValueError("package is too large")
     return package
+
+
+def _normalize_triggers(rows: Any) -> list[dict]:
+    """Gatilhos no formato do motor (`when`/`apply`), com id local estável."""
+    from app.sim import quests
+    if not isinstance(rows, list):
+        raise ValueError("triggers must be an array")
+    if len(rows) > _MAX_TRIGGERS:
+        raise ValueError("too many triggers")
+    out: list[dict] = []
+    seen: set[str] = set()
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError(f"triggers[{index}] must be an object")
+        local = str(row.get("id") or f"t{index + 1}").strip()
+        if not _LOCAL_ID.fullmatch(local) or local in seen:
+            raise ValueError(f"triggers[{index}].id must be unique letters, digits, - or _")
+        seen.add(local)
+        for effect in row.get("apply") or []:
+            if not isinstance(effect, dict) or effect.get("type") not in _TRIGGER_EFFECTS:
+                raise ValueError(
+                    f"triggers[{index}]: effects must be one of {', '.join(_TRIGGER_EFFECTS)}")
+        try:
+            clean = quests.normalize_trigger({**row, "id": local}, "", set())
+        except quests.QuestError as exc:
+            raise ValueError(f"triggers[{index}]: {exc.message}") from exc
+        out.append({"id": local, "when": clean["when"], "apply": clean["apply"],
+                    "recurring": clean["recurring"]})
+    return out
+
+
+def _normalize_replacements(raw: Any) -> dict[str, list[str]]:
+    """{termo: [opções]}. Lista vazia ou opção vazia apaga o termo do texto."""
+    if not isinstance(raw, dict):
+        raise ValueError("replacements must be an object")
+    if len(raw) > _MAX_TERMS:
+        raise ValueError("too many replacements")
+    out: dict[str, list[str]] = {}
+    for term, options in raw.items():
+        if not isinstance(term, str) or not term.strip() or len(term) > 80:
+            raise ValueError("replacement terms must be text of up to 80 characters")
+        if isinstance(options, str):
+            options = [options]
+        if not isinstance(options, list) or len(options) > _MAX_OPTIONS:
+            raise ValueError(f"replacements[{term}] must be a list of up to {_MAX_OPTIONS} options")
+        clean: list[str] = []
+        for option in options:
+            if not isinstance(option, str) or len(option) > 80 or any(ord(ch) < 32 for ch in option):
+                raise ValueError(f"replacements[{term}] options must be short text")
+            if option.strip() not in clean:
+                clean.append(option.strip())
+        out[term.strip()] = clean
+    return out
+
+
+def contents(package: dict | None) -> dict:
+    """O que o pacote traz, em contagens, para o catálogo."""
+    package = package if isinstance(package, dict) else {}
+    append = package.get("append") if isinstance(package.get("append"), dict) else {}
+    scripts = package.get("scripts") if isinstance(package.get("scripts"), dict) else {}
+    return {
+        "cards": len(package.get("cards") or []),
+        "links": len(package.get("links") or []),
+        "triggers": len(package.get("triggers") or []),
+        "replacements": len(package.get("replacements") or {}),
+        "instructions": sum(1 for text in append.values() if str(text or "").strip()),
+        "scripts": sum(1 for text in scripts.values() if str(text or "").strip()),
+    }
 
 
 def _clean_title(title: str) -> str:
@@ -283,8 +374,9 @@ def _version_detail(row: sqlite3.Row) -> dict:
     return detail
 
 
-def _mod_dict(row: sqlite3.Row, versions: list[dict]) -> dict:
+def _mod_dict(row: sqlite3.Row, versions: list[dict], latest: dict | None = None) -> dict:
     return {
+        "contents": contents(latest),
         "id": row["id"],
         "owner": row["owner"] or "",
         "title": row["title"] or "",
@@ -303,6 +395,14 @@ def _versions_for(conn: sqlite3.Connection, mod_id: str) -> list[dict]:
         (mod_id,),
     ).fetchall()
     return [_version_summary(row) for row in rows]
+
+
+def _latest_package(conn: sqlite3.Connection, mod_id: str) -> dict | None:
+    row = conn.execute(
+        "SELECT package_json FROM mod_versions WHERE mod_id=? ORDER BY version DESC LIMIT 1",
+        (mod_id,),
+    ).fetchone()
+    return _loads_package(row["package_json"]) if row else None
 
 
 def _mod_or_none(conn: sqlite3.Connection, mod_id: str) -> sqlite3.Row | None:
@@ -360,6 +460,26 @@ def publish_version(conn: sqlite3.Connection, username: str, mod_id: str, packag
     return {"mod": _mod_dict(fresh, _versions_for(conn, mod_id)), "version": _version_detail(version)}
 
 
+def update_mod(conn: sqlite3.Connection, username: str, mod_id: str, *,
+               title: str | None = None, description: str | None = None,
+               visibility: str | None = None) -> dict:
+    """Título, descrição e visibilidade. O conteúdo só muda com versão nova."""
+    require_schema(conn)
+    mod = _mod_or_none(conn, mod_id)
+    if mod is None or not _can_read(mod, username):
+        raise GameError.not_found("mod not found")
+    if not _can_edit(mod, username):
+        raise GameError(403, "forbidden", "only the mod owner can change it")
+    conn.execute(
+        "UPDATE mods SET title=?, description=?, visibility=?, updated_at=? WHERE id=?",
+        (_clean_title(title) if title is not None else mod["title"],
+         _clean_description(description) if description is not None else mod["description"],
+         _clean_visibility(visibility) if visibility is not None else mod["visibility"],
+         db.utcnow(), mod_id),
+    )
+    return get_mod(conn, username, mod_id)
+
+
 def list_mods(conn: sqlite3.Connection, username: str, q: str = "") -> dict:
     require_schema(conn)
     query = "SELECT * FROM mods WHERE (visibility='public' OR owner=? OR ?=1)"
@@ -370,10 +490,10 @@ def list_mods(conn: sqlite3.Connection, username: str, q: str = "") -> dict:
         query += " AND (title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')"
         like = f"%{escaped}%"
         params.extend([like, like])
-    query += " ORDER BY updated_at DESC, id ASC LIMIT 40"
+    query += " ORDER BY updated_at DESC, id ASC LIMIT 100"
     mods = []
-    for row in conn.execute(query, params):
-        mods.append(_mod_dict(row, _versions_for(conn, row["id"])))
+    for row in conn.execute(query, params).fetchall():
+        mods.append(_mod_dict(row, _versions_for(conn, row["id"]), _latest_package(conn, row["id"])))
     return {"mods": mods}
 
 
@@ -382,7 +502,7 @@ def get_mod(conn: sqlite3.Connection, username: str, mod_id: str) -> dict:
     mod = _mod_or_none(conn, mod_id)
     if mod is None or not _can_read(mod, username):
         raise GameError.not_found("mod not found")
-    return _mod_dict(mod, _versions_for(conn, mod_id))
+    return _mod_dict(mod, _versions_for(conn, mod_id), _latest_package(conn, mod_id))
 
 
 def get_version(conn: sqlite3.Connection, username: str, mod_id: str, version_id: str) -> dict:
@@ -441,10 +561,19 @@ def _insert_origin_link(conn: sqlite3.Connection, adventure_id: str, version_id:
 
 
 def apply_version(conn: sqlite3.Connection, adventure_id: str, version_id: str,
-                  username: str) -> dict:
-    """Insere só cards/links que ainda não existem. Não reescreve nada do save."""
+                  username: str, *, trusted: bool = False) -> dict:
+    """Insere só cards/links que ainda não existem. Não reescreve nada do save.
+
+    `trusted` é o mod que o autor do mundo escolheu: quem joga o mundo recebe
+    o mod mesmo sem poder lê-lo no catálogo.
+    """
     require_schema(conn)
-    version = _load_readable_version(conn, version_id, username)
+    if trusted:
+        version = conn.execute("SELECT * FROM mod_versions WHERE id=?", (version_id,)).fetchone()
+        if version is None:
+            raise GameError.not_found("mod version not found")
+    else:
+        version = _load_readable_version(conn, version_id, username)
     package = _loads_package(version["package_json"])
     if package is None:
         raise GameError.bad_request("invalid_package", "stored package is unreadable")
@@ -510,6 +639,7 @@ def apply_version(conn: sqlite3.Connection, adventure_id: str, version_id: str,
         enabled = True
     else:
         enabled = bool(existing_apply["enabled"])
+    sync_adventure(conn, adventure_id)
     view = _applied_view(conn, adventure_id, version_id)
     view.update({
         "inserted_cards": inserted_cards,
@@ -543,6 +673,8 @@ def _applied_view(conn: sqlite3.Connection, adventure_id: str, version_id: str) 
         "content_hash": row["content_hash"],
         "enabled": bool(row["enabled"]),
         "applied_at": row["applied_at"],
+        "contents": contents(_loads_package(conn.execute(
+            "SELECT package_json FROM mod_versions WHERE id=?", (version_id,)).fetchone()[0])),
     }
 
 
@@ -569,6 +701,7 @@ def set_enabled(conn: sqlite3.Connection, adventure_id: str, version_id: str,
         "UPDATE adventure_mods SET enabled=? WHERE adventure_id=? AND mod_version_id=?",
         (1 if enabled else 0, adventure_id, version_id),
     )
+    sync_adventure(conn, adventure_id)
     return _applied_view(conn, adventure_id, version_id)
 
 
@@ -593,6 +726,7 @@ def remove_applied(conn: sqlite3.Connection, adventure_id: str, version_id: str)
         "DELETE FROM adventure_mods WHERE adventure_id=? AND mod_version_id=?",
         (adventure_id, version_id),
     )
+    sync_adventure(conn, adventure_id)
     return {
         "removed": True,
         "adventure_id": adventure_id,
@@ -602,22 +736,227 @@ def remove_applied(conn: sqlite3.Connection, adventure_id: str, version_id: str)
     }
 
 
-def _enabled_packages(conn: sqlite3.Connection, adventure_id: str) -> list[dict]:
+def _enabled_versions(conn: sqlite3.Connection, adventure_id: str) -> list[tuple[str, dict]]:
     if not adventure_id or not schema_ready(conn):
         return []
     rows = conn.execute(
-        "SELECT v.package_json FROM adventure_mods am "
+        "SELECT v.id, v.package_json FROM adventure_mods am "
         "JOIN mod_versions v ON v.id=am.mod_version_id "
         "WHERE am.adventure_id=? AND am.enabled=1 "
         "ORDER BY am.applied_at ASC, am.rowid ASC",
         (adventure_id,),
     ).fetchall()
-    packages = []
+    versions = []
     for row in rows:
         package = _loads_package(row["package_json"])
         if package is not None:
-            packages.append(package)
-    return packages
+            versions.append((row["id"], package))
+    return versions
+
+
+def _enabled_packages(conn: sqlite3.Connection, adventure_id: str) -> list[dict]:
+    return [package for _version_id, package in _enabled_versions(conn, adventure_id)]
+
+
+_TRIGGER_PREFIX = "mod:"
+
+
+def sync_adventure(conn: sqlite3.Connection, adventure_id: str) -> bool:
+    """Deixa em `sim["triggers"]` só os gatilhos dos mods ligados. Devolve se mudou.
+
+    Gatilho que já está lá fica como está (guarda o `applied`). Chamado ao
+    aplicar, ligar, desligar e remover, e antes de cada adjudicação: um save
+    restaurado de antes do mod volta a tê-los.
+    """
+    from app.sim import quests, state as sim_state
+    adventure = db.get_adventure(conn, adventure_id)
+    if not adventure:
+        return False
+    wanted: dict[str, dict] = {}
+    for version_id, package in _enabled_versions(conn, adventure_id):
+        for row in package.get("triggers") or []:
+            if isinstance(row, dict) and row.get("id"):
+                wanted[f"{_TRIGGER_PREFIX}{version_id}:{row['id']}"] = row
+    sim = sim_state.load(adventure)
+    stored = quests.triggers_of(sim)
+    mine = {row["id"] for row in stored
+            if isinstance(row, dict) and str(row.get("id") or "").startswith(_TRIGGER_PREFIX)}
+    if mine == set(wanted):
+        return False
+    stored[:] = [row for row in stored
+                 if not (isinstance(row, dict) and row.get("id") in mine - set(wanted))]
+    for trigger_id in sorted(set(wanted) - mine):
+        try:
+            quests.add_trigger(sim, {**wanted[trigger_id], "id": trigger_id})
+        except quests.QuestError as exc:
+            log.warning("mod trigger %s skipped on %s: %s", trigger_id, adventure_id, exc.message)
+    db.set_sim_state(conn, adventure_id, sim)
+    return True
+
+
+def targets(conn: sqlite3.Connection, username: str, mod_id: str) -> dict:
+    """Onde o usuário pode instalar o mod: as aventuras e os mundos dele, com o
+    que já está instalado ou ligado."""
+    from app import access
+    get_mod(conn, username, mod_id)
+    installed = {row["adventure_id"]: row for row in conn.execute(
+        "SELECT am.adventure_id, am.mod_version_id, am.enabled FROM adventure_mods am "
+        "JOIN mod_versions v ON v.id=am.mod_version_id WHERE v.mod_id=?", (mod_id,))}
+    adventures = []
+    for row in conn.execute(
+            "SELECT id, title, owner, updated_at FROM adventures ORDER BY updated_at DESC LIMIT 300"):
+        if not (is_admin(username) or (row["owner"] or "") in ("", username)):
+            continue
+        current = installed.get(row["id"])
+        adventures.append({
+            "id": row["id"], "title": row["title"] or "", "updated_at": row["updated_at"],
+            "mod_version_id": current["mod_version_id"] if current else None,
+            "enabled": bool(current["enabled"]) if current else False,
+        })
+    scenarios = []
+    for scenario in db.list_scenarios(conn):
+        if not access.can_manage(username, scenario.get("owner")):
+            continue
+        config = scenario.get("world_config")
+        rows = config.get("mods") if isinstance(config, dict) else None
+        linked = next((row.get("version_id") for row in rows or []
+                       if isinstance(row, dict) and row.get("mod_id") == mod_id), None)
+        scenarios.append({"id": scenario["id"], "title": scenario.get("title") or "",
+                          "mod_version_id": linked})
+    return {"adventures": adventures, "scenarios": scenarios}
+
+
+def clean_world_mods(raw: Any) -> list[dict]:
+    """Lista de mods de um mundo: [{version_id, mod_id, title}]. Levanta ValueError."""
+    if not isinstance(raw, list) or len(raw) > _MAX_WORLD_MODS:
+        raise ValueError(f"lista de até {_MAX_WORLD_MODS} mods")
+    out: list[dict] = []
+    seen: set[str] = set()
+    for index, row in enumerate(raw):
+        version_id = row.get("version_id") if isinstance(row, dict) else None
+        if not isinstance(version_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", version_id):
+            raise ValueError(f"[{index}]: precisa de version_id")
+        if version_id in seen:
+            continue
+        seen.add(version_id)
+        out.append({
+            "version_id": version_id,
+            "mod_id": str(row.get("mod_id") or "")[:80],
+            "title": str(row.get("title") or "").strip()[:_MAX_TITLE],
+        })
+    return out
+
+
+def apply_world_mods(conn: sqlite3.Connection, adventure_id: str, rows: Any) -> list[str]:
+    """Aplica os mods que o mundo lista. Mod que sumiu do catálogo é pulado."""
+    if not schema_ready(conn):
+        return []
+    applied: list[str] = []
+    for row in rows if isinstance(rows, list) else []:
+        version_id = row.get("version_id") if isinstance(row, dict) else None
+        if not isinstance(version_id, str):
+            continue
+        try:
+            apply_version(conn, adventure_id, version_id, "", trusted=True)
+            applied.append(version_id)
+        except GameError as exc:
+            log.warning("world mod %s skipped on %s: %s", version_id, adventure_id, exc.message)
+    return applied
+
+
+def world_mods_view(conn: sqlite3.Connection, rows: Any) -> list[dict]:
+    """Mods de um mundo com o título e o conteúdo atuais do catálogo."""
+    out: list[dict] = []
+    for row in rows if isinstance(rows, list) else []:
+        version_id = row.get("version_id") if isinstance(row, dict) else None
+        found = conn.execute(
+            "SELECT v.id, v.mod_id, v.version, v.package_json, m.title, m.description, m.owner "
+            "FROM mod_versions v JOIN mods m ON m.id=v.mod_id WHERE v.id=?",
+            (version_id,),
+        ).fetchone() if isinstance(version_id, str) and schema_ready(conn) else None
+        if found is None:
+            out.append({"mod_version_id": version_id, "title": (row or {}).get("title") or "",
+                        "missing": True})
+            continue
+        out.append({
+            "mod_version_id": found["id"], "mod_id": found["mod_id"],
+            "version": int(found["version"]), "title": found["title"] or "",
+            "description": found["description"] or "", "owner": found["owner"] or "",
+            "contents": contents(_loads_package(found["package_json"])), "missing": False,
+        })
+    return out
+
+
+def world_mod_entry(conn: sqlite3.Connection, version_id: str, username: str) -> dict:
+    """Linha de `world_config["mods"]` para uma versão que o usuário pode ler."""
+    require_schema(conn)
+    version = _load_readable_version(conn, version_id, username)
+    mod = _mod_or_none(conn, version["mod_id"])
+    return {"version_id": version["id"], "mod_id": version["mod_id"],
+            "title": (mod["title"] if mod else "") or ""}
+
+
+def _replacement_pattern(terms: list[str]) -> re.Pattern:
+    ordered = sorted(terms, key=len, reverse=True)
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(term) for term in ordered) + r")(?!\w)")
+
+
+def replace_terms(table: dict[str, list[str]], text: str, seed: str) -> str:
+    """Troca cada termo sempre pela mesma opção dentro da mesma `seed`.
+
+    A opção sai do hash de seed+termo: um nome trocado não muda de um turno
+    para o outro. Termo sem opção (ou opção vazia) some do texto.
+    """
+    if not table or not text:
+        return text
+
+    def pick(match: re.Match) -> str:
+        term = match.group(0)
+        options = table.get(term) or [""]
+        digest = hashlib.sha256(f"{seed}\x00{term}".encode("utf-8")).digest()
+        return options[int.from_bytes(digest[:4], "big") % len(options)]
+
+    replaced = _replacement_pattern(list(table)).sub(pick, text)
+    if replaced == text:
+        return text
+    # Termo apagado deixa espaço dobrado ou espaço antes de pontuação.
+    replaced = re.sub(r"[ \t]{2,}", " ", replaced)
+    return re.sub(r" +([,.;:!?])", r"\1", replaced)
+
+
+def enabled_replacements(conn: sqlite3.Connection, adventure_id: str) -> dict[str, list[str]]:
+    """Trocas dos mods ligados. No mesmo termo, vale o mod aplicado primeiro.
+    Termos que aparecem no título de um card da aventura ficam de fora."""
+    table: dict[str, list[str]] = {}
+    for package in _enabled_packages(conn, adventure_id):
+        block = package.get("replacements")
+        if not isinstance(block, dict):
+            continue
+        for term, options in block.items():
+            if isinstance(term, str) and term and isinstance(options, list):
+                table.setdefault(term, [str(option) for option in options])
+    if not table:
+        return table
+    # Nome que já é de um card da aventura fica: trocá-lo renomearia alguém
+    # que a história já conhece.
+    titles = "\n".join(str(row["title"] or "") for row in conn.execute(
+        "SELECT title FROM story_cards WHERE adventure_id=?", (adventure_id,)))
+    for match in set(_replacement_pattern(list(table)).findall(titles)):
+        table.pop(match, None)
+    return table
+
+
+def apply_replacements(adventure_id: str, text: str) -> str:
+    """Passa a narração pelas trocas dos mods ligados. Falha de leitura não barra o turno."""
+    if not text:
+        return text
+    try:
+        with db.session() as conn:
+            table = enabled_replacements(conn, adventure_id)
+    except Exception as exc:
+        log.warning("mod replacements unavailable for %s: %s", adventure_id, exc)
+        return text
+    return replace_terms(table, text, adventure_id)
 
 
 def enabled_appends(conn: sqlite3.Connection, adventure_id: str) -> dict[str, str]:

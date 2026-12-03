@@ -38,7 +38,8 @@ def listing(tmp_db, monkeypatch):
     voyage_index._mem.clear()
     calls: list[int] = []
 
-    def read_page(page: int) -> dict:
+    def read_page(page: int, kind: str = "worlds") -> dict:
+        assert kind == "worlds"
         calls.append(page)
         return {"worlds": PAGES[page], "next": page + 1 in PAGES}
 
@@ -110,7 +111,7 @@ def test_index_survives_a_restart_and_a_failed_refresh(listing, monkeypatch):
 
     voyage_index._mem.clear()  # processo novo: só o arquivo
 
-    def broken(page: int) -> dict:
+    def broken(page: int, kind: str = "worlds") -> dict:
         raise httpx.ConnectError("fora do ar")
 
     monkeypatch.setattr(voyage_catalog, "read_page", broken)
@@ -121,7 +122,7 @@ def test_index_survives_a_restart_and_a_failed_refresh(listing, monkeypatch):
 
 
 def test_first_read_that_stops_halfway_still_shows_what_came(listing, monkeypatch):
-    def half(page: int) -> dict:
+    def half(page: int, kind: str = "worlds") -> dict:
         if page == 2:
             raise httpx.ReadTimeout("lento")
         return {"worlds": PAGES[1], "next": True}

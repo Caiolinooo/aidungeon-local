@@ -98,7 +98,7 @@ _DICT_SECTIONS = ("level_progression", "item_settings", "location_settings", "de
                   "character_creation", "power_learning", "attribute_names")
 _CONTENT_KEYS = ("factions", "arcs", "events", "quests", "triggers", "flags")
 # Só na criação da aventura (routes/adventures._install_world): não viram tabela.
-_SETUP_KEYS = ("rules", "map")
+_SETUP_KEYS = ("rules", "map", "mods")
 KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS + _SETUP_KEYS
 MAX_CHARS = 120_000
 _ID = re.compile(r"^[a-z0-9_-]{1,40}$")
@@ -355,6 +355,12 @@ def _check_outcomes(config: dict, clean: dict, warnings: list[str]) -> None:
 
 
 def _check_setup(config: dict, clean: dict, errors: list[str]) -> None:
+    if "mods" in config:
+        from app import mods as mod_catalog
+        try:
+            clean["mods"] = mod_catalog.clean_world_mods(config["mods"])
+        except ValueError as exc:
+            errors.append(f"mods: {exc}")
     if "rules" in config:
         if config["rules"] not in ("", "d20", "d100"):
             errors.append("rules: use \"d20\", \"d100\" ou \"\"")
@@ -424,6 +430,7 @@ def summary(config: dict | None) -> dict:
         "quests": count("quests"),
         "arcs": count("arcs"),
         "triggers": count("triggers"),
+        "mods": names("mods", 20, "title"),
         "modes": [_text(row.get("name"), 40) for row in modes_rows if isinstance(row, dict) and row.get("name")][:6],
         "permadeath": death.get("permadeath") is True,
         "places": len({*(link.get("from") for link in ((config.get("map") or {}).get("links") or [])

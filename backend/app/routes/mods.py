@@ -8,7 +8,12 @@ O owner monta este router em `app.main`:
 Rotas:
 
     POST   /api/mods
+    POST   /api/mods/generate
+    GET    /api/mods/voyage/search
+    POST   /api/mods/voyage/refresh
     GET    /api/mods?q=
+    GET    /api/mods/{mod_id}/targets
+    PATCH  /api/mods/{mod_id}
     GET    /api/mods/{mod_id}
     POST   /api/mods/{mod_id}/versions
     GET    /api/mods/{mod_id}/versions/{version_id}
@@ -17,16 +22,22 @@ Rotas:
     POST   /api/adventures/{adventure_id}/mods/{version_id}/enable
     POST   /api/adventures/{adventure_id}/mods/{version_id}/disable
     DELETE /api/adventures/{adventure_id}/mods/{version_id}
+    GET    /api/scenarios/{scenario_id}/mods
+    POST   /api/scenarios/{scenario_id}/mods
+    DELETE /api/scenarios/{scenario_id}/mods/{version_id}
 
 Aplicar, ativar, desativar e remover exigem aventura gerenciada (dono ou admin).
+Os mods de um cenário ficam em `world_config["mods"]` e entram nas aventuras
+criadas a partir dele.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 
-from app import auth, db, scripting
+from app import access, auth, db, mods as mod_catalog, scripting, voyage_index
+from app.deps import get_http_transport
 from app.errors import GameError
 from app.mods import (
     apply_version,
@@ -66,6 +77,18 @@ class ModVersionBody(BaseModel):
     package: dict
 
 
+class ModUpdateBody(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    visibility: str | None = Field(default=None, max_length=20)
+
+
+class ModGenerateBody(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=20, max_length=12000)
+    source: str = Field(default="", max_length=300)
+
+
 class ModApplyBody(BaseModel):
     mod_version_id: str
 
@@ -96,6 +119,45 @@ def post_mod(body: ModPublishBody,
         raise _reject_package(exc) from exc
 
 
+@router.post("/mods/generate", status_code=201)
+def post_generate(body: ModGenerateBody,
+                  info: auth.AuthInfo = Depends(auth.require_auth),
+                  transport=Depends(get_http_transport)) -> dict:
+    """Cria um mod privado a partir de uma descrição, com a IA do jogo."""
+    from app import llm_client, mod_draft, settings_store
+    with db.session() as conn:
+        cfg = settings_store.effective_llm_settings(conn)
+    try:
+        package = mod_draft.generate(cfg, body.title, body.description, transport)
+    except llm_client.LlmError as exc:
+        raise GameError(503, exc.code, exc.message) from exc
+    description = "\n\n".join(filter(None, [body.description[:1800], body.source]))
+    with db.session() as conn:
+        return publish_mod(conn, info.user, title=body.title, description=description,
+                           visibility="private", package=package)
+
+
+@router.get("/mods/voyage/search")
+def voyage_mods(q: str = Query("", max_length=120),
+                genre: str = Query("", max_length=40),
+                rating: str = Query("", max_length=20),
+                described: bool = True,
+                sort: str = Query("", max_length=20),
+                page: int = Query(1, ge=1, le=10000),
+                per_page: int = Query(24, ge=1, le=60),
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Busca na listagem pública de mods do Voyage (título, sinopse, classificação)."""
+    voyage_index.ensure_fresh(kind="mods")
+    return voyage_index.search(kind="mods", q=q, genre=genre, rating=rating, described=described,
+                               sort=sort, page=page, per_page=per_page)
+
+
+@router.post("/mods/voyage/refresh", status_code=202)
+def voyage_mods_refresh(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    voyage_index.ensure_fresh(kind="mods", force=True)
+    return voyage_index.search(kind="mods", per_page=1)["index"]
+
+
 @router.get("/mods")
 def get_mods(q: str = "",
              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
@@ -108,6 +170,26 @@ def get_one_mod(mod_id: str,
                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
         return get_mod(conn, info.user, mod_id)
+
+
+@router.get("/mods/{mod_id}/targets")
+def get_targets(mod_id: str,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Aventuras e mundos do usuário, com o estado deste mod em cada um."""
+    with db.session() as conn:
+        return mod_catalog.targets(conn, info.user, mod_id)
+
+
+@router.patch("/mods/{mod_id}")
+def patch_mod(mod_id: str, body: ModUpdateBody,
+              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    try:
+        with db.session() as conn:
+            return mod_catalog.update_mod(
+                conn, info.user, mod_id, title=body.title, description=body.description,
+                visibility=body.visibility)
+    except ValueError as exc:
+        raise GameError.bad_request("invalid_mod", str(exc)) from exc
 
 
 @router.post("/mods/{mod_id}/versions")
@@ -170,3 +252,60 @@ def delete_applied(adventure_id: str, version_id: str,
     with db.session() as conn:
         _managed_adventure(conn, adventure_id, info.user)
         return remove_applied(conn, adventure_id, version_id)
+
+
+def _managed_scenario(conn, scenario_id: str, username: str) -> dict:
+    scenario = db.get_scenario(conn, scenario_id)
+    if not scenario:
+        raise GameError.not_found(f"scenario {scenario_id} not found")
+    if not access.can_manage(username, scenario.get("owner")):
+        raise GameError(403, "forbidden", "only the owner can change this scenario")
+    return scenario
+
+
+def _scenario_mods(scenario: dict) -> list[dict]:
+    config = scenario.get("world_config")
+    rows = config.get("mods") if isinstance(config, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def _save_scenario_mods(conn, scenario: dict, rows: list[dict]) -> dict:
+    config = dict(scenario.get("world_config") or {})
+    if rows:
+        config["mods"] = mod_catalog.clean_world_mods(rows)
+    else:
+        config.pop("mods", None)
+    db.set_scenario_world(conn, scenario["id"], config)
+    return {"mods": mod_catalog.world_mods_view(conn, config.get("mods"))}
+
+
+@router.get("/scenarios/{scenario_id}/mods")
+def get_scenario_mods(scenario_id: str,
+                      info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        return {"mods": mod_catalog.world_mods_view(conn, _scenario_mods(scenario))}
+
+
+@router.post("/scenarios/{scenario_id}/mods")
+def post_scenario_mod(scenario_id: str, body: ModApplyBody,
+                      info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Liga o mod ao mundo: toda aventura criada dele já nasce com o mod."""
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        entry = mod_catalog.world_mod_entry(conn, body.mod_version_id, info.user)
+        rows = [row for row in _scenario_mods(scenario)
+                if row.get("mod_id") != entry["mod_id"] and row.get("version_id") != entry["version_id"]]
+        try:
+            return _save_scenario_mods(conn, scenario, rows + [entry])
+        except ValueError as exc:
+            raise GameError.bad_request("too_many_mods", str(exc)) from exc
+
+
+@router.delete("/scenarios/{scenario_id}/mods/{version_id}")
+def delete_scenario_mod(scenario_id: str, version_id: str,
+                        info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        rows = [row for row in _scenario_mods(scenario) if row.get("version_id") != version_id]
+        return _save_scenario_mods(conn, scenario, rows)

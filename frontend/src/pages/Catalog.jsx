@@ -79,6 +79,7 @@ function WorldSummary({ summary }) {
       <Chips label="Reinos" rows={summary.realms} />
       <Chips label="Facções" rows={summary.factions} />
       <Chips label="Modos" rows={summary.modes} />
+      <Chips label="Mods" rows={summary.mods} />
     </div>
   )
 }
@@ -282,6 +283,19 @@ export default function Catalog({ onPlay, onRemix }) {
           </span>
         </span>
         <span className="shrink-0 text-emerald-400">Pesquisar →</span>
+      </Link>
+      <Link
+        to="/catalog/mods"
+        data-testid="catalog-mods-link"
+        className="flex items-center justify-between gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-4 hover:border-emerald-700"
+      >
+        <span>
+          <span className="block font-semibold">Mods</span>
+          <span className="block text-sm text-zinc-400">
+            Regras e comportamentos para ligar a um mundo ou instalar numa aventura.
+          </span>
+        </span>
+        <span className="shrink-0 text-emerald-400">Abrir →</span>
       </Link>
       <VoyageStudioCatalog />
 

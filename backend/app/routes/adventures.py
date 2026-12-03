@@ -189,6 +189,7 @@ def _install_world(conn, adventure_id: str, config) -> None:
     """JSON de mundo do cenário vira estado de jogo. Mundo inválido não barra a aventura."""
     if not isinstance(config, dict) or not config:
         return
+    from app import mods as mod_catalog
     from app.sim import quests as sim_quests, state as sim_state, world
     adventure = db.get_adventure(conn, adventure_id)
     sim = sim_state.load(adventure or {})
@@ -198,7 +199,10 @@ def _install_world(conn, adventure_id: str, config) -> None:
         log.warning("adventures: mundo do cenário ignorado (%s): %s", adventure_id, exc.message)
         return
     db.set_sim_state(conn, adventure_id, sim)
-    _install_map(conn, adventure_id, world.validate(config)[0].get("map"))
+    clean = world.validate(config)[0]
+    _install_map(conn, adventure_id, clean.get("map"))
+    # Os mods que o autor ligou ao mundo já vêm instalados na aventura.
+    mod_catalog.apply_world_mods(conn, adventure_id, clean.get("mods"))
 
 
 def _install_map(conn, adventure_id: str, plan: dict | None) -> None:

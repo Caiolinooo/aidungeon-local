@@ -1,9 +1,10 @@
-"""Índice local da listagem pública de mundos do Voyage: busca e gêneros.
+"""Índice local das listagens públicas do Voyage (mundos e mods): busca e gêneros.
 
 A listagem pública é alfabética, sem busca nem gênero. Este módulo lê as
 páginas uma por vez, com pausa, guarda título, sinopse, classificação e link
-num arquivo ao lado do banco e responde a busca em cima dele. Os gêneros são
-deduzidos do título e da sinopse: o Voyage não os publica.
+num arquivo ao lado do banco e responde a busca em cima dele. Os gêneros (e,
+nos mods, as categorias) são deduzidos do título e da sinopse: o Voyage não
+os publica. Cada função recebe `kind`: "worlds" ou "mods".
 """
 
 from __future__ import annotations
@@ -81,19 +82,61 @@ _GENRE_WORDS = (
     ("comedia", "Comédia",
      r"comedy|comedic|parody|funny|silly|absurd\w*|meme\w*|humor\w*|satir\w*|comédia"),
 )
-GENRES = tuple(
-    (gid, label, re.compile(rf"(?<![\w-])(?:{words})(?![\w-])", re.IGNORECASE))
-    for gid, label, words in _GENRE_WORDS
+# Categorias de mod: o que ele mexe no jogo.
+_MOD_WORDS = (
+    ("narrador", "Narrador e IA",
+     r"ai|instruction\w*|narrat\w*|storyteller|prompt\w*|pacing|prose|writing|cliche\w*|"
+     r"realis\w*|coheren\w*|immers\w*|degradation|smart\w*|intent\w*"),
+    ("npcs", "NPCs e companheiros",
+     r"npcs?|character\w*|companion\w*|party|dialogue\w*|personalit\w*|relationship\w*|"
+     r"social|romance|follower\w*|faction\w*"),
+    ("combate", "Combate",
+     r"combat|fight\w*|battle\w*|damage|weapon\w*|attack\w*|enem(?:y|ies)|duel\w*|martial|"
+     r"initiative|wound\w*"),
+    ("progressao", "Progressão e sistemas",
+     r"level\w*|xp|experience|skill\w*|trait\w*|attribute\w*|stats?|rank\w*|cultivation|"
+     r"progress\w*|class|classes|abilit\w*|perk\w*|system|systems|reputation|recognition"),
+    ("magia", "Magia e poderes",
+     r"magic\w*|spell\w*|mana|power|powers|superpower\w*|psionic\w*|arcane|ki|chakra"),
+    ("sobrevivencia", "Sobrevivência e ambiente",
+     r"surviv\w*|weather|hunger|thirst|stamina|sanity|fatigue|hazard\w*|temperature|"
+     r"injur\w*|disease\w*|needs"),
+    ("economia", "Economia e itens",
+     r"econom\w*|shop\w*|merchant\w*|trade|trading|gold|currency|items?|loot|inventory|"
+     r"equipment|crafting|money"),
+    ("nomes", "Nomes e filtros",
+     r"names?|replac\w*|filter\w*|cliche\w*|overused|banned words?"),
+    ("mundo", "Mundo e conteúdo",
+     r"world\w*|lore|location\w*|region\w*|maps?|quest\w*|event\w*|creature\w*|monster\w*|"
+     r"bestiary|setting"),
 )
-GENRE_LABELS = {gid: label for gid, label, _pattern in GENRES} | {OTHER: "Outros"}
+
+
+def _compile(table: tuple) -> tuple:
+    return tuple(
+        (gid, label, re.compile(rf"(?<![\w-])(?:{words})(?![\w-])", re.IGNORECASE))
+        for gid, label, words in table
+    )
+
+
+GENRES = _compile(_GENRE_WORDS)
+MOD_GROUPS = _compile(_MOD_WORDS)
+_KINDS = {
+    "worlds": {"file": "voyage_index.json", "link": "world", "groups": GENRES},
+    "mods": {"file": "voyage_mods_index.json", "link": "mod", "groups": MOD_GROUPS},
+}
 
 _lock = threading.Lock()
 _mem: dict = {}
 
 
-def genres_of(title: str, description: str) -> list[str]:
+def labels(kind: str = "worlds") -> dict[str, str]:
+    return {gid: label for gid, label, _pattern in _KINDS[kind]["groups"]} | {OTHER: "Outros"}
+
+
+def genres_of(title: str, description: str, kind: str = "worlds") -> list[str]:
     text = f"{title}\n{description}"
-    found = [gid for gid, _label, pattern in GENRES if pattern.search(text)]
+    found = [gid for gid, _label, pattern in _KINDS[kind]["groups"] if pattern.search(text)]
     return found or [OTHER]
 
 
@@ -102,16 +145,16 @@ def _norm(text: str) -> str:
     return "".join(ch for ch in flat if not unicodedata.combining(ch)).casefold()
 
 
-def _path() -> Path:
-    return Path(db.db_path()).parent / "voyage_index.json"
+def _path(kind: str = "worlds") -> Path:
+    return Path(db.db_path()).parent / _KINDS[kind]["file"]
 
 
-def _prepare(rows: list[dict]) -> list[dict]:
+def _prepare(rows: list[dict], kind: str = "worlds") -> list[dict]:
     """Campos públicos mais o que a busca usa (`_title`, `_text`)."""
     out, seen = [], set()
     for row in rows:
         url = str(row.get("url") or "")
-        match = re.search(r"/world/([\w-]+)/", url)
+        match = re.search(rf"/{_KINDS[kind]['link']}/([\w-]+)/", url)
         if not match or url in seen:
             continue
         seen.add(url)
@@ -120,28 +163,29 @@ def _prepare(rows: list[dict]) -> list[dict]:
         out.append({
             "id": match.group(1), "title": title, "description": description,
             "rating": str(row.get("rating") or "").strip(), "url": url,
-            "genres": genres_of(title, description),
+            "genres": genres_of(title, description, kind),
             "_title": _norm(title), "_text": _norm(f"{title}\n{description}"),
         })
     return out
 
 
-def _state() -> dict:
+def _state(kind: str = "worlds") -> dict:
     """Estado em memória do índice deste banco; lê o arquivo na primeira vez."""
-    path = _path()
+    path = _path(kind)
     with _lock:
-        if _mem.get("path") == path:
-            return _mem
-        _mem.clear()
-        _mem.update({"path": path, "worlds": [], "updated_at": None, "building": [],
-                     "running": False, "page": 0, "error": "", "tried_at": 0.0})
+        state = _mem.get(kind)
+        if state and state["path"] == path:
+            return state
+        state = _mem[kind] = {
+            "path": path, "worlds": [], "updated_at": None, "building": [],
+            "running": False, "page": 0, "error": "", "tried_at": 0.0}
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
-            _mem["worlds"] = _prepare(saved["worlds"])
-            _mem["updated_at"] = saved.get("updated_at")
+            state["worlds"] = _prepare(saved["worlds"], kind)
+            state["updated_at"] = saved.get("updated_at")
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        return _mem
+        return state
 
 
 def _age_s(stamp: str | None) -> float:
@@ -152,12 +196,12 @@ def _age_s(stamp: str | None) -> float:
     return (datetime.now(timezone.utc) - seen).total_seconds()
 
 
-def build(*, pause: float = PAUSE_S) -> int:
-    """Lê a listagem inteira e troca o índice. Devolve quantos mundos entraram.
+def build(kind: str = "worlds", *, pause: float = PAUSE_S) -> int:
+    """Lê a listagem inteira e troca o índice. Devolve quantos itens entraram.
 
     Uma página que falha encerra a leitura sem trocar o índice que já existe.
     """
-    state = _state()
+    state = _state(kind)
     with _lock:
         if state["running"]:
             return 0
@@ -168,9 +212,9 @@ def build(*, pause: float = PAUSE_S) -> int:
         for page in range(1, MAX_PAGES + 1):
             with _lock:
                 state["page"] = page
-            data = voyage_catalog.read_page(page)
+            data = voyage_catalog.read_page(page, kind)
             rows.extend(data["worlds"])
-            prepared = _prepare(rows)
+            prepared = _prepare(rows, kind)
             with _lock:
                 state["building"] = prepared
             if not data.get("next"):
@@ -189,7 +233,8 @@ def build(*, pause: float = PAUSE_S) -> int:
             state.update({"worlds": prepared, "updated_at": stamp})
         return len(prepared)
     except Exception as exc:  # rede, HTML que mudou, disco: o índice antigo fica
-        log.warning("leitura do catálogo do Voyage parou na página %s: %s", state["page"], exc)
+        log.warning("leitura do catálogo do Voyage (%s) parou na página %s: %s",
+                    kind, state["page"], exc)
         with _lock:
             state["error"] = "Não foi possível ler o catálogo do Voyage agora."
         return 0
@@ -200,9 +245,9 @@ def build(*, pause: float = PAUSE_S) -> int:
                 state["building"] = []
 
 
-def ensure_fresh(*, force: bool = False) -> None:
+def ensure_fresh(kind: str = "worlds", *, force: bool = False) -> None:
     """Dispara a leitura em segundo plano quando o índice falta ou envelheceu."""
-    state = _state()
+    state = _state(kind)
     with _lock:
         if state["running"]:
             return
@@ -211,13 +256,14 @@ def ensure_fresh(*, force: bool = False) -> None:
             return
         if not force and state["worlds"] and _age_s(state["updated_at"]) < STALE_S:
             return
-    threading.Thread(target=build, name="voyage-index", daemon=True).start()
+    threading.Thread(target=build, args=(kind,), name=f"voyage-index-{kind}", daemon=True).start()
 
 
-def search(*, q: str = "", genre: str = "", rating: str = "", described: bool = True,
-           sort: str = "", page: int = 1, per_page: int = 24) -> dict:
+def search(kind: str = "worlds", *, q: str = "", genre: str = "", rating: str = "",
+           described: bool = True, sort: str = "", page: int = 1, per_page: int = 24) -> dict:
     """Busca no índice. Sem índice pronto, usa o que a leitura em curso já trouxe."""
-    state = _state()
+    state = _state(kind)
+    names = labels(kind)
     with _lock:
         worlds = state["worlds"] or state["building"]
         index = {
@@ -257,8 +303,8 @@ def search(*, q: str = "", genre: str = "", rating: str = "", described: bool = 
         "worlds": [{key: value for key, value in row.items() if not key.startswith("_")}
                    for row in shown],
         "total": len(found), "page": page, "pages": pages,
-        "genres": [{"id": gid, "label": GENRE_LABELS[gid], "count": genre_counts[gid]}
-                   for gid in GENRE_LABELS if genre_counts.get(gid)],
+        "genres": [{"id": gid, "label": names[gid], "count": genre_counts[gid]}
+                   for gid in names if genre_counts.get(gid)],
         "genres_total": len(by_rating),
         "ratings": [{"id": name, "count": count} for name, count in sorted(rating_counts.items())],
         "index": index,
