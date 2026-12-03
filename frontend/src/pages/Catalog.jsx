@@ -13,7 +13,6 @@ import {
   unlikePublication,
 } from '../api/publications.js'
 import VoyageStudioCatalog from '../components/VoyageStudioCatalog.jsx'
-import VoyageCatalog from '../components/VoyageCatalog.jsx'
 import PublicationPlayModal from '../components/PublicationPlayModal.jsx'
 import { useToast } from '../components/Toast.jsx'
 
@@ -271,7 +270,19 @@ export default function Catalog({ onPlay, onRemix }) {
         </p>
       </div>
 
-      <VoyageCatalog />
+      <Link
+        to="/catalog/voyage"
+        data-testid="catalog-voyage-link"
+        className="flex items-center justify-between gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-4 hover:border-emerald-700"
+      >
+        <span>
+          <span className="block font-semibold">Mundos do Voyage</span>
+          <span className="block text-sm text-zinc-400">
+            Pesquise o catálogo público por texto e gênero e traga a premissa para cá.
+          </span>
+        </span>
+        <span className="shrink-0 text-emerald-400">Pesquisar →</span>
+      </Link>
       <VoyageStudioCatalog />
 
       <form onSubmit={applySearch} className="grid gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-4 sm:grid-cols-[1fr_10rem_9rem_auto]">

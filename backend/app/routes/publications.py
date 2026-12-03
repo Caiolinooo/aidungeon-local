@@ -22,7 +22,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from app import auth, db, publications, voyage_catalog
+from app import auth, db, publications, voyage_catalog, voyage_index
 
 log = logging.getLogger("app.publications")
 
@@ -142,13 +142,29 @@ def _hide_world(result: dict, viewer: str) -> dict:
     return result
 
 
-@router.get("/voyage/worlds")
-def voyage_worlds(page: int = Query(1, ge=1, le=10000),
+@router.get("/voyage/search")
+def voyage_search(q: str = Query("", max_length=120),
+                  genre: str = Query("", max_length=40),
+                  rating: str = Query("", max_length=20),
+                  described: bool = True,
+                  sort: str = Query("", max_length=20),
+                  page: int = Query(1, ge=1, le=10000),
+                  per_page: int = Query(24, ge=1, le=60),
                   info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
-    try:
-        return voyage_catalog.read_page(page)
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(502, "Não foi possível ler o catálogo do Voyage.") from exc
+    """Busca na listagem pública do Voyage, por texto, gênero e classificação.
+
+    O índice é lido em segundo plano na primeira busca e uma vez por dia.
+    """
+    voyage_index.ensure_fresh()
+    return voyage_index.search(q=q, genre=genre, rating=rating, described=described,
+                               sort=sort, page=page, per_page=per_page)
+
+
+@router.post("/voyage/refresh", status_code=202)
+def voyage_refresh(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Pede uma leitura nova da listagem (no máximo uma por minuto)."""
+    voyage_index.ensure_fresh(force=True)
+    return voyage_index.search(per_page=1)["index"]
 
 
 @router.get("/{publication_id}", response_model=PublicationDetail)

@@ -12,6 +12,7 @@ const ScenarioEditor = lazy(() => import('./pages/ScenarioEditor.jsx'))
 const Settings = lazy(() => import('./pages/Settings.jsx'))
 const Users = lazy(() => import('./pages/Users.jsx'))
 const Catalog = lazy(() => import('./pages/Catalog.jsx'))
+const VoyageWorlds = lazy(() => import('./pages/VoyageWorlds.jsx'))
 const Rulesets = lazy(() => import('./pages/Rulesets.jsx'))
 const VisualNovel = lazy(() => import('./pages/VisualNovel.jsx'))
 
@@ -38,6 +39,7 @@ export default function App() {
                   <Route path="/play/:id" element={<AuthGate><Page><Play /></Page></AuthGate>} />
                   <Route path="/adventures/:id/novel" element={<AuthGate><Page><VisualNovel /></Page></AuthGate>} />
                   <Route path="/catalog" element={<AuthGate><Page><Catalog /></Page></AuthGate>} />
+                  <Route path="/catalog/voyage" element={<AuthGate><Page><VoyageWorlds /></Page></AuthGate>} />
                   <Route path="/settings" element={<AuthGate><Page><Settings /></Page></AuthGate>} />
                   <Route path="/users" element={<AuthGate><Page><Users /></Page></AuthGate>} />
                   <Route path="/rulesets" element={<AuthGate><Page><Rulesets /></Page></AuthGate>} />
