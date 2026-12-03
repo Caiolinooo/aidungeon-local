@@ -540,7 +540,7 @@ def effective_image_settings(conn: sqlite3.Connection) -> dict:
         ],
         "prompt_builder": dict(prompt_builder),
     }
-    if colab_serving(conn, "comfyui"):
+    if local_identity is None and colab_serving(conn, "comfyui"):
         hardware = _get_override(conn, "runtime.registration.hardware")
         vram = int((hardware if isinstance(hardware, dict) else {}).get("vram_total_mib") or 0)
         if vram >= 14000:
@@ -557,6 +557,12 @@ def apply_image_update(conn: sqlite3.Connection, update: dict) -> set[str]:
     `openai_api_key=""` remove o override (cai para a env); omitir mantém.
     """
     changed: set[str] = set()
+    # O formulário devolve tudo o que leu. Com o Colab fora, o que ele leu é o
+    # endereço e o engine desta máquina: gravados, viravam a escolha do Colab e
+    # o modelo dele ia para o ComfyUI daqui. Campo igual ao exibido não grava.
+    shown = effective_image_settings(conn)
+    update = {key: value for key, value in update.items()
+              if key not in ("comfyui_base_url", "comfyui_engine") or value != shown[key]}
     if update.get("comfyui_steps") is not None:
         sigmas = load_file_settings().get("image", {}).get(
             "providers", {}).get("comfyui", {}).get("sigmas", _DEFAULT_COMFY_SIGMAS)
@@ -1055,9 +1061,13 @@ def _colab_missing(conn: sqlite3.Connection, service: str, stored: Any) -> bool:
     """O serviço foi posto no Colab e o Colab não está atendendo agora.
 
     URL do Colab digitada à mão não tem batimento para medir e conta como atendendo.
+    O endereço desta máquina não é URL do Colab: quem pinta nele é ela, com o
+    modelo dela.
     """
     if _get_override(conn, f"runtime.placements.{service}") != "colab":
         return False
+    if stored and stored == effective_runtime_settings(conn)["endpoints"][f"local_{service}"]:
+        return True
     registered = _get_override(conn, "runtime.registration.endpoints")
     registered = registered.get(service) if isinstance(registered, dict) else None
     return not (stored and (stored != registered or colab_online(conn)))

@@ -95,7 +95,8 @@ def _post_json(client: httpx.Client, url: str, payload: dict,
     if resp.status_code in (401, 403):
         raise ImageAuthError(f"auth_error: HTTP {resp.status_code} em {what}")
     if resp.status_code != 200:
-        raise ImageError(f"HTTP {resp.status_code} em {what}: {resp.text[:200]}")
+        detail = _comfy_rejection(resp) or resp.text[:200]
+        raise ImageError(f"HTTP {resp.status_code} em {what}: {detail}")
     try:
         data = resp.json()
     except ValueError as exc:
@@ -103,6 +104,37 @@ def _post_json(client: httpx.Client, url: str, payload: dict,
     if not isinstance(data, dict):
         raise ImageError(f"resposta de {what} inválida (não é objeto JSON)")
     return data
+
+
+def _comfy_node_errors(node_errors: Any) -> str:
+    """`node_errors` do ComfyUI em uma linha por nó: qual entrada, qual valor.
+
+    O `details` do ComfyUI já vem como `unet_name: 'x.safetensors' not in [...]`.
+    """
+    lines = []
+    for node_id, node in (node_errors if isinstance(node_errors, dict) else {}).items():
+        node = node if isinstance(node, dict) else {}
+        reasons = [
+            ": ".join(str(item[key]) for key in ("message", "details") if item.get(key))[:300]
+            for item in node.get("errors") or [] if isinstance(item, dict)
+        ]
+        lines.append(f"nó {node_id} ({node.get('class_type') or '?'}): "
+                     + ("; ".join(reasons[:3]) or "sem detalhe"))
+    return " | ".join(lines[:4])
+
+
+def _comfy_rejection(resp: httpx.Response) -> str:
+    """Motivo legível de um /prompt recusado. '' quando o corpo não é do ComfyUI."""
+    try:
+        data = resp.json()
+    except ValueError:
+        return ""
+    if not isinstance(data, dict) or "node_errors" not in data:
+        return ""
+    error = data.get("error") if isinstance(data.get("error"), dict) else {}
+    return _comfy_node_errors(data["node_errors"]) or ": ".join(
+        str(error[key]) for key in ("message", "details") if error.get(key))[:300]
+
 
 def _get_json(client: httpx.Client, url: str,
               headers: dict[str, str], what: str) -> dict:
@@ -1138,8 +1170,9 @@ def _comfy_run(cfg: dict, client: httpx.Client, graph: dict, *,
     if not prompt_id:
         raise ImageError("resposta de /prompt sem prompt_id")
     if submitted.get("node_errors"):
-        raise ImageError(
-            f"workflow recusado pelo ComfyUI: {str(submitted['node_errors'])[:200]}")
+        raise ImageError("workflow recusado pelo ComfyUI: " + (
+            _comfy_node_errors(submitted["node_errors"])
+            or str(submitted["node_errors"])[:200]))
     _emit_progress(progress)
 
     if timeout is None:

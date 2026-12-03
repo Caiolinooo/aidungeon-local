@@ -333,3 +333,52 @@ def test_this_machine_paints_with_its_own_model_while_covering_for_colab(admin):
     with db.session() as conn:
         settings_store._set_override(conn, "runtime.registration.last_seen", "2020-01-01T00:00:00Z")
     assert (image()["comfyui_engine"], image()["comfyui_base_url"]) == ("z_image_turbo", local_url)
+
+
+def test_saving_the_image_form_while_covering_for_colab_keeps_both_choices(admin):
+    """Com o Colab fora, o formulário de imagem mostra o endereço e o engine
+    desta máquina. Salvá-lo gravava os dois por cima da escolha do Colab, e o
+    modelo do Colab ia para o ComfyUI daqui: 400, arquivo fora da lista."""
+    def image() -> dict:
+        with db.session() as conn:
+            return settings_store.effective_image_settings(conn)
+
+    def stored(key: str):
+        with db.session() as conn:
+            return settings_store._get_override(conn, key)
+
+    admin.put("/api/settings/runtime", json={"mode": "local", "models": {"image": "z_image_turbo"}})
+    local_url = image()["comfyui_base_url"]
+    admin.put("/api/settings/runtime", json={
+        "mode": "hybrid", "placements": {"llm": "local", "comfyui": "colab"},
+        "models": {"image": "flux2_klein"}})
+    tunnel = "https://gpu.trycloudflare.com"
+    assert admin.post("/api/runtime/register", json={
+        "endpoints": {"llm": "", "comfyui": tunnel}, "models": MODELS,
+        "hardware": {"gpu_name": "Tesla T4", "vram_total_mib": 15360}}).status_code == 200
+    with db.session() as conn:
+        settings_store._set_override(conn, "runtime.registration.last_seen", "2020-01-01T00:00:00Z")
+
+    shown = admin.get("/api/settings/image").json()
+    assert (shown["comfyui_engine"], shown["comfyui_base_url"]) == ("z_image_turbo", local_url)
+    saved = admin.put("/api/settings/image", json={
+        "comfyui_base_url": shown["comfyui_base_url"],
+        "comfyui_engine": shown["comfyui_engine"], "zimage_steps": 8})
+    assert saved.status_code == 200, saved.text
+    assert stored("image.comfyui_base_url") == tunnel
+    assert stored("image.comfyui_engine") == "flux2_klein"
+    assert stored("runtime.models.image") == "flux2_klein"
+    assert (image()["comfyui_engine"], image()["comfyui_base_url"]) == ("z_image_turbo", local_url)
+
+    # Banco que o defeito já gravou: endereço desta máquina com o modelo do
+    # Colab. Quem pinta nesse endereço é ela, com o modelo dela.
+    with db.session() as conn:
+        settings_store._set_override(conn, "image.comfyui_base_url", local_url)
+    covering = image()
+    assert (covering["comfyui_engine"], covering["comfyui_base_url"]) == ("z_image_turbo", local_url)
+    assert covering["comfyui_zimage"]["clip_device"] == "cpu"
+    # Mesmo com o Colab batendo de novo no mesmo túnel.
+    with db.session() as conn:
+        settings_store._set_override(conn, "runtime.registration.last_seen", db.utcnow())
+    assert image()["comfyui_engine"] == "z_image_turbo"
+    assert image()["comfyui_zimage"]["clip_device"] == "cpu"

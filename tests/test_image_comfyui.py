@@ -186,6 +186,49 @@ def test_comfyui_execution_error_is_reported(tmp_path):
     assert "CUDA out of memory" in str(exc.value)
 
 
+@pytest.mark.parametrize(("response", "expected"), [
+    (httpx.Response(400, json={
+        "error": {"type": "prompt_outputs_failed_validation",
+                  "message": "Prompt outputs failed validation",
+                  "details": "", "extra_info": {}},
+        "node_errors": {"1": {
+            "errors": [{
+                "type": "value_not_in_list", "message": "Value not in list",
+                "details": "unet_name: 'z_image_turbo_bf16.safetensors' not in "
+                           "['flux-2-klein-4b-fp8.safetensors']",
+                "extra_info": {"input_name": "unet_name", "input_config": None,
+                               "received_value": "z_image_turbo_bf16.safetensors"}}],
+            "dependent_outputs": ["16"], "class_type": "UNETLoader"}}}),
+     "HTTP 400 em prompt (ComfyUI): nó 1 (UNETLoader): Value not in list: "
+     "unet_name: 'z_image_turbo_bf16.safetensors' not in "
+     "['flux-2-klein-4b-fp8.safetensors']"),
+    (httpx.Response(400, json={
+        "error": {"type": "missing_node_type",
+                  "message": "Node 'UnetLoaderGGUF' not found. The custom node "
+                             "may not be installed.",
+                  "details": "Node ID '#1'", "extra_info": {}},
+        "node_errors": {}}),
+     "HTTP 400 em prompt (ComfyUI): Node 'UnetLoaderGGUF' not found. The custom "
+     "node may not be installed.: Node ID '#1'"),
+    (httpx.Response(200, json={
+        "prompt_id": "pid-1", "number": 1, "node_errors": {"3": {
+            "errors": [{"type": "value_not_in_list", "message": "Value not in list",
+                        "details": "vae_name: 'x.safetensors' not in []"}],
+            "dependent_outputs": ["16"], "class_type": "VAELoader"}}}),
+     "workflow recusado pelo ComfyUI: nó 3 (VAELoader): Value not in list: "
+     "vae_name: 'x.safetensors' not in []"),
+    (httpx.Response(500, text="boom"), "HTTP 500 em prompt (ComfyUI): boom"),
+])
+def test_comfyui_rejected_prompt_names_the_input_and_the_value(tmp_path, response, expected):
+    """O erro do job guardava os 200 primeiros caracteres do JSON do ComfyUI,
+    cortado antes do nome do campo e do arquivo recusado."""
+    with pytest.raises(image_client.ImageError) as exc:
+        image_client.generate_image(
+            _cfg(tmp_path), "a tower", adventure_id="adv-1", image_id="img-1",
+            transport=httpx.MockTransport(lambda request: response))
+    assert exc.value.message == expected
+
+
 def test_request_key_comfyui_tracks_identity_and_sampler_configuration(tmp_path):
     base = _cfg(tmp_path)
     first = image_client.request_key(base, "a knight", reference_images=[b"one"])
