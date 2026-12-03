@@ -14,7 +14,9 @@ def test_return_to_merchant_and_claim_once(client, monkeypatch):
         "ring": entity("ItemDefinition", name="Sinete", value=12, slot="anel"),
         "quest": entity("Quest", name="O selo do cais", status="available", xp=40),
         "welcome": entity("TriggerDefinition", name="Saudação", conditions=[{"type":"action","query":"O jogador saúda Lia."}],
-                          effects=[{"type":"story","instruction":"Lia responde à saudação."}]),
+                          effects=[{"type":"story","instruction":"Lia responde à saudação."},
+                                   {"type":"item-add","item":"ring","quantity":1},
+                                   {"type":"player-experience","operator":"add","value":12}]),
     }
     monkeypatch.setattr(voyage_creator, "fetch", lambda *a: {"world": {"title": "Cais", "initialGameState":{"entities":entities}}})
     res = client.post("/api/scenarios/creator/voyage/worlds/Cais/import", headers={"X-Voyage-Key":"test"})
@@ -60,4 +62,8 @@ def test_return_to_merchant_and_claim_once(client, monkeypatch):
     assert result["matched_rules"] == ["welcome"] and "responde à saudação" in result["cue"]
     with db.session() as conn:
         triggers.commit_narrative(conn, aid, TEST_AUTH_USER, result["matched_rules"], 2)
-        assert not triggers.narrative_candidates(db.get_adventure(conn,aid)["sim_state"])
+        triggers.commit_narrative(conn, aid, TEST_AUTH_USER, result["matched_rules"], 2)
+        saved = db.get_adventure(conn, aid)["sim_state"]
+        assert not triggers.narrative_candidates(saved)
+        assert saved["actors"][TEST_AUTH_USER]["xp"] == 52
+        assert saved["actors"][TEST_AUTH_USER]["inventory"] == [{"name":"Sinete","qty":1}]

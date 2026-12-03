@@ -27,7 +27,7 @@ def _quest_id(source_id):
     return "v-" + sha256(source_id.encode()).hexdigest()[:24]
 
 
-def _trigger(entity_id, row, quest_ids):
+def _trigger(entity_id, row, quest_ids, items):
     when = []
     for condition in row.get("conditions") or []:
         if not isinstance(condition, dict) or condition.get("type") not in ("story", "action") or not condition.get("query"):
@@ -39,7 +39,26 @@ def _trigger(entity_id, row, quest_ids):
             return None
         kind = effect.get("type")
         quest_id = quest_ids.get(effect.get("questId"))
-        if kind == "story" and effect.get("instruction"):
+        if effect.get("target") is not None:
+            # Target sets in multiplayer are distinct from the acting character.
+            return None
+        if kind in ("item-add", "item-remove") and effect.get("item") in items:
+            qty = effect.get("quantity", 1)
+            if type(qty) is not int or not 1 <= qty <= 99:
+                return None
+            effects.append({"type": "item", "name": items[effect["item"]],
+                            "qty": qty if kind == "item-add" else -qty})
+        elif kind == "player-experience" and effect.get("operator") == "add":
+            xp = effect.get("value")
+            if type(xp) is not int or not 1 <= xp <= 100000:
+                return None
+            effects.append({"type": "xp", "amount": xp})
+        elif kind in ("quest-init", "quest-accept", "quest-plan") and effect.get("value") in quest_ids:
+            status = {"quest-init": "available", "quest-accept": "accepted", "quest-plan": "planned"}[kind]
+            effects.append({"quest_id": quest_ids[effect["value"]], "status": status})
+        elif kind == "write-boolean" and effect.get("operator") == "set" and type(effect.get("value")) is bool and effect.get("key"):
+            effects.append({"type": "flag", "name": effect["key"], "value": effect["value"]})
+        elif kind == "story" and effect.get("instruction"):
             effects.append({"type": "story", "text": effect["instruction"]})
         elif kind == "quest-complete" and quest_id:
             effects.append({"quest_id": quest_id, "status": "completed"})
@@ -65,6 +84,9 @@ def adapt(document):
     quest_ids = {key: _quest_id(key) for key, e in entities.items()
                  if "Quest" in e["components"] and "Archived" not in e["components"]}
 
+    item_names = {key: e["components"]["ItemDefinition"]["name"] for key, e in entities.items()
+                  if "Archived" not in e["components"] and (e["components"].get("ItemDefinition") or {}).get("name")}
+
     def reference_name(entity_id):
         entity = entities.get(entity_id, {}) if isinstance(entity_id, str) else {}
         for component in entity.get("components", {}).values():
@@ -83,7 +105,7 @@ def adapt(document):
             if kind in ("Order", "Template"):
                 continue
             if kind in ("QuestTrigger", "TriggerDefinition"):
-                trigger = _trigger(entity_id, row, quest_ids)
+                trigger = _trigger(entity_id, row, quest_ids, item_names)
                 if trigger:
                     config.setdefault("triggers", []).append(trigger)
                 else:

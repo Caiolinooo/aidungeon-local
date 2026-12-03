@@ -400,14 +400,34 @@ def _apply_quest_effect(sim: dict, effect: dict) -> None:
     )
 
 
-def apply_effects(sim: dict, effects: list, actor_key: str = "") -> list[str]:
+def apply_effects(sim: dict, effects: list, actor_key: str = "", *, exact_items: bool = False) -> list[str]:
     """Todos ou nenhum: se um efeito falha, o estado tocado volta ao que era."""
     saved = {key: copy.deepcopy(sim.get(key)) for key in _TOUCHED}
     notes = []
     try:
         for effect in effects or []:
             if isinstance(effect, dict):
-                note = apply_effect(sim, effect, actor_key)
+                if exact_items and effect.get("type") == "item":
+                    from app.sim import gear
+                    actor = _effect_actor(sim, actor_key)
+                    if actor is None:
+                        raise quests.QuestError("item_not_found", "Personagem ausente.")
+                    inventory = actor.setdefault("inventory", [])
+                    name, qty = effect["name"], effect["qty"]
+                    row = next((r for r in inventory if sim_state.fold(r["name"]) == sim_state.fold(name)), None)
+                    total = (row["qty"] if row else 0) + qty
+                    if not 0 <= total <= 999:
+                        raise quests.QuestError("invalid_quantity", "Quantidade indisponível.")
+                    if row and total == 0:
+                        inventory.remove(row)
+                    elif row:
+                        row["qty"] = total
+                    else:
+                        inventory.append({"name": name, "qty": total})
+                    gear.refresh(sim, actor, _pack(sim))
+                    note = f"{name}: {qty:+d}"
+                else:
+                    note = apply_effect(sim, effect, actor_key)
                 if note:
                     notes.append(note)
     except quests.QuestError:
@@ -572,8 +592,13 @@ def commit_narrative(conn, adventure_id, user, matched, seq):
         row = eligible.get(key)
         if not row or row.get("last_seq") == seq:
             continue
+        effects = [e for e in row["apply"] if e.get("type") != "story"]
+        # Finishing a quest and its payout form one operation, including on recurring rules.
+        finished = {q["id"] for q in quests.quests_of(sim) if q.get("status") == "completed"}
+        if any(e.get("status") == "completed" and e.get("quest_id") in finished for e in effects):
+            continue
         try:
-            apply_effects(sim, [e for e in row["apply"] if e.get("type") != "story"], sim_state.actor_key(user))
+            apply_effects(sim, effects, sim_state.actor_key(user), exact_items=True)
         except quests.QuestError:
             continue
         row["applied"] = True
