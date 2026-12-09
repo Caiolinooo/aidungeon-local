@@ -77,11 +77,14 @@ def reopen(sim: dict) -> str:
 
 
 def on_down(sim: dict, actor: dict, was_down: bool, *, nature: dict | None = None,
-            verdicts: list | None = None) -> list[str]:
-    """Chamado depois de resolver: o actor acabou de cair a 0 PV?"""
+            verdicts: list | None = None, cause: str = "") -> list[str]:
+    """Chamado depois de resolver: o actor acabou de cair a 0 PV?
+
+    `cause`: o golpe que derrubou ("queda: fogo Dragão"); a fraqueza da natureza casa com ele.
+    """
     if was_down or not actor.get("down"):
         return []
-    verdict = resolve_player_death(sim, actor, nature, "queda")
+    verdict = resolve_player_death(sim, actor, nature, cause or "queda")
     if verdicts is not None:
         verdicts.append(verdict)
     return verdict["notes"]
@@ -183,4 +186,4 @@ def refusal(sim: dict | None) -> str:
     if not row or not row.get("narrated"):
         return ""
     return (f"A aventura terminou ({row.get('name') or NAMES.get(row['result'], 'Fim')}). "
-            "O dono pode reabri-la na aba Regras.")
+            "O dono pode reabri-la no Diário.")

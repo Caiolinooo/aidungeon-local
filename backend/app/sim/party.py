@@ -80,9 +80,9 @@ def leave(sim: dict, ident: str) -> str:
 
 def apply_moves(adventure_id: str, moves: list[dict], source_action_id: int | None = None) -> list[str]:
     """Entradas e saídas que a crônica leu na história. Roda depois do commit
-    dela, sob o lock da aventura, só quando o motor está ligado."""
+    dela, sob o lock da aventura, só com pacote, vida do mundo ou grupo."""
     from app import canon, db, events, game_engine
-    from app.sim import engine, packs, quests, state
+    from app.sim import engine, life, packs, quests, state
     notes: list[str] = []
     with game_engine.appending(adventure_id) as conn:
         # O turno foi desfeito entre a crônica e aqui: nada a fazer.
@@ -90,8 +90,8 @@ def apply_moves(adventure_id: str, moves: list[dict], source_action_id: int | No
             return []
         adventure = db.get_adventure(conn, adventure_id) or {}
         sim = state.load(adventure)
-        life_on = isinstance(sim.get("life"), dict) and sim["life"].get("enabled")
-        if not (sim.get("pack") or life_on or sim.get("party")):
+        # Vida do mundo (não o Modo Vida antigo): vale em toda aventura nova.
+        if not (sim.get("pack") or life.world_on(sim) or sim.get("party")):
             return []
         pack = packs.load_pack(sim["pack"]) if sim.get("pack") else None
         for move in moves[:4]:

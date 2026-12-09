@@ -620,8 +620,9 @@ def test_a_truncated_reply_is_used_when_it_already_decides(monkeypatch):
 # ------------------------------------------------------------- ambiente
 _REPLY_KEYS = {"decision", "outcome", "cue", "reactions", "initiative", "relation_updates"}
 _SURROUNDINGS_RULE = (
-    "- `surroundings` gives place, hour, weather, crowd and each present person's strongest "
-    "feeling. Let them shape reactions (witnesses, guards, darkness, fear). Do not quote them."
+    "- `surroundings` gives place, hour, weather, crowd and, for each present person, the "
+    "strongest feeling and the main wish. Let them shape reactions (witnesses, guards, darkness, "
+    "fear, what they want). Do not quote them."
 )
 
 
@@ -708,3 +709,76 @@ def test_gate_reply_schema_is_unchanged(tmp_db, monkeypatch):
     assert _SURROUNDINGS_RULE in npc_gate._SYSTEM
     sent = json.loads(messages[1]["content"])
     assert sent["surroundings"][1:] == ["Tomás: raiva forte por Jogador"]
+
+
+# ------------------------------------------------- revisão: tamanho do payload
+def _dense_cast(conn, adventure_id, n=60):
+    from app import progression
+    cards = [db.insert_card(conn, adventure_id, title=f"Morador{i:02d}", type="character",
+                            triggers=[f"Morador{i:02d}"], entry="Mora na vila há anos. " * 20,
+                            sheet=json.dumps({"status": "alive"}))
+             for i in range(n)]
+    for i, card in enumerate(cards):
+        sheet = {"status": "alive", "personality": "teimosa e generosa " * 30,
+                 "background": "nasceu no porto " * 30, "notes": "fato antigo " * 40}
+        for j, other in enumerate(cards):
+            if i == j:
+                continue
+            for k in range(8):
+                sheet = progression.update_relation(
+                    sheet, other["id"], affinity=((i + j + k) % 7) - 3, trust=1,
+                    event=f"Conversaram sobre o tempo na praça número {k} da vila")
+        db.update_card(conn, adventure_id, card["id"], {"sheet": json.dumps(sheet, ensure_ascii=False)})
+    return cards
+
+
+def test_gate_payload_stays_small_with_a_dense_cast(tmp_db):
+    """Revisão: 60 NPCs com relações densas mandavam 124 mil caracteres ao juiz."""
+    with db.session() as conn:
+        adv = db.insert_adventure(conn, title="Vila")
+        cards = _dense_cast(conn, adv["id"])
+        db.insert_action(conn, adv["id"], 0, "story",
+                         "Morador01, Morador02, Morador03 e Morador04 discutem na praça.")
+        payload, roster = npc_gate._payload(conn, adv["id"], "Eu acalmo Morador01.", "")
+    size = len(json.dumps(payload, ensure_ascii=False))
+    print(f"payload do juiz: {size} caracteres")
+    assert size < 15000, size
+    lines = payload["relationships_between_npcs"].splitlines()
+    assert 0 < len(lines) <= 12 and "(" not in payload["relationships_between_npcs"]
+    present_names = {f"Morador{i:02d}" for i in range(1, 5)}
+    for line in lines:
+        left, right = line.split(":")[0].split(" → ")
+        assert left in present_names and right in present_names
+    present = [person for person in roster if person["present"]]
+    assert len(present) == 4
+    for person in present:
+        assert len(person["relationships"]) <= 6
+        assert set(person["relationships"]) <= present_names
+        assert all(set(rel) == {"trust", "fear", "affinity"} for rel in person["relationships"].values())
+
+
+def test_gate_surroundings_carry_the_main_wish(tmp_db):
+    with db.session() as conn:
+        adv = db.insert_adventure(conn, title="Cais")
+        tomas = _person(conn, adv["id"], "Tomás", [_feeling("ressentimento", 95)])
+        nara = _person(conn, adv["id"], "Nara")
+        lia = _person(conn, adv["id"], "Lia", [_feeling("medo", 60, toward=tomas["id"])])
+        bram = _person(conn, adv["id"], "Bram", [_feeling("gratidao", 90)])
+        db.set_sim_state(conn, adv["id"], {"life": {
+            "enabled": False, "world_on": True, "day": 1, "minute": 600, "events": [],
+            "npcs": {
+                tomas["id"]: {"desires": [
+                    {"kind": "riqueza", "intensity": 30, "target": ""},
+                    {"kind": "vinganca", "intensity": 80, "target": nara["id"], "target_name": "Nara"}]},
+                nara["id"]: {"desires": [{"kind": "amor", "intensity": 99, "target": "player"}]},
+            }}})
+        db.insert_action(conn, adv["id"], 0, "story", "Tomás, Nara, Lia e Bram esperam no cais.")
+        payload, _roster = npc_gate._payload(conn, adv["id"], "Eu cumprimento Tomás.", "")
+    lines = payload["surroundings"]
+    assert len(lines) <= 4
+    assert any("quer" in line for line in lines)
+    assert "Tomás: ressentimento forte por Jogador; quer vingança (Nara)" in lines
+    assert "Nara: quer amor (Jogador)" in lines
+    assert all(len(line) <= 160 for line in lines)
+    assert not any(line.startswith("Lia") for line in lines)  # o 4º mais forte fica de fora
+    assert "main wish" in npc_gate._SYSTEM

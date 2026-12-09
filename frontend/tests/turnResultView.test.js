@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  ADVENTURE_ENDED_TEXT,
+  adventureClosed,
   effectView,
+  endedSeal,
   ladderSteps,
+  mergeTurnRules,
   outcomeView,
   presentHud,
   presentTurn,
@@ -107,4 +111,57 @@ test('hud com PV, XP e ouro nulos (Modo Vida sem pack) não mostra 0/0', () => {
   assert.equal(view.gold, null)
   assert.equal(view.level.next, null)
   assert.equal(view.level.pct, null)
+})
+
+// --- fim da aventura e morte na barra da cena ---
+
+test('hud guarda o fim com nome e narração, e a morte do personagem', () => {
+  const view = presentHud({
+    engine: true,
+    actor: { name: 'Ana', hp: null, dead: true },
+    ended: { result: 'lose', name: 'Derrota', turn: 7, narrated: true },
+  })
+  assert.deepEqual(view.ended, { result: 'lose', name: 'Derrota', narrated: true })
+  assert.equal(view.dead, true)
+  assert.deepEqual(endedSeal(view), { label: 'Derrota: você morreu', result: 'lose' })
+})
+
+test('backend antigo: fim sem narrated e actor sem dead têm padrão seguro', () => {
+  const old = presentHud({ engine: true, actor: { name: 'Ana' }, ended: { result: 'win', name: 'Vitória', turn: 2 } })
+  assert.deepEqual(old.ended, { result: 'win', name: 'Vitória', narrated: false })
+  assert.equal(old.dead, false)
+  assert.deepEqual(endedSeal(old), { label: 'Fim: Vitória', result: 'win' })
+  const odd = presentHud({ engine: true, ended: true })
+  assert.deepEqual(odd.ended, { result: '', name: '', narrated: false })
+  assert.deepEqual(endedSeal(odd), { label: 'Fim', result: '' })
+  const alive = presentHud({ engine: true, actor: { name: 'Ana' }, ended: null })
+  assert.equal(alive.ended, false)
+  assert.equal(endedSeal(alive), null)
+  assert.equal(endedSeal(null), null)
+  // Derrota sem morte (o dono encerrou): não diz que morreu.
+  const lost = presentHud({ engine: true, actor: { dead: false }, ended: { result: 'lose', name: 'Derrota' } })
+  assert.equal(endedSeal(lost).label, 'Fim: Derrota')
+})
+
+test('compositor trava só depois do fim narrado', () => {
+  assert.equal(adventureClosed({ ended: { result: 'lose', narrated: true } }), true)
+  assert.equal(adventureClosed({ ended: { result: 'lose', narrated: false } }), false)
+  assert.equal(adventureClosed({ ended: null }), false)
+  assert.equal(adventureClosed(null), false)
+  assert.equal(ADVENTURE_ENDED_TEXT, 'A aventura terminou. O dono pode reabri-la no Diário.')
+})
+
+test('cartão do turno: o que o fim do turno trouxe soma ao chip, e o recarregado vence', () => {
+  const chip = { action_id: 9, outcome: { name: 'Sucesso' }, effects: [] }
+  const done = { effects: [{ kind: 'death', tone: 'bad', label: 'Morreu' }] }
+  const merged = mergeTurnRules(chip, null)
+  assert.equal(merged, chip)
+  assert.equal(mergeTurnRules(null, done), done)
+  assert.equal(mergeTurnRules(null, null), null)
+  const both = mergeTurnRules({ ...chip, extra: 1 }, done)
+  assert.deepEqual(both.effects, done.effects)
+  assert.deepEqual(both.outcome, chip.outcome)
+  assert.equal(both.extra, 1)
+  const view = presentTurn(both)
+  assert.deepEqual(view.effects.map((e) => e.kind), ['death'])
 })

@@ -498,15 +498,17 @@ def test_narrator_sees_environment_line_without_rules(tmp_db):
 
 
 def test_environment_line_rides_with_the_sim_block(tmp_db):
-    """Mesmo bloco e mesmo orçamento do estado simulado, com o ambiente na frente."""
+    """Sem pacote: o ambiente na frente e o bloco [Vida] logo depois, sem [Estado simulado]."""
     from app.sim import life as sim_life
     from app.sim import state as sim_state
-    adv = make_adventure(title="Vila")
+    adv = make_adventure(title="Vila", owner="ana")
     add_action(adv["id"], 0, "start", "A vila dorme.")
     with db.session() as conn:
+        db.insert_card(conn, adv["id"], title="Ana", type="character", player_username="ana")
         sim = sim_state.empty()
         sim_life.enable(sim, 5)
         sim["life"]["minute"] = 1290
+        sim_life.ensure_player(sim, "ana", "Ana")["needs"]["fome"] = 15
         db.set_sim_state(conn, adv["id"], sim)
     with db.session() as conn:
         adv = db.get_adventure(conn, adv["id"])
@@ -514,9 +516,46 @@ def test_environment_line_rides_with_the_sim_block(tmp_db):
         built = cb.build_context(adv, actions, _cfg(conn), conn)
     final = built.messages[-1]["content"]
     assert "[Ambiente] 21h · " in final
+    assert "[Estado simulado]" not in final
     ambient = final.index("[Ambiente]")
-    block = final.index("[Estado simulado]")
+    block = final.index("[Vida]")
     assert ambient < block
-    # Uma linha só, colada no bloco do motor.
+    # Uma linha só, colada no bloco de vida.
     assert final[ambient:block].count("\n") == 1
     assert final[ambient:block].endswith("contradiga.\n")
+    assert "Você: Faminto." in final
+
+
+def test_life_block_reaches_the_narrator_without_pack(tmp_db):
+    """Sede em 20, boatos novos: tudo no <lore>, a hora uma vez só, os boatos com orçamento próprio."""
+    from app.sim import state as sim_state
+    adv = make_adventure(title="Porto", owner="ana")
+    add_action(adv["id"], 0, "start", "Ana chega à Taverna do Porto.")
+    with db.session() as conn:
+        db.insert_card(conn, adv["id"], title="Ana", type="character", player_username="ana")
+        tavern = db.insert_card(conn, adv["id"], title="Taverna do Porto", type="location")
+        needs = {key: 80 for key in ("fome", "sede", "energia", "higiene", "social", "diversao", "bexiga")}
+        needs["sede"] = 20
+        sim = sim_state.empty()
+        sim["here"] = {"card_id": tavern["id"]}
+        sim["actors"] = {"ana": {"name": "Ana", "needs": needs,
+                                 "deprivation": {"fome": 0, "sede": 0, "energia": 0}}}
+        sim["life"] = {
+            "enabled": False, "world_on": True, "day": 2, "minute": 1290, "npcs": {},
+            "events": [{"id": "e1", "kind": "briga", "day": 2, "minute": 600, "importance": 3,
+                        "text": "Dois estivadores brigaram no cais."}],
+            "known": [{"id": "e1"}],
+        }
+        db.set_sim_state(conn, adv["id"], sim)
+    with db.session() as conn:
+        adv = db.get_adventure(conn, adv["id"])
+        actions = db.list_actions(conn, adv["id"])
+        # Orçamento do estado do jogador apertado: o bloco de vida tem o seu.
+        built = cb.build_context(adv, actions, _cfg(conn, budgets={"player_state": 40}), conn)
+    final = built.messages[-1]["content"]
+    lore = final[: final.index(cb.LORE_CLOSE)]
+    assert "[Vida] Dia 2" in lore
+    assert "Você: Com muita sede" in lore
+    assert "Boatos aqui: Dois estivadores brigaram no cais." in lore
+    assert lore.count("21h") == 1
+    assert "21:30" not in lore

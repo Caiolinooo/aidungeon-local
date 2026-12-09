@@ -338,9 +338,11 @@ def test_drink_button_needs_water_at_hand(client, inventory, filled):
     adv = make_adventure(title="Deserto", owner=TEST_AUTH_USER)
     _dying_of_thirst(adv["id"], inventory=inventory)
     res = client.post(f"/api/adventures/{adv['id']}/sim/life/advance", json={"minutes": 15, "activity": "drink"})
-    assert res.status_code == 200, res.text
+    # Sem água, o botão recusa e o tempo não passa (antes passava calado).
+    assert res.status_code == (200 if filled else 409), res.text
     actor = _loaded(adv["id"])["actors"][state.actor_key(TEST_AUTH_USER)]
     assert (actor["needs"]["sede"] > 50) is filled
+    assert not actor.get("dead")
 
 
 def test_time_button_writes_relations_to_the_sheets(client):
@@ -456,3 +458,218 @@ def test_tts_plan_passes_the_game_minute_to_emotions(client, monkeypatch):
     with db.session() as conn:
         # Só leitura: a cópia não grava nada.
         assert state.load(db.get_adventure(conn, adv["id"]))["life"]["minute"] == 600
+
+
+# --- fim da aventura: tempo recusado, reabrir revive, HUD mostra a morte ----------------
+
+_ENDED = "A aventura terminou. O dono pode reabri-la no Diário."
+
+
+def _died_of_thirst(client, adventure_id: str, inventory: list | None = None) -> None:
+    _dying_of_thirst(adventure_id, inventory=inventory)
+    res = client.post(f"/api/adventures/{adventure_id}/sim/life/advance", json={"minutes": 60, "activity": "other"})
+    assert res.status_code == 200, res.text
+    assert _loaded(adventure_id)["ended"]["result"] == "lose"
+
+
+@pytest.mark.parametrize(("path", "body"), [
+    ("life/advance", {"minutes": 60, "activity": "other"}),
+    ("life/step", {"minutes": 60}),
+    ("life/catchup", {"minutes": 120, "key": "manual:1"}),
+], ids=["advance", "step", "catchup"])
+def test_time_routes_refuse_after_the_end(client, path, body):
+    adv = make_adventure(title="Fim", owner=TEST_AUTH_USER)
+    _died_of_thirst(client, adv["id"])
+    before = _loaded(adv["id"])["life"]
+    res = client.post(f"/api/adventures/{adv['id']}/sim/{path}", json=body)
+    assert res.status_code == 409, res.text
+    assert res.json()["error"]["code"] == "adventure_ended"
+    assert res.json()["error"]["message"] == _ENDED
+    assert _loaded(adv["id"])["life"] == before
+
+
+def test_reopen_after_a_defeat_brings_the_player_back(client):
+    adv = make_adventure(title="Deserto", owner=TEST_AUTH_USER)
+    _died_of_thirst(client, adv["id"], inventory=["Cantil de água"])
+    with db.session() as conn:
+        card = db.player_character(conn, adv["id"], TEST_AUTH_USER)
+    assert json.loads(card["sheet"])["status"] == "dead"
+
+    res = client.post(f"/api/adventures/{adv['id']}/sim/ending", json={"reopen": True})
+    assert res.status_code == 200, res.text
+    sim = _loaded(adv["id"])
+    actor = sim["actors"][state.actor_key(TEST_AUTH_USER)]
+    assert not sim.get("ended") and not actor.get("dead") and actor["down"] is False
+    assert actor["needs"]["sede"] == 50 and actor["deprivation"]["sede"] == 0
+    with db.session() as conn:
+        assert json.loads(db.get_card(conn, adv["id"], card["id"])["sheet"])["status"] == "alive"
+
+    # 10 h sem beber: a sede cai e a privação volta a contar, sem matar.
+    res = client.post(f"/api/adventures/{adv['id']}/sim/life/advance", json={"minutes": 600, "activity": "other"})
+    assert res.status_code == 200, res.text
+    actor = _loaded(adv["id"])["actors"][state.actor_key(TEST_AUTH_USER)]
+    assert actor["needs"]["sede"] == 0 and 0 < actor["deprivation"]["sede"] < 3
+    res = client.post(f"/api/adventures/{adv['id']}/sim/life/advance", json={"minutes": 30, "activity": "drink"})
+    assert res.status_code == 200, res.text
+    actor = _loaded(adv["id"])["actors"][state.actor_key(TEST_AUTH_USER)]
+    assert actor["needs"]["sede"] > 50 and actor["deprivation"]["sede"] == 0
+
+
+def test_reopen_after_a_win_leaves_the_bodies_alone(client):
+    adv = make_adventure(title="Vitória", owner=TEST_AUTH_USER)
+    sim = _sim()
+    _player(sim, dead=True, needs=_needs(sede=0))
+    sim["ended"] = {"result": "win", "name": "Vitória", "turn": 1, "text": "", "narrated": True}
+    _save(adv["id"], sim)
+    res = client.post(f"/api/adventures/{adv['id']}/sim/ending", json={"reopen": True})
+    assert res.status_code == 200, res.text
+    assert _loaded(adv["id"])["actors"][state.actor_key(TEST_AUTH_USER)]["dead"] is True
+
+
+def test_hud_shows_the_dead_player_and_the_narrated_end(client):
+    adv = make_adventure(title="Fim", owner=TEST_AUTH_USER)
+    _died_of_thirst(client, adv["id"])
+    hud = client.get(f"/api/adventures/{adv['id']}/sim/hud").json()
+    assert hud["actor"]["dead"] is True
+    assert hud["ended"] == {"result": "lose", "name": "Derrota", "turn": 0, "narrated": False}
+
+    alive = make_adventure(title="Vivo", owner=TEST_AUTH_USER)
+    sim = _sim()
+    _player(sim)
+    _save(alive["id"], sim)
+    hud = client.get(f"/api/adventures/{alive['id']}/sim/hud").json()
+    assert hud["actor"]["dead"] is False and hud["ended"] is None
+
+
+RING = {"needs": {}, "death": "immortal", "label": "", "weaknesses": [],
+        "sources": ["item: Anel de imortalidade"]}
+
+
+def test_hud_nature_drops_the_ring_once_it_is_gone(client):
+    adv = make_adventure(title="Anel", owner=TEST_AUTH_USER)
+    with db.session() as conn:
+        db.insert_card(conn, adv["id"], title="Ana", type="character", player_username=TEST_AUTH_USER,
+                       sheet=json.dumps({"life_profile": {"nature": RING}}))
+    sim = _sim()
+    _player(sim, inventory=[])
+    _save(adv["id"], sim)
+    body = client.get(f"/api/adventures/{adv['id']}/sim/hud").json()["body"]
+    assert "imortal" not in body["nature"].casefold()
+
+    # Sem pacote, o inventário do widget também conta.
+    with db.session() as conn:
+        db.update_adventure_ui_state(conn, adv["id"], {"inventory": [{"name": "Anel de imortalidade"}]})
+    body = client.get(f"/api/adventures/{adv['id']}/sim/hud").json()["body"]
+    assert "imortal" in body["nature"].casefold()
+
+
+@pytest.mark.parametrize(("activity", "code", "message"), [
+    ("drink", "nothing_to_drink",
+     "Não há água por perto nem no inventário. Procure um rio, uma taverna ou um cantil."),
+    ("eat", "nothing_to_eat", "Não há comida por perto nem no inventário."),
+], ids=["beber", "comer"])
+def test_eat_and_drink_buttons_without_supplies_do_not_pass_time(client, activity, code, message):
+    adv = make_adventure(title="Ermo", owner=TEST_AUTH_USER)
+    sim = _sim(minute=600)
+    _player(sim)
+    _save(adv["id"], sim)
+    res = client.post(f"/api/adventures/{adv['id']}/sim/life/advance", json={"minutes": 30, "activity": activity})
+    assert res.status_code == 409, res.text
+    assert res.json()["error"] == {**res.json()["error"], "code": code, "message": message}
+    assert _loaded(adv["id"])["life"]["minute"] == 600
+
+
+def test_feed_button_names_the_source_of_the_nature(client):
+    vampire = {"needs": {"fome": "none", "sede": {"replaced_by": "sangue"}}, "death": "mortal",
+               "label": "Vampiro", "weaknesses": [], "sources": ["ficha: vampiro"]}
+    adv = make_adventure(title="Noite", owner=TEST_AUTH_USER)
+    with db.session() as conn:
+        db.insert_card(conn, adv["id"], title="Ana", type="character", player_username=TEST_AUTH_USER,
+                       sheet=json.dumps({"life_profile": {"nature": vampire}}))
+    sim = _sim(minute=600)
+    _player(sim)
+    _save(adv["id"], sim)
+    res = client.post(f"/api/adventures/{adv['id']}/sim/life/advance", json={"minutes": 30, "activity": "drink"})
+    assert res.status_code == 409 and res.json()["error"]["code"] == "cannot_feed"
+    assert res.json()["error"]["message"] == "Você só se alimenta de sangue."
+    # Fora de casa, alimentar-se passa o tempo e enche a sede trocada.
+    res = client.post(f"/api/adventures/{adv['id']}/sim/life/advance", json={"minutes": 30, "activity": "feed"})
+    assert res.status_code == 200, res.text
+    assert _loaded(adv["id"])["life"]["minute"] == 630
+
+    human = make_adventure(title="Dia", owner=TEST_AUTH_USER)
+    sim = _sim(minute=600)
+    _player(sim)
+    _save(human["id"], sim)
+    res = client.post(f"/api/adventures/{human['id']}/sim/life/advance", json={"minutes": 30, "activity": "feed"})
+    assert res.status_code == 409 and res.json()["error"]["code"] == "cannot_feed"
+    assert _loaded(human["id"])["life"]["minute"] == 600
+
+
+def test_life_routes_speak_portuguese(client):
+    off = make_adventure(title="Sem mundo", owner=TEST_AUTH_USER)
+    res = client.post(f"/api/adventures/{off['id']}/sim/life/advance", json={"minutes": 60, "activity": "other"})
+    assert res.json()["error"]["message"] == "A vida do mundo está desligada nesta aventura."
+    res = client.post(f"/api/adventures/{off['id']}/sim/life/advance", json={"minutes": 60, "activity": "voar"})
+    assert res.status_code == 422 and res.json()["error"]["message"] == "Atividade desconhecida."
+    res = client.post(f"/api/adventures/{off['id']}/sim/action", json={"kind": "rest"})
+    assert res.status_code == 409 and res.json()["error"]["message"] == "Ligue um sistema de regras ou a vida do mundo."
+    res = client.post(f"/api/adventures/{off['id']}/sim/action", json={"kind": "voar"})
+    assert res.status_code == 422 and res.json()["error"]["message"] == "Ação desconhecida."
+    for path, body in (("life/step", {"minutes": 5}), ("life/catchup", {"minutes": 5})):
+        res = client.post(f"/api/adventures/{off['id']}/sim/{path}", json=body)
+        assert res.status_code == 409 and res.json()["error"]["message"] == "A vida do mundo está desligada nesta aventura."
+    res = client.put(f"/api/adventures/{off['id']}/sim/life/playback", json={"running": True})
+    assert res.status_code == 409 and res.json()["error"]["message"] == "A vida do mundo está desligada nesta aventura."
+
+
+def test_d20_pack_rebuilds_the_minimal_body_actor(client):
+    adv = make_adventure(title="Arena", owner=TEST_AUTH_USER)
+    sim = _sim()
+    _player(sim, needs=_needs(sede=10), deprivation={"fome": 0, "sede": 0, "energia": 3},
+            nature={"needs": {}, "death": "mortal"})
+    _save(adv["id"], sim)
+    res = client.put(f"/api/adventures/{adv['id']}/sim/pack", json={"pack": "d20"})
+    assert res.status_code == 200, res.text
+    actor = _loaded(adv["id"])["actors"][state.actor_key(TEST_AUTH_USER)]
+    assert actor["abilities"] and actor["hp"] and actor["hp_max"]
+    assert actor["needs"]["sede"] == 10 and actor["deprivation"]["energia"] == 3
+    assert actor["nature"] == {"needs": {}, "death": "mortal"}
+
+
+def test_time_buttons_teach_news_and_refresh_feelings_at_midnight(client, monkeypatch):
+    from app import jobs, npc_feelings, world_chronicle
+    adv = make_adventure(title="Vila", owner=TEST_AUTH_USER)
+    sim = _sim(minute=23 * 60)
+    sim["life"]["events"] = [_event("e1-60-0", 1, 60, ["c1"], "Tomás sumiu.", public=True, importance=4)]
+    _save(adv["id"], sim)
+    feelings, chronicles = [], []
+    monkeypatch.setattr(npc_feelings, "refresh_all", lambda conn, aid, now: feelings.append(now) or 0)
+    monkeypatch.setattr(world_chronicle, "enqueue_if_due",
+                        lambda conn, aid, state=None: chronicles.append(aid) or None)
+    monkeypatch.setattr(jobs, "enqueue_day_tick", lambda *a, **k: pytest.fail("npc_day_tick antigo"))
+
+    res = client.post(f"/api/adventures/{adv['id']}/sim/life/advance", json={"minutes": 30, "activity": "other"})
+    assert res.status_code == 200, res.text
+    assert feelings == [] and chronicles == []
+    assert [item["id"] for item in res.json()["life"]["news"]] == ["e1-60-0"]
+
+    res = client.post(f"/api/adventures/{adv['id']}/sim/life/advance", json={"minutes": 60, "activity": "other"})
+    assert res.status_code == 200, res.text
+    assert feelings == [3 * 1440 + 30] and chronicles == [adv["id"]]
+
+
+def test_action_button_crossing_midnight_uses_the_new_day_hooks(client, monkeypatch):
+    from app import jobs, npc_feelings, world_chronicle
+    adv = make_adventure(title="Arena", owner=TEST_AUTH_USER)
+    sim = _sim(minute=23 * 60 + 50)
+    sim["pack"] = "d20"
+    _save(adv["id"], sim)
+    feelings, chronicles = [], []
+    monkeypatch.setattr(npc_feelings, "refresh_all", lambda conn, aid, now: feelings.append(now) or 0)
+    monkeypatch.setattr(world_chronicle, "enqueue_if_due",
+                        lambda conn, aid, state=None: chronicles.append(aid) or None)
+    monkeypatch.setattr(jobs, "enqueue_day_tick", lambda *a, **k: pytest.fail("npc_day_tick antigo"))
+    res = client.post(f"/api/adventures/{adv['id']}/sim/action", json={"kind": "rest", "minutes": 30})
+    assert res.status_code == 200, res.text
+    assert feelings == [3 * 1440 + 20] and chronicles == [adv["id"]]

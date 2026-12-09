@@ -170,24 +170,36 @@ def update_relation(sheet: dict, other_card_id: str, *,
     return updated
 
 
-def relationship_context(cards: list[dict]) -> str:
-    """Relações entre NPCs para adjudicação e narrativa."""
+def relationship_context(cards: list[dict], *, only_ids=None, limit: int | None = None,
+                         history: bool = True) -> str:
+    """Relações entre NPCs para adjudicação e narrativa.
+
+    `only_ids`: só os pares com os dois lados nessa lista (quem está na cena);
+    `limit`: as mais fortes por |afinidade − 50|; `history=False` tira o último fato.
+    """
+    wanted = None if only_ids is None else {str(cid) for cid in only_ids}
     by_id = {card.get("id"): card for card in cards}
-    lines = []
+    rows = []
     for card in cards:
+        if wanted is not None and str(card.get("id")) not in wanted:
+            continue
         title = card.get("title") or "NPC"
-        for other_id, relation in relations_of(npc_assets.parse_sheet(card.get("sheet") or "")).items():
+        raw = card.get("sheet")
+        sheet = raw if isinstance(raw, dict) else npc_assets.parse_sheet(raw or "")
+        for other_id in relations_of(sheet):
             other = by_id.get(other_id)
-            if not other:
+            if not other or (wanted is not None and str(other_id) not in wanted):
                 continue
-            details = relation_with(npc_assets.parse_sheet(card.get("sheet") or ""), other_id)
-            history = details["history"][-1] if details["history"] else ""
-            lines.append(
-                f"{title} → {other.get('title')}: trust {details['trust']}, "
-                f"fear {details['fear']}, affinity {details['affinity']}"
-                + (f" ({history})" if history else "")
-            )
-    return "\n".join(lines)
+            details = relation_with(sheet, other_id)
+            last = details["history"][-1] if history and details["history"] else ""
+            line = (f"{title} → {other.get('title')}: trust {details['trust']}, "
+                    f"fear {details['fear']}, affinity {details['affinity']}"
+                    + (f" ({last})" if last else ""))
+            rows.append((abs(details["affinity"] - 50), line))
+    if limit is not None:
+        keep = {id(row) for row in sorted(rows, key=lambda row: -row[0])[:max(0, int(limit))]}
+        rows = [row for row in rows if id(row) in keep]
+    return "\n".join(line for _strength, line in rows)
 
 
 def apply_turn_progression(conn, adventure_id: str, player_card_id: str | None,

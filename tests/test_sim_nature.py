@@ -208,3 +208,59 @@ def test_describe_lists_only_what_differs():
     feather = nature.describe(nature.from_keywords({}, items=["Pena de fênix"]))
     assert feather == "Volta com Pena de fênix"
     assert nature.describe({"revive": {"source": "Elixir", "uses": 2}}) == "Volta com Elixir (2 vezes)"
+
+
+# ------------------------------------------- revisão: palavras-chave e causas
+def test_free_text_mentions_of_vampires_and_gods_are_not_identity():
+    """Plural nos campos livres nunca conta; o singular só como o que o personagem é."""
+    for sheet in (
+        {"background": "Sua família foi morta por vampiros"},
+        {"entry": "Um paladino que jurou caçar vampiros"},
+        {"personality": "Ela odeia vampiros"},
+        {"background": "Ex-soldado, perdeu a fé em Deus"},
+        {"entry": "Acredita que os deuses o abandonaram"},
+        {"notes": "Teme os fantasmas do farol e os robôs da mina."},
+        {"entry": "Encontrou um vampiro na estrada e fugiu."},
+        {"notes": "Matou o vampiro da torre."},
+        {"background": "Reza a Deus todas as noites."},
+        {"personality": "Pede ajuda a Deus quando tem medo."},
+    ):
+        assert nature.from_keywords(sheet) == nature.DEFAULT, sheet
+
+
+def test_free_text_identity_still_counts():
+    assert nature.from_keywords({"entry": "Guarda do porto, vampiro."})["label"] == "Vampiro"
+    assert nature.from_keywords({"entry": "Vampiro ancestral que teme a luz do sol."})["death"] == "immortal"
+    assert nature.from_keywords({"background": "Foi transformado em vampiro há um século."})[
+        "label"] == "Vampiro"
+    assert nature.from_keywords({"notes": "Ela é uma deusa disfarçada."})["label"] == "Deus"
+    assert nature.from_keywords({"entry": "Era um fantasma antes do ritual."})["label"] == "Fantasma"
+    # Campo de identidade segue como antes (plural incluso).
+    assert nature.from_keywords({"race": "vampiros"})["label"] == "Vampiro"
+    assert nature.from_keywords({"class": "deus da guerra"})["label"] == "Deus"
+
+
+def test_effects_with_negation_or_loss_do_not_grant():
+    for effect in ("Perdeu a imortalidade", "Não é mais imortal", "Sem imortalidade",
+                   "no longer immortal", "Maldição: não pode ser ressuscitado",
+                   "Recém-ressuscitado: fraco", "Foi ressuscitado ontem"):
+        n = nature.from_keywords({}, effects=[effect])
+        assert n["death"] == "mortal" and n["revive"] is None, effect
+    for effect in ("Ressurreição ativa", "Voltará à vida uma vez", "Pode ressuscitar",
+                   "Revive once", "Bênção: ressuscita uma vez"):
+        n = nature.from_keywords({}, effects=[effect])
+        assert n["revive"] == {"source": effect, "uses": 1}, effect
+
+
+def test_weakness_matches_whole_words_inside_the_cause():
+    vamp = nature.from_keywords({"race": "vampiro"})
+    narrated = "morte narrada: Vampiro ancestral que teme a luz do sol. Foi decapitado"
+    # A causa narrada cita a fraqueza como descrição, mas quem decide é palavra inteira:
+    assert nature.resolve_death(vamp, "queda: estaca no coração Caçador")["result"] == "dies"
+    assert nature.resolve_death(vamp, "queda: corte Estacas")["result"] == "survives"
+    assert nature.resolve_death(vamp, "queda: corte Fogoso")["result"] == "survives"
+    assert nature.resolve_death(vamp, "queda: fogo Dragão")["result"] == "dies"
+    assert nature.resolve_death(vamp, "decapitado")["result"] == "survives"
+    # Palavra curta da causa dentro da fraqueza continua valendo ("estaca").
+    assert nature.resolve_death(vamp, "estaca")["result"] == "dies"
+    assert nature.resolve_death(vamp, narrated)["result"] == "dies"  # a frase inteira cita a luz do sol

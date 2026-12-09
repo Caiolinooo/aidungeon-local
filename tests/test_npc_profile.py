@@ -53,7 +53,9 @@ def _world() -> dict:
 
 
 # ------------------------------------------------------------------ hash
-def test_inputs_hash_ignores_live_fields_and_follows_identity_and_inputs():
+def test_inputs_hash_ignores_live_fields_and_follows_identity_and_nature():
+    """Revisão: o hash mudava com a quantidade de pão e com o fato que a crônica anexa
+    ao entry; cada mudança refazia o perfil pago. Agora: título, identidade e natureza."""
     base = {"personality": "calma", "class": "guarda"}
     card = {"id": "c1", "type": "character", "title": "Ada", "entry": "Capitã.",
             "sheet": json.dumps(base)}
@@ -63,13 +65,38 @@ def test_inputs_hash_ignores_live_fields_and_follows_identity_and_inputs():
             "status": "alive", "life_profile": {"source_hash": "x"}}
     same = {**card, "sheet": json.dumps(live)}
     assert npc_profile.inputs_hash(same, ["Água", "Pão"], ["abençoada"], ["voo"]) == digest
-    changed = {**card, "sheet": json.dumps({**base, "personality": "explosiva"})}
-    assert npc_profile.inputs_hash(changed, ["Pão", "Água"], ["abençoada"], ["voo"]) != digest
+    # A crônica mexe em personality e entry quase todo turno: não refaz.
+    chatty = {**card, "entry": "Capitã. Brigou com Bruno.",
+              "sheet": json.dumps({**base, "personality": "calma; explosiva com Bruno"})}
+    assert npc_profile.inputs_hash(chatty, ["Pão", "Água"], ["abençoada"], ["voo"]) == digest
+    # Comer um pão (×3 → ×2) e itens comuns não mexem na natureza.
+    assert npc_profile.inputs_hash(card, ["Pão", "Água", "Pão"], ["abençoada"], ["voo"]) == digest
+    assert npc_profile.inputs_hash(card, ["Pão", "Água"], [], []) == digest
+    # Identidade e natureza refazem.
+    assert npc_profile.inputs_hash({**card, "sheet": json.dumps({**base, "class": "ferreira"})},
+                                   ["Pão", "Água"], ["abençoada"], ["voo"]) != digest
+    assert npc_profile.inputs_hash({**card, "title": "Ada Lima"},
+                                   ["Pão", "Água"], ["abençoada"], ["voo"]) != digest
     assert npc_profile.inputs_hash({**card, "entry": "Vampira."},
                                    ["Pão", "Água"], ["abençoada"], ["voo"]) != digest
-    assert npc_profile.inputs_hash(card, ["Pão", "Água", "Pão"], ["abençoada"], ["voo"]) != digest
-    assert npc_profile.inputs_hash(card, ["Pão", "Água"], [], ["voo"]) != digest
-    assert npc_profile.inputs_hash(card, ["Pão", "Água"], ["abençoada"], []) != digest
+    ring = npc_profile.inputs_hash(card, ["Pão", "Água", "Anel da Imortalidade"], ["abençoada"], ["voo"])
+    assert ring != digest
+    assert npc_profile.inputs_hash(card, ["Pão", "Água"], ["Bênção: ressuscita uma vez"], []) != digest
+
+
+def test_old_profiles_are_kept_while_the_nature_still_matches():
+    """Perfil da versão anterior do hash não refaz em massa: vale enquanto a natureza bate."""
+    card = {"id": "c1", "type": "character", "title": "Ada", "entry": "Capitã.", "sheet": ""}
+    digest = npc_profile.inputs_hash(card, [], [], [])
+    common = nature.normalize({})
+    old = {**card, "sheet": json.dumps({"life_profile": {"source_hash": "hash-antigo", "nature": common}})}
+    assert npc_profile.needs_profile(old, digest, nature_now=common) is False
+    assert npc_profile.needs_profile(old, digest) is True
+    immortal = nature.from_keywords({}, items=["Anel de imortalidade"])
+    assert npc_profile.needs_profile(old, digest, nature_now=immortal) is True
+    marked = {**card, "sheet": json.dumps({"life_profile": {
+        "source_hash": "hash-antigo", "nature": common, "hash_v": npc_profile._HASH_VERSION}})}
+    assert npc_profile.needs_profile(marked, digest, nature_now=common) is True
 
 
 def test_needs_profile_only_for_characters_without_a_matching_hash():
@@ -195,7 +222,8 @@ def test_run_without_ai_keeps_the_previous_profile_and_redoes_the_nature(tmp_db,
         "desires": [{"kind": "fama", "target": "", "target_name": "", "intensity": 40,
                      "progress": 0, "origin": "quer ser lembrada", "since_day": 1,
                      "blocked": 0}],
-        "home": casa["id"], "work": "", "nature": nature.normalize({}), "source_hash": "velho"})
+        "home": casa["id"], "work": "", "nature": nature.normalize({}), "source_hash": "velho",
+        "hash_v": npc_profile._HASH_VERSION})
 
     def down(*_a, **_k):
         raise llm_client.LlmUnreachable("sem servidor")
@@ -229,13 +257,17 @@ def test_run_takes_six_cards_per_batch_and_skips_dead_ones(tmp_db, monkeypatch):
 
 def test_editing_the_card_asks_for_a_new_profile(tmp_db, monkeypatch):
     adv = make_adventure()
-    ada = _card(adv["id"], "Ada", personality="calma")
+    ada = _card(adv["id"], "Ada", personality="calma", **{"class": "guarda"})
     monkeypatch.setattr("app.llm_client.chat_completion", lambda *_a, **_k: "{}")
     npc_profile.run(adv["id"])
     with db.session() as conn:
         assert npc_profile.enqueue_missing(conn, adv["id"]) is None
     sheet = _sheet(adv["id"], ada["id"])
-    sheet["personality"] = "furiosa"
+    sheet["personality"] = "furiosa"  # a crônica mexe nisso todo turno: não refaz
+    with db.session() as conn:
+        db.update_card(conn, adv["id"], ada["id"], {"sheet": json.dumps(sheet)})
+        assert npc_profile.enqueue_missing(conn, adv["id"]) is None
+    sheet["class"] = "vampira"
     with db.session() as conn:
         db.update_card(conn, adv["id"], ada["id"], {"sheet": json.dumps(sheet)})
         assert npc_profile.enqueue_missing(conn, adv["id"])["type"] == "npc_profile"
@@ -330,3 +362,88 @@ def test_world_group_sets_the_life_model(tmp_db):
         assert settings_store.role_groups(conn)["world"]["model_alias"] == "vida"
     assert llm_client.role_config(cfg, "life")["model_alias"] == "vida"
     assert llm_client.role_config(cfg, "chronicle")["model_alias"] == "cronista"
+
+
+# --------------------------------------------- revisão: natureza do item e da ficha
+def _ring_reply(_cfg, _messages, **_kwargs):
+    return json.dumps({"characters": [
+        {"name": "Lia", "traits": {}, "desires": [], "home": "", "work": "",
+         "nature": {"death": "immortal", "label": "Imortal"}},
+        {"name": "Tomás", "nature": {"death": "immortal", "label": "Vampiro",
+                                     "needs": {"fome": "none", "sede": {"replaced_by": "sangue"}}}},
+    ]})
+
+
+def test_immortality_from_the_ring_is_not_credited_to_the_sheet(tmp_db, monkeypatch):
+    from app.sim import life
+    w = _world()
+    monkeypatch.setattr("app.llm_client.chat_completion", _ring_reply)
+    npc_profile.run(w["adv"]["id"])
+    lia = _sheet(w["adv"]["id"], w["lia"]["id"])["life_profile"]["nature"]
+    assert lia["death"] == "immortal"
+    assert not any(src.startswith("ficha:") for src in lia["sources"])
+    assert "item: Anel de imortalidade" in lia["sources"]
+    # Tomás é vampiro pela ficha: a IA tem razão e a ficha leva o crédito.
+    tomas = _sheet(w["adv"]["id"], w["tomas"]["id"])["life_profile"]["nature"]
+    assert tomas["death"] == "immortal" and any(src.startswith("ficha:") for src in tomas["sources"])
+    with db.session() as conn:
+        adventure = db.get_adventure(conn, w["adv"]["id"])
+        card = db.get_card(conn, w["adv"]["id"], w["lia"]["id"])
+    sim = adventure["sim_state"]
+    actor = sim["actors"]["tester"]
+    assert life.player_nature(sim, actor, card)["death"] == "immortal"
+    before = npc_profile.inputs_hash(card, *npc_profile.gather_inputs(adventure, card))
+    # Perdeu o anel: a imortalidade vai junto, antes mesmo do perfil novo.
+    actor["inventory"] = [{"name": "Pão", "qty": 2}]
+    assert life.player_nature(sim, actor, card)["death"] == "mortal"
+    _set_sim(w["adv"]["id"], sim)
+    with db.session() as conn:
+        adventure = db.get_adventure(conn, w["adv"]["id"])
+    assert npc_profile.inputs_hash(card, *npc_profile.gather_inputs(adventure, card)) != before
+
+
+def test_prompt_asks_for_the_sources_of_the_nature():
+    assert '"sources"' in npc_profile._SYSTEM
+
+
+def test_player_items_come_from_the_panel_without_a_pack(tmp_db):
+    adv = make_adventure()
+    lia = _card(adv["id"], "Lia", player="tester")
+    with db.session() as conn:
+        db.update_adventure_ui_state(conn, adv["id"], {"bag": [
+            {"name": "Anel de imortalidade", "qty": 1}, {"name": "Corda", "qty": 2}],
+            "hud": [{"label": "Local", "value": "Cais"}]})
+        adventure = db.get_adventure(conn, adv["id"])
+        card = db.get_card(conn, adv["id"], lia["id"])
+    items, _effects, _powers = npc_profile.gather_inputs(adventure, card)
+    assert "Anel de imortalidade" in items and "Corda" in items
+    with db.session() as conn:
+        db.update_adventure_ui_state(conn, adv["id"], {"inventory": [{"name": "Pena de fênix"}],
+                                                       "bag": [{"name": "Corda"}]})
+        adventure = db.get_adventure(conn, adv["id"])
+    items, _effects, _powers = npc_profile.gather_inputs(adventure, card)
+    assert items == ["Pena de fênix"]
+    nara = _card(adv["id"], "Nara")
+    with db.session() as conn:
+        npc = db.get_card(conn, adv["id"], nara["id"])
+    assert npc_profile.gather_inputs(adventure, npc)[0] == []
+
+
+def test_enqueue_missing_skips_the_work_when_nothing_changed(tmp_db, monkeypatch):
+    adv = make_adventure()
+    ada = _card(adv["id"], "Ada")
+    monkeypatch.setattr("app.llm_client.chat_completion", lambda *_a, **_k: "{}")
+    npc_profile.run(adv["id"])
+    calls = []
+    real = npc_profile._pending
+    monkeypatch.setattr(npc_profile, "_pending", lambda *a, **k: calls.append(1) or real(*a, **k))
+    with db.session() as conn:
+        assert npc_profile.enqueue_missing(conn, adv["id"]) is None
+        assert npc_profile.enqueue_missing(conn, adv["id"]) is None
+    assert len(calls) == 1
+    sheet = _sheet(adv["id"], ada["id"])
+    sheet["race"] = "vampira"
+    with db.session() as conn:
+        db.update_card(conn, adv["id"], ada["id"], {"sheet": json.dumps(sheet)})
+        assert npc_profile.enqueue_missing(conn, adv["id"])["type"] == "npc_profile"
+    assert len(calls) == 2

@@ -23,7 +23,7 @@ from app import (body_state, canon, db, events, jobs, likeness, llm_client, npc_
 
 log = logging.getLogger("aidungeon.npc_chronicle")
 
-_STATUSES = ("alive", "dead", "missing", "injured")
+_STATUSES = ("alive", "dead", "missing", "injured", "imprisoned")
 
 _SYSTEM = """You keep the registry of an interactive fiction game.
 Read the recent passage and the existing cards. Return STRICT JSON only:
@@ -36,7 +36,7 @@ Read the recent passage and the existing cards. Return STRICT JSON only:
       "existing_title": "exact title of a card already listed, or empty if this person is new",
       "summary": "who they are, 1-2 sentences, only facts the story has established",
       "facts": ["one new fact from THIS passage"],
-      "status": "alive, dead, missing, injured, or unknown",
+      "status": "alive, dead, missing, injured, imprisoned, or unknown",
       "appearance": "face, hair, eyes, marks — empty if neither the passage nor the card describes them",
       "clothing": "what they wear now, empty if unknown",
       "personality": "traits actually shown, empty if unknown",
@@ -88,7 +88,7 @@ Rules:
 - Never invent appearance, relatives, death, or numbers.
 - look_changed is true only when the body or face itself changes (scar, curse, aging), not when clothes change.
 - If the card already has an appearance or a portrait, leave appearance and clothing empty unless look_changed is true.
-- status is dead, missing or injured only when the passage says so. Otherwise repeat the card's status, or "alive".
+- status is dead, missing, injured or imprisoned only when the passage says so. Otherwise repeat the card's status, or "alive".
 - Do not set status back to alive after dead or missing unless the passage clearly brings that person back.
 - A death, a relative's death, a wound, a new title, allegiance, or a decision that changes their life is a fact and must be recorded.
 - stat_delta is an integer from -2 to 2 and only for a clear consequence in the passage (a wound, training, a hard choice). Otherwise every value is 0.
@@ -221,12 +221,36 @@ def _look_locked(card: dict, sheet: dict) -> bool:
     return bool(card.get("portrait_image_id"))
 
 
+# Prisão só quando o trecho diz; sair dela também (texto sem acento).
+_PRISON = re.compile(r"\bpres[oa]s?\b|\bprisao\b|\bprisioneir|\bcela\b|\bcadeia\b|\bmasmorra"
+                     r"|\bcalabouco|\bacorrentad|\balgemad|\bencarcerad|\bcativ[oa]|\bcapturad"
+                     r"|\bprison|\bjail|\bimprisoned\b|\bcaptive|\bcaptured\b|\bdungeon|\bshackled")
+_RELEASE = re.compile(r"\bsolt[oa]s?\b|\bsoltou\b|\blibert|\blivre\b|\bfug|\bescap|\breleas"
+                      r"|\bfreed\b|\bescaped\b")
+# Fato que conta a morte: só ele vira a causa ("teme a luz do sol" não é como morreu).
+_DEATH_FACT = re.compile(r"\bmorre|\bmorte\b|\bmort[oa]s?\b|\bmat(?:a|ou|aram|am)\b|\bdecapit"
+                         r"|\bkill|\bdies\b|\bdied\b")
+
+
 def _status_allowed(previous: str, status: str, facts: list[str]) -> bool:
-    """Um 'alive' solto não ressuscita. Voltar à vida precisa estar no fato."""
+    """Um 'alive' solto não ressuscita. Voltar à vida precisa estar no fato.
+
+    Prisão entra e sai só quando o fato diz.
+    """
+    blob = text_facts.fold(" ".join(facts))
     if previous in ("dead", "missing") and status == "alive":
-        blob = " ".join(facts).casefold()
-        return any(word in blob for word in _RETURN_WORDS)
+        return any(word in blob.casefold() or word in " ".join(facts).casefold()
+                   for word in _RETURN_WORDS)
+    if status == "imprisoned" and previous != "imprisoned":
+        return bool(_PRISON.search(blob))
+    if previous == "imprisoned" and status in ("alive", "injured"):
+        return bool(_RELEASE.search(blob))
     return True
+
+
+def _death_cause(facts: list[str]) -> str:
+    """O primeiro fato que conta a morte; "" quando nenhum conta."""
+    return next((fact for fact in facts if _DEATH_FACT.search(text_facts.fold(fact))), "")
 
 
 def _stat_delta(raw: Any) -> dict[str, int]:
@@ -334,7 +358,7 @@ def apply_character(conn, adventure_id: str, cards: list[dict], item: dict,
             sheet["clothing"] = clothing[:300]
         if personality:
             sheet["personality"] = personality[:300]
-        if status:
+        if status and _status_allowed("", status, [summary, *facts]):
             sheet["status"] = status
         notes = _append_unique("", facts)
         if notes:
@@ -380,7 +404,7 @@ def apply_character(conn, adventure_id: str, cards: list[dict], item: dict,
         )[:500]
     if personality and personality.casefold() not in (sheet.get("personality") or "").casefold():
         sheet["personality"] = _append_unique(sheet.get("personality") or "", [personality], 400)
-    if status and _status_allowed(sheet.get("status") or "", status, facts):
+    if status and _status_allowed(sheet.get("status") or "", status, [summary, *facts]):
         sheet["status"] = status
     if facts:
         # Roupa e postura do momento não são fato da ficha: a roupa tem o campo
@@ -622,6 +646,9 @@ def apply_chronicle(conn, adventure_id: str, payload: dict, plot: str, *,
     # (`settle_player_deaths`), depois desta sessão.
     alive_players = {str(card.get("id")): _status_of(card) for card in characters
                      if card.get("player_username") and _status_of(card) != "dead"}
+    # NPC que a crônica matar vira notícia e luto (`settle_npc_deaths`), depois desta sessão.
+    alive_npcs = [str(card.get("id")) for card in characters
+                  if not card.get("player_username") and _status_of(card) != "dead"]
     items = payload.get("characters")
     party_moves: list[dict] = []
     if isinstance(items, list):
@@ -668,11 +695,18 @@ def apply_chronicle(conn, adventure_id: str, payload: dict, plot: str, *,
         if card and _status_of(card) == "dead":
             item = next((row for row in items or () if isinstance(row, dict)
                          and _match_card([card], row) is not None), {})
-            cause = " ".join(str(part) for part in (item.get("summary"), *(_facts(item) if item else ()))
-                             if part).strip()
+            # Só o fato da morte: o resumo ("teme a luz do sol") casava a fraqueza do vampiro.
+            cause = _death_cause(_facts(item) if item else [])
             deaths.append({"card_id": card_id, "previous": previous, "cause": cause[:300]})
     if deaths:
         result["player_deaths"] = deaths
+    npc_deaths = []
+    for card_id in alive_npcs:
+        card = db.get_card(conn, adventure_id, card_id)
+        if card and _status_of(card) == "dead":
+            npc_deaths.append(card_id)
+    if npc_deaths:
+        result["npc_deaths"] = npc_deaths
     return result
 
 
@@ -715,6 +749,87 @@ def settle_player_deaths(adventure_id: str, deaths: list[dict], source_action_id
         if changed:
             db.set_sim_state(conn, adventure_id, sim)
             sim_engine.touch_after(conn, adventure_id, sim, ("actors", "ended", "story_queue"))
+
+
+_GRIEF = 60          # luto de quem era próximo
+_CLOSE_AFFINITY = 60  # afinidade da ficha que faz alguém "próximo"
+_DEATH_TAIL = 3       # ações recentes que dizem quem estava na cena
+
+
+def settle_npc_deaths(adventure_id: str, card_ids: list[str], source_action_id) -> None:
+    """Morte narrada de NPC: notícia pública no mundo vivo e luto em quem viu ou era próximo.
+
+    A notícia (`news.record`) só existe com o mundo vivo; memória e sentimento de luto, sempre.
+    Notícia já gravada para o morto não se repete.
+    """
+    from app import game_engine, npc_bonds, npc_feelings, progression
+    from app.sim import clock, environment, news
+    from app.sim import engine as sim_engine
+    from app.sim import life as sim_life
+    from app.sim import state as sim_state
+    with game_engine.appending(adventure_id) as conn:
+        if source_action_id and db.get_action(conn, int(source_action_id)) is None:
+            return  # o turno foi desfeito
+        adventure = db.get_adventure(conn, adventure_id)
+        if not adventure:
+            return
+        sim = sim_state.load(adventure)
+        cards = db.list_cards(conn, adventure_id)
+        by_id = {str(card.get("id")): card for card in cards}
+        actions = db.list_actions(conn, adventure_id)
+        recent = "\n".join(str(action.get("text") or "") for action in actions[-_DEATH_TAIL:]
+                           if action.get("type") != "see")
+        people = [card for card in cards if (card.get("type") or "") == "character"]
+        cast = [str(card["id"]) for card in npc_bonds.characters_in_text(people, recent)
+                if card.get("id") and not card.get("player_username")]
+        place = environment.current_place(conn, adventure, recent)
+        life = sim.get("life") if sim_life.world_on(sim) else None
+        probe = copy.deepcopy(sim)
+        clock.ensure(probe)
+        now = clock.now(probe)
+        names = {cid: " ".join(str(card.get("title") or "").split()) for cid, card in by_id.items()}
+        news_changed = False
+        for dead in dict.fromkeys(str(cid) for cid in card_ids or ()):
+            card = by_id.get(dead)
+            if card is None or _status_of(card) != "dead":
+                continue
+            witnesses = [cid for cid in cast if cid != dead and _status_of(by_id[cid]) != "dead"]
+            event = {"kind": "morte", "actors": [dead], "place": str((place or {}).get("id") or ""),
+                     "place_name": " ".join(str((place or {}).get("title") or "").split())}
+            if isinstance(life, dict):
+                known = any(isinstance(row, dict) and row.get("kind") == "morte"
+                            and dead in (row.get("actors") or ()) for row in life.get("events") or ())
+                if known:
+                    continue
+                event = news.record(life, {**event, "importance": 4, "public": True,
+                                           "witnesses": witnesses})
+                news_changed = True
+            text = news.template(event, names)
+            close = []
+            for cid, other in by_id.items():
+                if cid == dead or (other.get("type") or "") != "character" or other.get("player_username"):
+                    continue
+                sheet = npc_assets.parse_sheet(other.get("sheet") or "")
+                if _status_of(other) == "dead":
+                    continue
+                if (dead in progression.relations_of(sheet)
+                        and progression.relation_with(sheet, dead)["affinity"] >= _CLOSE_AFFINITY):
+                    close.append(cid)
+            for cid in dict.fromkeys(witnesses + close):
+                db.insert_npc_memory(conn, adventure_id=adventure_id, card_id=cid, kind="event",
+                                     text=text, mood="luto")
+            for cid in close:
+                other = by_id[cid]
+                sheet = npc_assets.parse_sheet(other.get("sheet") or "")
+                feeling = npc_feelings.normalize({"kind": "luto", "intensity": _GRIEF, "toward": dead,
+                                                  "cause": f"morte de {names.get(dead) or 'alguém'}"}, now)
+                if feeling:
+                    sheet = npc_feelings.write(sheet, npc_feelings.merge(npc_feelings.read(sheet),
+                                                                         [feeling], now))
+                    db.update_card(conn, adventure_id, cid, {"sheet": json.dumps(sheet, ensure_ascii=False)})
+        if news_changed:
+            db.set_sim_state(conn, adventure_id, sim)
+            sim_engine.touch_after(conn, adventure_id, sim, ("life",))
 
 
 def _party_move(cards: list[dict], item: dict) -> dict | None:
@@ -929,6 +1044,11 @@ def update_from_turn(adventure_id: str, transport: Any = None) -> dict:
             settle_player_deaths(adventure_id, result["player_deaths"], source_action_id)
         except Exception:
             log.warning("npc_chronicle: morte do jogador não resolvida", exc_info=True)
+    if result.get("npc_deaths"):
+        try:
+            settle_npc_deaths(adventure_id, result["npc_deaths"], source_action_id)
+        except Exception:
+            log.warning("npc_chronicle: morte de NPC sem notícia nem luto", exc_info=True)
     log.info("npc_chronicle: aventura %s → %s", adventure_id, result)
     return result
 

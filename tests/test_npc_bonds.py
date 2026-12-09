@@ -582,3 +582,113 @@ def test_moment_cue_guards_the_new_stances_too():
     block = npc_bonds.format_moment([card], "Elara está na pista.")
     assert "stance resist, avoid, negotiate, flee or attack: an attempt to grab" in block
     assert "stance negotiate:" in block and "stance avoid:" in block
+
+
+# --- postura com personalidade, lugar e ruído (mundo vivo 6.5) -----------------
+
+def test_the_brave_does_not_flee_where_the_coward_flees():
+    b = dict(nb.DEFAULTS, fear=55)
+    scared = [_f("medo", 60)]
+    assert nb.stance_of(b, feelings=scared, traits={"corajoso": 10}) == "flee"
+    assert nb.stance_of(b, feelings=scared, traits={"corajoso": 90}) != "flee"
+    # Traço no meio (50) ou ausente: a pontuação de antes.
+    assert nb.stance_scores(b, feelings=scared, traits={"corajoso": 50}) == nb.stance_scores(b, feelings=scared)
+    assert nb.stance_scores(b, traits={}) == nb.stance_scores(b)
+
+
+def test_ambition_pulls_bargains_and_empathy_pulls_help():
+    b = dict(nb.DEFAULTS)
+    base = nb.stance_scores(b)
+    ambitious = nb.stance_scores(b, traits={"ambicioso": 100})
+    assert round(ambitious["negotiate"] - base["negotiate"], 6) == 0.6
+    kind = nb.stance_scores(b, traits={"empatico": 100})
+    assert round(kind["help"] - base["help"], 6) == 0.6
+    cold = nb.stance_scores(b, traits={"empatico": 0})
+    assert round(cold["help"] - base["help"], 6) == -0.6
+
+
+def test_home_and_work_hold_the_ground():
+    b = dict(nb.DEFAULTS)
+    base = nb.stance_scores(b)
+    for flag in ("at_home", "at_work"):
+        scores = nb.stance_scores(b, env={flag: True})
+        assert round(scores["attack"] - base["attack"], 6) == 0.3
+        assert round(scores["resist"] - base["resist"], 6) == 0.3
+        assert round(scores["flee"] - base["flee"], 6) == -0.3
+
+
+def test_noise_grows_with_impulse_and_at_night_or_in_the_wild():
+    assert nb.noise_amplitude() == nb.NOISE
+    assert nb.noise_amplitude({"impulsivo": 100}) == round(nb.NOISE * 2, 6)
+    assert nb.noise_amplitude({"impulsivo": 50}, {"night": True}) == round(nb.NOISE * 1.5 * 1.5, 6)
+    assert nb.noise_amplitude({"impulsivo": 0}, {"wild": True}) == round(nb.NOISE * 1.5, 6)
+
+
+def test_the_same_seed_gives_the_same_stance():
+    b = dict(nb.DEFAULTS, fear=50)
+    feelings = [_f("medo", 45), _f("gratidao", 40)]
+    traits = {"impulsivo": 100, "corajoso": 50}
+    env = {"night": True}
+    runs = {nb.stance_of(b, feelings=feelings, env=env, traits=traits,
+                         rng=random.Random("seed:900:tomas")) for _ in range(5)}
+    assert len(runs) == 1
+    # Sementes diferentes mexem de verdade (o ruído não é decorativo).
+    spread = {nb.stance_of(b, feelings=feelings, env=env, traits=traits,
+                           rng=random.Random(f"seed:{minute}:tomas")) for minute in range(200)}
+    assert len(spread) > 1
+    # Ruído nunca chega ao início de combate.
+    assert nb.attack_intent(b, feelings=feelings) is False
+
+
+def test_stance_extras_read_home_traits_and_seed():
+    card = {"id": "tomas", "title": "Tomás", "type": "character",
+            "sheet": json.dumps({"life_profile": {"traits": {"corajoso": 80, "impulsivo": 70}}})}
+    stranger = {"id": "bia", "title": "Bia", "type": "character", "sheet": "{}"}
+    records = {"tomas": {"home": "casa-1", "work": "doca"}}
+    env = {"place_id": "casa-1", "flags": {"night": True, "public": False}}
+    extras = nb.stance_extras(card, env, 900, records, "s1")
+    assert extras["env"] == {"night": True, "public": False, "at_home": True, "at_work": False}
+    assert extras["traits"]["corajoso"] == 80 and extras["traits"]["impulsivo"] == 70
+    again = nb.stance_extras(card, env, 900, records, "s1")
+    assert extras["rng"].random() == again["rng"].random()
+    # Sem registro na simulação: sem lugar de casa e sem ruído (a postura de sempre).
+    plain = nb.stance_extras(stranger, env, 900, records, "s1")
+    assert plain["rng"] is None and "at_home" not in plain["env"]
+    assert nb.stance_extras(card, env, None, records, "s1")["rng"] is None
+
+
+def test_moment_for_uses_the_simulated_home_and_traits(tmp_db, monkeypatch):
+    """O momento do narrador passa casa, traços e a semente da simulação para a postura."""
+    adv = make_adventure()
+    with db.session() as conn:
+        home = db.insert_card(conn, adv["id"], type="location", title="Casa de Tomás", triggers=[])
+        db.insert_card(conn, adv["id"], type="location", title="Ponte Velha", triggers=[])
+        tomas = db.insert_card(conn, adv["id"], type="character", title="Tomás", triggers=["Tomás"],
+                               sheet=json.dumps({
+                                   "feelings": [_f("medo", 60)],
+                                   "life_profile": {"traits": {"corajoso": 30, "impulsivo": 0}}}))
+        db.insert_card(conn, adv["id"], type="character", title="Bia", triggers=["Bia"], sheet="{}")
+        db.set_sim_state(conn, adv["id"], {"rng": {"seed": 7}, "life": {
+            "enabled": False, "world_on": True, "day": 1, "minute": 600,
+            "npcs": {tomas["id"]: {"home": home["id"], "work": ""}}}})
+    calls = []
+    real = nb.stance_of
+
+    def spy(bonds, **kwargs):
+        rng = kwargs.get("rng")
+        calls.append({**kwargs, "seed_state": rng.getstate() if rng is not None else None})
+        return real(bonds, **kwargs)
+
+    monkeypatch.setattr(nb, "stance_of", spy)
+    with db.session() as conn:
+        npc_bonds.moment_for(conn, adv["id"], "Na Casa de Tomás, Tomás recua e Bia olha.")
+        at_home, bia = calls
+        calls.clear()
+        npc_bonds.moment_for(conn, adv["id"], "Na Ponte Velha, Tomás recua.")
+        outside, = calls
+    assert at_home["env"]["at_home"] is True and at_home["env"]["at_work"] is False
+    assert outside["env"]["at_home"] is False
+    assert at_home["traits"]["corajoso"] == 30
+    assert at_home["seed_state"] == random.Random(f"7:600:{tomas['id']}").getstate()
+    # Bia não está na simulação: sem casa e sem ruído.
+    assert "at_home" not in bia["env"] and bia["rng"] is None

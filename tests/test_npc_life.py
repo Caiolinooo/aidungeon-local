@@ -169,6 +169,97 @@ def test_mind_feelings_resolve_names_and_keep_three(tmp_db, monkeypatch):
     ]
 
 
+def _desires_of(adventure_id: str, card_id: str) -> list[dict]:
+    with db.session() as conn:
+        life = db.get_adventure(conn, adventure_id)["sim_state"].get("life") or {}
+    return ((life.get("npcs") or {}).get(card_id) or {}).get("desires") or []
+
+
+def test_run_mind_applies_one_desire_update_per_character(tmp_db, monkeypatch):
+    from app.sim import engine
+    adv = make_adventure()
+    ada = _named(adv["id"], "Ada")
+    bruno = _named(adv["id"], "Bruno")
+    add_action(adv["id"], 0, "story", "Bruno humilha Ada no cais.")
+    with db.session() as conn:
+        db.set_sim_state(conn, adv["id"], {"life": {
+            "enabled": False, "world_on": True, "day": 2, "minute": 600,
+            "npcs": {bruno["id"]: {"desires": [
+                {"kind": "riqueza", "intensity": 60, "target": "", "progress": 10}]}}}})
+
+    def fake(_cfg, _messages, **_kwargs):
+        return json.dumps({"characters": [
+            {"name": "Ada", "memory": "Ada foi humilhada.", "desire_update": [
+                {"action": "new", "kind": "vinganca", "target": "Bruno", "amount": 20,
+                 "origin": "humilhada no cais"},
+                {"action": "new", "kind": "amor", "target": "player", "amount": 10},  # passa de 1
+            ]},
+            {"name": "Bruno", "memory": "Bruno riu.", "desire_update": [
+                {"action": "advance", "kind": "riqueza", "amount": 25}]},
+        ]})
+
+    touched = []
+    monkeypatch.setattr(engine, "touch_after",
+                        lambda _conn, adventure_id, _sim, keys: touched.append((adventure_id, keys)))
+    monkeypatch.setattr("app.llm_client.chat_completion", fake)
+    assert npc_life.run_mind(adv["id"]) == {"updated": 2}
+    wishes = _desires_of(adv["id"], ada["id"])
+    assert len(wishes) == 1
+    wish = wishes[0]
+    assert (wish["kind"], wish["target"], wish["target_name"]) == ("vinganca", bruno["id"], "Bruno")
+    assert wish["origin"] == "humilhada no cais" and wish["since_day"] == 2
+    assert wish["progress"] == 0 and 1 <= wish["intensity"] <= 100
+    assert _desires_of(adv["id"], bruno["id"])[0]["progress"] == 35
+    assert touched == [(adv["id"], ("life",))]
+
+
+def test_mind_desire_update_drops_caps_and_ignores_unknown_kinds(tmp_db, monkeypatch):
+    adv = make_adventure()
+    ada = _named(adv["id"], "Ada")
+    bruno = _named(adv["id"], "Bruno")
+    add_action(adv["id"], 0, "story", "Ada perdoa Bruno; Bruno sonha alto.")
+    with db.session() as conn:
+        db.set_sim_state(conn, adv["id"], {"life": {
+            "enabled": False, "world_on": True, "day": 3, "minute": 600,
+            "npcs": {
+                ada["id"]: {"desires": [
+                    {"kind": "vinganca", "intensity": 80, "target": bruno["id"], "target_name": "Bruno"},
+                    {"kind": "riqueza", "intensity": 40, "target": ""}]},
+                bruno["id"]: {"desires": [
+                    {"kind": "riqueza", "intensity": 20, "target": ""},
+                    {"kind": "status", "intensity": 30, "target": ""},
+                    {"kind": "fama", "intensity": 90, "target": ""}]}}}})
+
+    def fake(_cfg, _messages, **_kwargs):
+        return json.dumps({"characters": [
+            {"name": "Ada", "desire_update": [{"action": "drop", "kind": "vingança", "target": "Bruno"}]},
+            {"name": "Bruno", "desire_update": [{"action": "new", "kind": "dominar o mundo", "amount": 30}]},
+        ]})
+
+    monkeypatch.setattr("app.llm_client.chat_completion", fake)
+    npc_life.run_mind(adv["id"])
+    assert [w["kind"] for w in _desires_of(adv["id"], ada["id"])] == ["riqueza"]
+    assert [w["kind"] for w in _desires_of(adv["id"], bruno["id"])] == ["riqueza", "status", "fama"]
+
+    def fake_new(_cfg, _messages, **_kwargs):
+        return json.dumps({"characters": [
+            {"name": "Bruno", "desire_update": {"action": "new", "kind": "amor", "target": "Ada",
+                                                "amount": 30, "origin": "Ada o perdoou"}}]})
+
+    monkeypatch.setattr("app.llm_client.chat_completion", fake_new)
+    npc_life.run_mind(adv["id"])
+    kept = _desires_of(adv["id"], bruno["id"])
+    # Teto de 3: o novo, mais forte, toma o lugar do mais fraco.
+    assert sorted(w["kind"] for w in kept) == ["amor", "fama", "status"]
+
+
+def test_mind_prompt_asks_for_desire_updates():
+    from app.sim import npc_sim
+    assert '"desire_update"' in npc_life._MIND_SYSTEM
+    assert all(kind in npc_life._MIND_SYSTEM for kind in npc_sim.DESIRE_KINDS)
+    assert "At most 1 desire_update" in npc_life._MIND_SYSTEM
+
+
 def test_mind_prompt_lists_every_feeling_kind():
     from app import npc_feelings
     assert '"feelings"' in npc_life._MIND_SYSTEM

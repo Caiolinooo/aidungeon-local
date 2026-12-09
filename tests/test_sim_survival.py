@@ -226,3 +226,30 @@ def test_can_consume_respects_nature():
     assert not _can("feed", "moradia", nature=VAMPIRE)
     assert not _can("feed", "ermo", nature=HUMAN)
     assert _can("sleep", "moradia", scarcity="fome")
+
+
+# --- revisão: sem economia, recipientes vazios e de onde veio -----------------
+
+def test_no_economy_does_not_charge_at_the_tavern():
+    assert _can("drink", "comida_bebida", gold=None)
+    assert _can("eat", "comida_bebida", gold=None, scarcity="escassez")
+    assert not _can("eat", "comida_bebida", gold=None, scarcity="fome")
+    # Com economia, continua pedindo ao menos 1 moeda.
+    assert not _can("eat", "comida_bebida", gold=0)
+
+
+def test_empty_container_is_not_a_drink():
+    assert _can("drink", "ermo", inventory=[{"name": "Cantil de água", "charges": 2}])
+    assert not _can("drink", "ermo", inventory=[{"name": "Cantil de água", "charges": 0}])
+    assert not _can("drink", "ermo", inventory=[{"name": "Odre", "qty": 1, "charges": 0}])
+    assert _can("drink", "ermo", inventory=[{"name": "Cantil de água", "charges": 0}, "Garrafa de vinho"])
+
+
+def test_consume_source_prefers_the_place_then_the_inventory():
+    def source(activity, place_kind, inventory=(), gold=None, **kw):
+        return survival.consume_source(activity, place_kind=place_kind, inventory=list(inventory), gold=gold,
+                                       scarcity=kw.pop("scarcity", "normal"), nature=HUMAN, **kw)
+    assert source("drink", "comida_bebida", ["Cantil"]) == "place"
+    assert source("drink", "ermo", ["Cantil"]) == "inventory"
+    assert source("drink", "ermo", ["Cantil"], place_text="Margem do rio") == "place"
+    assert source("eat", "ermo") == ""

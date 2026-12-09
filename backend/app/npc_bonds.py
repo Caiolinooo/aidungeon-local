@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import random
 import re
 
 from app import db, npc_assets, npc_feelings, progression, voice_emotion
@@ -90,7 +91,19 @@ ENV_WEIGHTS: dict[str, dict[str, float]] = {
     "allies_present": {"attack": 0.4, "resist": 0.3, "flee": -0.5},
     "night": {"flee": 0.2, "attack": 0.2},
     "wild": {"attack": 0.3, "flee": 0.3},
+    # Em casa ou no trabalho (`life.npcs`): defende o lugar, não foge dele.
+    "at_home": {"attack": 0.3, "resist": 0.3, "flee": -0.3},
+    "at_work": {"attack": 0.3, "resist": 0.3, "flee": -0.3},
 }
+
+# Traço do perfil (0-100, 50 neutro) → peso por postura, × (traço − 50) / 50.
+TRAIT_WEIGHTS: dict[str, dict[str, float]] = {
+    "corajoso": {"flee": -0.8, "avoid": -0.8},
+    "ambicioso": {"negotiate": 0.6},
+    "empatico": {"help": 0.6},
+}
+# O ruído cresce com a impulsividade (× 1 + impulsivo/100) e à noite ou no ermo.
+NOISE_RISKY = 1.5
 
 
 MOMENT_MARKER = "[NPC moment]"
@@ -623,12 +636,22 @@ def _player_feelings(feelings) -> list[tuple[str, float]]:
     return out
 
 
-def stance_scores(bonds: dict[str, int], *, feelings=(), env: dict | None = None) -> dict[str, float]:
-    """Pontuação de cada postura: bônus da antiga + vínculo + sentimentos + ambiente.
+def _trait(traits, key: str, default: float = 50.0) -> float:
+    value = traits.get(key) if isinstance(traits, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return max(0.0, min(100.0, float(value)))
+
+
+def stance_scores(bonds: dict[str, int], *, feelings=(), env: dict | None = None,
+                  traits: dict | None = None) -> dict[str, float]:
+    """Pontuação de cada postura: bônus da antiga + vínculo + sentimentos + ambiente + traços.
 
     `feelings` já passou por `npc_feelings.current`; só conta o que mira o
     jogador. `env` são os flags de `environment.scene_env` mais
-    `allies_present`. Sem ruído: quem quiser ruído usa `stance_of(rng=...)`.
+    `allies_present`, `at_home` e `at_work`. `traits`: os do perfil
+    (`npc_sim.profile_of(card)["traits"]`); 50 ou ausente não mexe.
+    Sem ruído: quem quiser ruído usa `stance_of(rng=...)`.
     """
     full = _full_bonds(bonds)
     legacy = _legacy_stance(full)
@@ -645,22 +668,76 @@ def stance_scores(bonds: dict[str, int], *, feelings=(), env: dict | None = None
         if flags.get(flag):
             for stance, weight in weights.items():
                 scores[stance] += weight
+    if isinstance(traits, dict):
+        for trait, weights in TRAIT_WEIGHTS.items():
+            pull = (_trait(traits, trait) - 50) / 50
+            for stance, weight in weights.items():
+                scores[stance] += weight * pull
     # Arredonda para o empate seguir a ordem de STANCES, sem ruído de float.
     return {stance: round(score, 6) for stance, score in scores.items()}
 
 
+def noise_amplitude(traits: dict | None = None, env: dict | None = None) -> float:
+    """Amplitude do ruído: NOISE × (1 + impulsivo/100), × 1,5 à noite ou no ermo.
+
+    Sem traços, impulsivo conta 0 (o ruído de antes)."""
+    impulse = _trait(traits, "impulsivo") if isinstance(traits, dict) else 0.0
+    amplitude = NOISE * (1 + impulse / 100)
+    flags = env if isinstance(env, dict) else {}
+    if flags.get("night") or flags.get("wild"):
+        amplitude *= NOISE_RISKY
+    return round(amplitude, 6)
+
+
 def stance_of(bonds: dict[str, int], *, obedience: str = "", feelings=(),
-              env: dict | None = None, rng=None) -> str:
+              env: dict | None = None, rng=None, traits: dict | None = None) -> str:
     """Postura diante do jogador: a maior pontuação; no empate, a ordem de STANCES."""
     if obedience == "obedient_compelled":
         # Controle mental ou lealdade absoluta: medo muda a forma de obedecer,
         # não transforma o lacaio em rebelde sem uma ruptura explícita.
         return "help"
-    scores = stance_scores(bonds, feelings=feelings, env=env)
+    scores = stance_scores(bonds, feelings=feelings, env=env, traits=traits)
     if rng is not None:
+        amplitude = noise_amplitude(traits, env)
         for stance in STANCES:
-            scores[stance] += rng.uniform(-NOISE, NOISE)
+            scores[stance] += rng.uniform(-amplitude, amplitude)
     return max(STANCES, key=lambda stance: scores[stance])
+
+
+def stance_context(adventure: dict | None) -> tuple[dict, str]:
+    """(`life.npcs`, semente) do estado salvo, para `stance_extras`. Só lê."""
+    from app.sim import state as sim_state
+    sim = sim_state.load(adventure or {})
+    life = sim.get("life") if isinstance(sim.get("life"), dict) else {}
+    records = life.get("npcs") if isinstance(life.get("npcs"), dict) else {}
+    rng_state = sim.get("rng") if isinstance(sim.get("rng"), dict) else {}
+    seed = rng_state.get("seed")
+    return records, str(seed if seed is not None else (adventure or {}).get("id") or "")
+
+
+def stance_extras(card: dict, env: dict | None, now: int | None, records: dict, seed: str) -> dict:
+    """`env` (flags + at_home/at_work), `traits` e `rng` da postura deste NPC nesta cena.
+
+    Casa, trabalho e ruído só para quem a simulação conhece (registro em
+    `life.npcs`) e com relógio: a semente `{seed}:{now}:{id}` dá a mesma postura
+    na barra da cena e no momento do narrador. Os outros ficam com a postura de sempre.
+    """
+    cid = str((card or {}).get("id") or "")
+    flags = dict((env or {}).get("flags") or {}) if isinstance(env, dict) else {}
+    record = records.get(cid) if cid and isinstance(records, dict) else None
+    record = record if isinstance(record, dict) else None
+    place_id = str((env or {}).get("place_id") or "") if isinstance(env, dict) else ""
+    if record is not None and place_id:
+        flags["at_home"] = bool(record.get("home")) and record.get("home") == place_id
+        flags["at_work"] = bool(record.get("work")) and record.get("work") == place_id
+    traits = None
+    try:
+        from app.sim import npc_sim
+        traits = npc_sim.profile_of(card).get("traits")
+    except Exception:  # noqa: BLE001 — ficha estranha: sem traços, a postura de sempre
+        log.warning("npc_bonds: traços ilegíveis (card=%s)", cid, exc_info=True)
+    rng = random.Random(f"{seed}:{now}:{cid}") if record is not None and now is not None else None
+    return {"env": flags, "traits": traits if isinstance(traits, dict) else None, "rng": rng}
 
 
 def attack_intent(bonds: dict[str, int], *, feelings=(), obedience: str = "") -> bool:
@@ -846,7 +923,8 @@ def _living(sheet: dict) -> bool:
 
 
 def _moment_line(card: dict, emotion: str, stages: list[dict] | None = None, *,
-                 feelings=(), env: dict | None = None, names: dict[str, str] | None = None) -> str:
+                 feelings=(), env: dict | None = None, names: dict[str, str] | None = None,
+                 traits: dict | None = None, rng=None) -> str:
     """Uma linha por NPC. `feelings` já passou por `current`; `env` são os flags da cena."""
     sheet = npc_assets.parse_sheet(card.get("sheet") or "")
     bonds = read_bonds(sheet)
@@ -860,7 +938,8 @@ def _moment_line(card: dict, emotion: str, stages: list[dict] | None = None, *,
             emotion = "sadness"
         want, stance = "stay out of the scene", "flee"
     else:
-        stance = stance_of(bonds, obedience=_obedience_of(card), feelings=feelings, env=env)
+        stance = stance_of(bonds, obedience=_obedience_of(card), feelings=feelings, env=env,
+                           traits=traits, rng=rng)
         want = _WANTS[stance]
         top = strongest(feelings)
         if top is not None:
@@ -885,12 +964,15 @@ def names_by_id(cards: list[dict]) -> dict[str, str]:
 
 
 def format_moment(cards: list[dict], scene_text: str, stages: list[dict] | None = None, *,
-                  now: int | None = None, env: dict | None = None) -> str:
+                  now: int | None = None, env: dict | None = None,
+                  scene: dict | None = None, records: dict | None = None, seed: str = "") -> str:
     """Bloco curto. Vazio se ninguém da ficha está na cena.
 
     `stages`: estágios de relação do mundo (padrão do motor se None).
     `now`: minuto absoluto do jogo (decaimento dos sentimentos); `env`: flags
     de `environment.scene_env`. Sem eles, sem decaimento e sem ambiente.
+    `scene` (o `scene_env` inteiro), `records` (`life.npcs`) e `seed` ligam
+    casa/trabalho, traços e ruído (`stance_extras`).
     """
     present = characters_in_text(cards, scene_text)[:_SCENE_LIMIT]
     if not present:
@@ -901,10 +983,11 @@ def format_moment(cards: list[dict], scene_text: str, stages: list[dict] | None 
     flags = dict(env) if isinstance(env, dict) else {}
     for card in present:
         feelings = feelings_now(npc_assets.parse_sheet(card.get("sheet") or ""), now)
+        extras = stance_extras(card, {**(scene or {}), "flags": flags}, now, records or {}, seed)
         lines.append(_moment_line(
             card, emotions.get(str(card.get("id") or card.get("title")), "neutral"), stages,
-            feelings=feelings, env={**flags, "allies_present": allies_present(card, present)},
-            names=names,
+            feelings=feelings, env={**extras["env"], "allies_present": allies_present(card, present)},
+            names=names, traits=extras["traits"], rng=extras["rng"],
         ))
     return "\n".join(lines)
 
@@ -918,14 +1001,15 @@ def moment_for(conn, adventure_id: str, scene_text: str) -> str:
     from app.sim import society, state as sim_state
     adventure = db.get_adventure(conn, adventure_id) or {}
     sim = sim_state.load(adventure)
-    now, env = scene_clock(conn, adventure, scene_text,
-                           len(characters_in_text(cards, scene_text)[:_SCENE_LIMIT]))
+    present = [card["id"] for card in characters_in_text(cards, scene_text)[:_SCENE_LIMIT] if card.get("id")]
+    now, env = scene_clock(conn, adventure, scene_text, present)
+    records, seed = stance_context(adventure)
     return format_moment(cards, scene_text, society.relationship_stages(sim),
-                         now=now, env=(env or {}).get("flags"))
+                         now=now, env=(env or {}).get("flags"), scene=env, records=records, seed=seed)
 
 
 def scene_clock(conn, adventure: dict, scene_text: str,
-                present: int) -> tuple[int | None, dict | None]:
+                present) -> tuple[int | None, dict | None]:
     """(minuto absoluto do jogo, `environment.scene_env`), lidos numa cópia do estado.
 
     Nada é gravado. Sem aventura ou com erro, (None, None): a cena segue sem

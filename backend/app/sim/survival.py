@@ -289,27 +289,66 @@ def _item_text(item) -> str:
     return fold(str(item or ""))
 
 
-def can_consume(activity: str, *, place_kind: str, inventory: list[str], gold: int, scarcity: str,
-                nature: dict, place_text: str = "") -> bool:
-    """Se a atividade consegue suprir a necessidade aqui. Outras atividades: sempre.
+# Recipientes não somem ao beber: gastam cargas (`charges`); vazio não é bebida.
+CONTAINER = re.compile(r"\b(?:cantil|cantis|odres?|waterskins?)\b")
 
-    `place_text` (título e texto do lugar) só serve para beber água no ermo.
-    """
-    if activity == "feed":
-        replaced = any(_rule(nature, need)[0] == "replaced" for need in ("sede", "fome"))
-        return replaced and place_kind != "moradia"
-    if activity not in ("eat", "drink"):
-        return True
-    if _rule(nature, "fome" if activity == "eat" else "sede")[0] != "normal":
-        return False
-    words = _FOOD if activity == "eat" else _DRINK
-    if any(words.search(_item_text(item)) for item in inventory or ()):
-        return True
+
+def is_container(item) -> bool:
+    return bool(CONTAINER.search(_item_text(item)))
+
+
+def charges_of(item) -> int | None:
+    """Cargas do recipiente; None quando nunca foi usado (cheio)."""
+    if not isinstance(item, dict) or item.get("charges") is None:
+        return None
+    return max(0, int(_num(item.get("charges"), 0)))
+
+
+def usable(item) -> bool:
+    """O item ainda serve: recipiente com carga, ou qualquer outro."""
+    return not is_container(item) or charges_of(item) != 0
+
+
+def _place_serves(activity: str, place_kind: str, gold, scarcity: str, place_text: str) -> bool:
     scarcity = _scarcity(scarcity) or "normal"
     if place_kind == "comida_bebida":
-        return _num(gold, 0) >= 1 and scarcity != "fome"
+        # Sem economia (gold None) não se paga; com economia, ao menos 1 moeda.
+        return (gold is None or _num(gold, 0) >= 1) and scarcity != "fome"
     if place_kind == "moradia":
         return scarcity not in ("escassez", "fome")
     if activity == "drink" and place_kind in ("ermo", "outro"):
         return bool(_WATER.search(fold(place_text or "")))
     return False
+
+
+def consume_source(activity: str, *, place_kind: str, inventory: list, gold: int | None, scarcity: str,
+                   nature: dict, place_text: str = "") -> str:
+    """De onde vem a comida ou a bebida: "place", "inventory" ou "" (não dá).
+
+    O lugar vem antes do inventário: quem bebe na taverna não gasta o cantil.
+    Outras atividades: sempre "place".
+    """
+    if activity == "feed":
+        replaced = any(_rule(nature, need)[0] == "replaced" for need in ("sede", "fome"))
+        return "place" if replaced and place_kind != "moradia" else ""
+    if activity not in ("eat", "drink"):
+        return "place"
+    if _rule(nature, "fome" if activity == "eat" else "sede")[0] != "normal":
+        return ""
+    if _place_serves(activity, place_kind, gold, scarcity, place_text):
+        return "place"
+    words = _FOOD if activity == "eat" else _DRINK
+    if any(usable(item) and words.search(_item_text(item)) for item in inventory or ()):
+        return "inventory"
+    return ""
+
+
+def can_consume(activity: str, *, place_kind: str, inventory: list[str], gold: int | None, scarcity: str,
+                nature: dict, place_text: str = "") -> bool:
+    """Se a atividade consegue suprir a necessidade aqui. Outras atividades: sempre.
+
+    `place_text` (título e texto do lugar) só serve para beber água no ermo.
+    `gold` None: aventura sem economia, comer e beber no lugar não custam.
+    """
+    return bool(consume_source(activity, place_kind=place_kind, inventory=inventory, gold=gold,
+                               scarcity=scarcity, nature=nature, place_text=place_text))

@@ -12,7 +12,7 @@ import time
 
 from app import db, events
 from app.errors import GameError
-from app.sim import life, state, triggers
+from app.sim import ending, life, state, survival, triggers
 
 log = logging.getLogger("aidungeon.sim.runtime")
 
@@ -21,6 +21,13 @@ SPEEDS = (1, 4, 20)
 BASE_TICK_MINUTES = 1
 LEASE_SECONDS = 30.0
 WORKER_INTERVAL = 1.0
+# Histórico de ticks por aventura (o replay só precisa dos recentes) e quantas
+# atividades de NPC vão no payload (o feed mostra 3).
+KEEP_TICKS = 300
+PAYLOAD_ACTIVITIES = 5
+# Chave que nunca está em `actors` (`state.actor_key` nunca devolve ""):
+# o tempo automático sem card do dono não anda corpo nenhum nem cria actor.
+_NOBODY = ""
 _WAKEUP = threading.Event()
 
 
@@ -42,7 +49,7 @@ def set_playback(conn, adventure_id: str, running: bool,
     current = get_playback(conn, adventure_id)
     selected = current["speed"] if speed is None else int(speed)
     if selected not in SPEEDS:
-        raise GameError(422, "invalid_speed", "speed must be 1, 4 or 20")
+        raise GameError(422, "invalid_speed", "A velocidade deve ser 1, 4 ou 20.")
     conn.execute(
         """INSERT INTO sim_runtime(adventure_id, running, speed, updated_at)
            VALUES(?,?,?,?)
@@ -80,6 +87,46 @@ def _release_lease(adventure_id: str, tick_id: str, owner: str) -> None:
         log.exception("sim runtime: falha ao liberar lease (%s)", adventure_id)
 
 
+def _hold_off_death(sim: dict, actor: dict | None) -> tuple[bool, list[str]]:
+    """Trava sede e fome uma hora antes do prazo letal. Devolve (risco, avisos).
+
+    Risco: a privação passou de dois terços do prazo (ou ficou travada).
+    """
+    if not isinstance(actor, dict) or actor.get("dead"):
+        return False, []
+    cfg = survival.settings(sim)
+    deprivation = actor.get("deprivation")
+    if not cfg["enabled"] or not isinstance(deprivation, dict):
+        return False, []
+    limits = survival._limits(cfg)
+    danger = False
+    for need in ("sede", "fome"):
+        deadline = float(limits[need][4])
+        try:
+            hours = float(deprivation.get(need) or 0)
+        except (TypeError, ValueError):
+            hours = 0.0
+        if hours > deadline - 1:
+            hours = deprivation[need] = max(0.0, deadline - 1)
+            danger = True
+        if hours > deadline * survival.DANGER:
+            danger = True
+    if not danger:
+        return False, []
+    return True, survival.warnings(actor.get("needs"), deprivation, cfg, actor.get("nature"))
+
+
+def _prune_ticks(conn, adventure_id: str) -> None:
+    """Só os `KEEP_TICKS` ticks mais recentes da aventura ficam no banco."""
+    row = conn.execute(
+        "SELECT rowid FROM sim_ticks WHERE adventure_id=? ORDER BY rowid DESC LIMIT 1 OFFSET ?",
+        (adventure_id, KEEP_TICKS),
+    ).fetchone()
+    if row is not None:
+        conn.execute("DELETE FROM sim_ticks WHERE adventure_id=? AND rowid<=?",
+                     (adventure_id, row[0]))
+
+
 def run_tick(adventure_id: str, minutes: int | None = None, *,
              tick_id: str | None = None, require_running: bool = False,
              source: str = "auto", lease_seconds: float = LEASE_SECONDS) -> dict:
@@ -91,12 +138,17 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
     with game_engine.appending(adventure_id) as conn:
         adventure = db.get_adventure(conn, adventure_id)
         if adventure is None:
-            raise GameError(404, "not_found", "adventure not found")
+            raise GameError(404, "not_found", "Aventura não encontrada.")
         sim = state.load(adventure)
         life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
         if not life_state or not life.world_on(sim):
-            raise GameError(409, "life_disabled", "world life is off")
+            raise GameError(409, "life_disabled", "A vida do mundo está desligada nesta aventura.")
         playback = get_playback(conn, adventure_id)
+        if ending.ended(sim):
+            # Aventura encerrada: o mundo para e o tempo automático desliga.
+            if playback["running"]:
+                set_playback(conn, adventure_id, False)
+            return {"skipped": "ended", "replayed": False}
         if require_running and not playback["running"]:
             return {"skipped": "paused", "replayed": False}
         if tick_id:
@@ -149,7 +201,16 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
             sim = state.load(adventure)
             life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
             if not life_state or not life.world_on(sim):
-                raise GameError(409, "life_disabled", "world life is off")
+                raise GameError(409, "life_disabled", "A vida do mundo está desligada nesta aventura.")
+            if ending.ended(sim):
+                # Encerrou entre o lease e aqui: solta o lease e para.
+                conn.execute(
+                    """UPDATE sim_runtime SET running=0, active_tick_id='', lease_owner='',
+                         lease_until=0, updated_at=?
+                       WHERE adventure_id=? AND active_tick_id=? AND lease_owner=?""",
+                    (db.utcnow(), adventure_id, tick_id, owner),
+                )
+                return {"skipped": "ended", "replayed": False}
             day = max(1, int(life_state.get("day") or 1))
             minute = int(life_state.get("minute") or 0)
             claimed = conn.execute(
@@ -161,7 +222,10 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
             if claimed.rowcount != 1:
                 return _stored_tick(_tick_row(conn, adventure_id, tick_id))
             cards = db.list_cards(conn, adventure_id)
-            actor_key = state.actor_key(adventure.get("owner") or "")
+            owner_name = adventure.get("owner") or ""
+            # Só o corpo do dono com personagem anda; sem card, ninguém anda.
+            has_body = db.player_character(conn, adventure_id, owner_name) is not None
+            actor_key = state.actor_key(owner_name) if has_body else _NOBODY
             digest = hashlib.sha256(f"{adventure_id}:{tick_id}".encode()).digest()
             jumped = life.advance(
                 sim, selected_minutes, "other", actor_key, cards,
@@ -169,14 +233,18 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
                 locations=life.locations_of(cards),
             )
             life.write_out(conn, adventure_id, jumped, cards=cards, state=sim)
-            actor = (sim.get("actors") or {}).get(actor_key)
-            if jumped["lethal"] and isinstance(actor, dict) and not actor.get("dead"):
-                # O relógio rodando sozinho também mata de sede; a natureza decide antes.
-                owner_card = db.player_character(conn, adventure_id, adventure.get("owner") or "")
-                life.settle_player_death(conn, adventure_id, sim, actor, owner_card,
-                                         actor.get("nature"), jumped["lethal"])
+            # Tempo automático não é ação do jogador: nunca mata. A privação
+            # para uma hora antes do prazo e o relógio pausa no risco de morte.
+            actor = (sim.get("actors") or {}).get(actor_key) if has_body else None
+            danger, warnings = _hold_off_death(sim, actor)
+            if danger:
+                set_playback(conn, adventure_id, False)
+            if jumped.get("crossed_midnight"):
+                # Decaimento dos sentimentos sem crônica paga (spec 6.12).
+                from app import npc_feelings
+                npc_feelings.refresh_all(conn, adventure_id, int(jumped.get("now") or 0))
             triggers.refresh(
-                conn, adventure_id, sim, user=(adventure.get("owner") or ""), cards=cards,
+                conn, adventure_id, sim, user=owner_name, cards=cards,
             )
             db.set_sim_state(conn, adventure_id, sim)
             saved_life = sim["life"]
@@ -191,7 +259,7 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
                 }
                 for card_id, npc in (saved_life.get("npcs") or {}).items()
                 if isinstance(npc, dict)
-            ]
+            ][:PAYLOAD_ACTIVITIES]
             payload = {
                 **{field: jumped[field] for field in (
                     "minutes", "from", "to", "day", "crossed_midnight", "reactions", "warnings")},
@@ -202,11 +270,15 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
                 "source": source,
                 "activities": activities,
             }
+            if danger:
+                payload["paused"] = "risco de morte"
+                payload["warnings"] = warnings
             conn.execute(
                 "UPDATE sim_ticks SET day=?, minute=?, payload=? WHERE adventure_id=? AND tick_id=?",
                 (int(saved_life["day"]), int(saved_life["minute"]),
                  json.dumps(payload, ensure_ascii=False), adventure_id, tick_id),
             )
+            _prune_ticks(conn, adventure_id)
             created = events.record(
                 conn, adventure_id, "life_tick_completed", payload,
                 idempotency_key=tick_id,
@@ -243,6 +315,8 @@ def catch_up(adventure_id: str, minutes: int = 24 * 60, *, key: str = "catchup")
         result = run_tick(
             adventure_id, slice_min, tick_id=f"{safe}:{offset}", source="catchup",
         )
+        if result.get("skipped") == "ended":
+            break
         if result.get("replayed"):
             replayed += 1
         elif not result.get("skipped"):

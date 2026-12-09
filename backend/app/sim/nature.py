@@ -28,8 +28,12 @@ DEFAULT: dict = {
     "label": "",
 }
 
-_SHEET_FIELDS = ("class", "race", "species", "especie", "entry", "notes",
-                 "personality", "background", "body", "condition")
+# Campos que dizem o que o personagem é: a palavra conta como hoje (plural incluso).
+_IDENTITY_FIELDS = ("class", "race", "species", "especie", "condition")
+# Texto livre: só o singular dito como identidade ("Guarda do porto, vampiro.",
+# "é um zumbi"); "caçou vampiros" e "perdeu a fé em Deus" não contam.
+_FREE_FIELDS = ("entry", "notes", "personality", "background", "body")
+_SHEET_FIELDS = _IDENTITY_FIELDS + _FREE_FIELDS
 _MAX_ITEMS = 12
 _MAX_TEXT = 80
 _MAX_USES = 99
@@ -63,20 +67,47 @@ _KIND_RES = tuple((key, re.compile(pattern, re.I), base) for key, pattern, base 
 # Palavra nas 3 anteriores (na mesma oração) que faz da menção outra coisa:
 # "caçador de vampiros", "sacerdote do deus", "graças a Deus", "não é um vampiro".
 _NOT_IDENTITY = frozenset((
-    "de do da dos das ao aos pelo pela pelos pelas contra sem nao nem nunca jamais como meu minha "
-    "gracas ex anti cacador cacadora cacadores cacadoras matador matadora matadores sacerdote "
+    "de do da dos das ao aos pelo pela pelos pelas por em contra sem nao nem nunca jamais como meu "
+    "minha gracas ex anti cacador cacadora cacadores cacadoras matador matadora matadores sacerdote "
     "sacerdotisa sacerdotes devoto devota devotos fiel fieis servo serva servos reza rezam ora oram "
-    "culto templo of against without not never no like my oh thank hunter hunters slayer slayers "
+    "culto templo cacar cacou caca odeia odeio teme temia mata matar matou perdeu fe acredita "
+    "of against without not never no like my oh thank hunter hunters slayer slayers "
     "priest priestess worship worships"
 ).split())
 _CLAUSE = re.compile(r"[.,;:!?()\[\]\n]")
 _WORD = re.compile(r"[a-z0-9]+")
+# Texto livre: o singular de cada tipo (o plural nunca é o personagem).
+_SINGULAR = {
+    "vampiro": r"\bvampir[oa]\b|\bvampire\b",
+    "deus": r"\bdeusa?\b|\bdivindade\b|\bdeidade\b|\bgod\b|\bgoddess\b|\bdeity\b",
+    "morto-vivo": r"\bmort[oa][- ]viv[oa]\b|\bzumbi\b|\besqueleto\b|\blich\b|\bundead\b"
+                  r"|\bzombie\b|\bskeleton\b",
+    "fantasma": r"\bfantasma\b|\bespectr[oa]\b|\bghost\b|\bspect(?:er|re)\b",
+    "androide": r"\bandroide?\b|\brobo\b|\brobot\b",
+    "imortal": r"\bimortal\b|\bimmortal\b",
+}
+_SINGULAR_RES = {key: re.compile(pattern) for key, pattern in _SINGULAR.items()}
+_NEGATION = frozenset("nao nem nunca jamais sem not never".split())
+_ARTICLES = frozenset("um uma o a an the".split())
+# Cópula antes da palavra (com artigo opcional): "é um", "era", "virou", "foi transformado em".
+_COPULA = frozenset("e eh era sou es foi virou is was am became".split())
+_TURN = frozenset("transformado transformada transformou convertido convertida tornou torna "
+                  "turned".split())
+_INTO = frozenset(("em", "se", "into"))
+# "Deus" sozinho no começo da oração é exclamação ("Deus sabe..."); "Deus do mar" é o personagem.
+_OF = frozenset("da do das dos de of".split())
 
 _IMMORTAL_ITEM = re.compile(r"\b(?:anel|amuleto) d[aeo] imortalidade|\b(?:ring|amulet) of immortality", re.I)
 _REVIVE_ITEM = re.compile(r"\bpocao d[aeo] ressurreicao|\bpena d[aeo] fenix|phoenix|\belixir d[aeo] vida"
                           r"|potion of resurrection", re.I)
 _IMMORTAL_EFFECT = re.compile(r"imortal|immortal", re.I)
-_REVIVE_EFFECT = re.compile(r"ressuscit|revive", re.I)
+# Volta só com concessão ativa: "ressuscita uma vez", "voltará à vida"; nunca
+# "recém-ressuscitado" nem "foi ressuscitado".
+_REVIVE_EFFECT = re.compile(r"\bressuscita(?:ra)?\b|\bressurreicao ativa\b|\bvoltara a vida\b"
+                            r"|\bpode ressuscitar\b|\brevives? once\b|\bwill revive\b", re.I)
+# Efeito que nega ou tira: "perdeu a imortalidade", "não pode ser ressuscitado".
+_LOSS = re.compile(r"\bnao\b|\bsem\b|\bperd(?:eu|e|a|ida|ido|eram)\b|\blost\b|\bno longer\b"
+                   r"|\bcannot\b|\bcan't\b|\bnot\b|\bnunca\b|\bjamais\b", re.I)
 # Fonte que costuma dar imortalidade (para dizer "não pode morrer: <fonte>").
 _IMMORTAL_HINT = re.compile(r"imortal|immortal|vampir|deus|divindade|deidade|\bgods?\b|goddess|deit"
                             r"|fantasma|espectr|ghost|spect", re.I)
@@ -197,18 +228,58 @@ def combine(*natures: dict) -> dict:
     return normalize(out)
 
 
+def _words_before(clause: str, start: int) -> list[str]:
+    """Palavras antes da menção, sem o "em" de "transformado em" (que não é preposição ali)."""
+    words = _WORD.findall(clause[:start])
+    return [word for index, word in enumerate(words)
+            if not (word in _INTO and index and words[index - 1] in _TURN)]
+
+
 def _is_identity(text: str, pattern: re.Pattern) -> bool:
     """O padrão aparece como o que o personagem é, não como menção."""
     for clause in _CLAUSE.split(text):
         for match in pattern.finditer(clause):
-            before = _WORD.findall(clause[:match.start()])[-3:]
+            before = _words_before(clause, match.start())[-3:]
             if not _NOT_IDENTITY.intersection(before):
                 return True
     return False
 
 
-def _sheet_texts(sheet) -> list[str]:
-    """Campos da ficha que dizem o que o personagem é (aceita o card inteiro)."""
+def _after_copula(words: list[str]) -> bool:
+    """As palavras terminam em cópula, com artigo opcional: "é um", "era", "foi transformado em"."""
+    rest = list(words)
+    if rest and rest[-1] in _ARTICLES:
+        rest.pop()
+    if len(rest) >= 2 and rest[-1] in _INTO and rest[-2] in _TURN:
+        return True
+    return bool(rest) and rest[-1] in _COPULA
+
+
+def _is_free_identity(text: str, pattern: re.Pattern) -> bool:
+    """Texto livre: o singular no começo da oração, em aposto, ou depois de cópula ou artigo.
+
+    Nunca depois de negação, preposição ou verbo como "caçar", "odeia", "perdeu".
+    """
+    for clause in _CLAUSE.split(text):
+        for match in pattern.finditer(clause):
+            words = _WORD.findall(clause[:match.start()])
+            if _NEGATION.intersection(words):
+                continue
+            if _NOT_IDENTITY.intersection(_words_before(clause, match.start())[-3:]):
+                continue
+            if not words or (len(words) == 1 and words[0] in _ARTICLES):
+                if not words and match.group(0) == "deus":
+                    after = _WORD.findall(clause[match.end():])[:1]
+                    if not after or after[0] not in _OF:
+                        continue
+                return True
+            if _after_copula(words):
+                return True
+    return False
+
+
+def _sheet_texts(sheet) -> list[tuple[str, bool]]:
+    """(texto sem acento, é texto livre) dos campos da ficha (aceita o card inteiro)."""
     if not isinstance(sheet, dict):
         return []
     out = []
@@ -220,8 +291,14 @@ def _sheet_texts(sheet) -> list[str]:
             if isinstance(value, list):
                 value = ", ".join(v for v in value if isinstance(v, str))
             if isinstance(value, str) and value.strip():
-                out.append(_fold(value))
+                out.append((_fold(value), key in _FREE_FIELDS))
     return out
+
+
+def _sheet_says(texts: list[tuple[str, bool]], key: str, pattern: re.Pattern) -> bool:
+    singular = _SINGULAR_RES[key]
+    return any(_is_free_identity(text, singular) if free else _is_identity(text, pattern)
+               for text, free in texts)
 
 
 def _kind(key: str, base: dict, source: str) -> dict:
@@ -248,7 +325,7 @@ def from_keywords(sheet: dict, items: list[str] = (), effects: list[str] = (),
     parts: list[dict] = []
     texts = _sheet_texts(sheet)
     for key, pattern, base in _KIND_RES:
-        if any(_is_identity(text, pattern) for text in texts):
+        if _sheet_says(texts, key, pattern):
             parts.append(_kind(key, base, f"ficha: {key}"))
     for power in powers or ():
         name = _clean(power, _MAX_TEXT)
@@ -267,9 +344,11 @@ def from_keywords(sheet: dict, items: list[str] = (), effects: list[str] = (),
             effect = effect.get("summary") or effect.get("text")
         text = _clean(effect, _MAX_TEXT)
         folded = _fold(text)
-        if text and _IMMORTAL_EFFECT.search(folded):
+        if not text or _LOSS.search(folded):
+            continue  # "perdeu a imortalidade", "não pode ser ressuscitado"
+        if _IMMORTAL_EFFECT.search(folded):
             parts.append({"death": "immortal", "sources": [f"efeito: {text}"]})
-        if text and _REVIVE_EFFECT.search(folded):
+        if _REVIVE_EFFECT.search(folded):
             parts.append({"revive": {"source": text, "uses": 1}, "sources": [f"efeito: {text}"]})
     return combine(*parts)
 
@@ -283,14 +362,23 @@ def _immortal_source(nature: dict) -> str:
     return sources[0] if sources else ""
 
 
+def _whole(needle: str, hay: str) -> bool:
+    return bool(needle) and re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", hay) is not None
+
+
+def _weakness_hits(weakness: str, cause: str) -> bool:
+    """A fraqueza aparece por palavra inteira na causa ("queda: estaca no coração Caçador");
+    ou a causa curta é parte da fraqueza ("estaca"). "Fogoso" não é fogo."""
+    return _whole(weakness, cause) or _whole(cause, weakness)
+
+
 def resolve_death(nature: dict, cause: str) -> dict:
     """Uma causa letal decide: fraqueza mata > imortal sobrevive > volta > morre."""
     item = normalize(nature)
     want = _fold(" ".join(cause.split())) if isinstance(cause, str) else ""
     if want:
         for weakness in item["weaknesses"]:
-            folded = _fold(weakness)
-            if folded in want or want in folded:
+            if _weakness_hits(_fold(weakness), want):
                 return {"result": "dies", "reason": f"fraqueza: {weakness}", "used": None}
     if item["death"] == "immortal":
         reason = _name(_immortal_source(item)) or item["label"] or "imortal"

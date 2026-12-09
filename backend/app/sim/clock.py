@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from app.sim.state import fold
+
 DAY = 1440
 _LATE = 180  # alvo absoluto até 3h atrás já passou; mais que isso é o dia seguinte
 
@@ -11,13 +13,67 @@ _ACTION_MINUTES = {"say": 5, "do": 15, "story": 10, "continue": 10}
 _DEFAULT_MINUTES = 10
 _MAX_HOURS_MINUTES = 720
 
+# --- palavras do jogador (texto já sem acento, `fold`) ------------------------
+# Fala entre aspas não é ação; travessão de diálogo só na narração (`narration_only`).
+_QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”|«[^»\n]*»')
+# Oração: pontuação ou conjunção. A negação só vale dentro dela.
+_CLAUSE = re.compile(r"[.,;:!?()\[\]\n]+|\s(?:e|mas|porem|and|but|then)\s")
+_WORD = re.compile(r"[a-z0-9']+")
+NEGATION = frozenset("nao nunca sem nem jamais recuso without don't dont not never".split())
+_NEGATION_WINDOW = 3
+# Só verbo do jogador: "dormitório", "espero que" e "esperança" não passam horas.
+_SLEEP_VERB = re.compile(
+    r"\b(?:durmo|dormimos|cochilo|cochilamos|adormeco|tiro um cochilo"
+    r"|(?:vou|vamos|tento|decido|resolvo) (?:me deitar para |deitar para )?dormir"
+    r"|(?:me )?deito(?:-me)? (?:para|pra) dormir|i sleep|sleep|go to sleep|take a nap|nap)\b")
+_WAIT_VERB = re.compile(r"\b(?:espero|esperamos|aguardo|aguardamos|i wait|wait|waiting)\b(?! que\b)")
+_TRAVEL_VERB = re.compile(r"\b(?:viajo|viajamos|(?:sigo|seguimos) (?:viagem|jornada|a jornada)"
+                          r"|i travel|travel|travelling|traveling)\b")
+_REST_VERB = re.compile(r"\b(?:descanso|descansamos|repouso|repousamos|i rest|rest)\b")
+_HOURS_RE = re.compile(r"(\d+)\s*(?:horas?|hours?)\b")
+_DURATION_RE = re.compile(r"\b(?:por|durante|apos|depois de|for)\s+(?:mais\s+|cerca de\s+|umas?\s+|about\s+)?"
+                          r"(\d+)\s*(?:horas?|hours?)\b")
 # Precedência: horas explícitas, dormir, viajar, esperar.
-_HOURS_RE = re.compile(r"(\d+)\s*(?:horas?|hours?)\b", re.IGNORECASE)
-_WORD_MINUTES = (
-    (re.compile(r"\b(?:dorm\w*|durm\w*|sleep\w*)", re.IGNORECASE), 480),
-    (re.compile(r"\b(?:viaj\w*|travel\w*|jornada)", re.IGNORECASE), 240),
-    (re.compile(r"\b(?:esper\w*|wait\w*)", re.IGNORECASE), 60),
-)
+_WORD_MINUTES = ((_SLEEP_VERB, 480), (_TRAVEL_VERB, 240), (_WAIT_VERB, 60))
+
+
+def strip_quotes(text: str) -> str:
+    """O texto sem o que está entre aspas ("", “”, «»)."""
+    return _QUOTED.sub(" ", text or "")
+
+
+def narration_only(text: str) -> str:
+    """Só a narração: sem aspas e sem a fala de travessão.
+
+    Numa linha que começa com — ou –, os trechos de índice ímpar ao dividir pelo
+    travessão são fala ("— Vamos — diz ela." fica " diz ela.").
+    """
+    lines = []
+    for line in strip_quotes(text).split("\n"):
+        if line.lstrip().startswith(("—", "–")):
+            parts = re.split(r"[—–]", line)
+            line = " ".join(part for index, part in enumerate(parts) if index % 2 == 0)
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def clauses(folded: str) -> list[str]:
+    """Orações de um texto já sem acento."""
+    return [part for part in _CLAUSE.split(folded or "") if part and part.strip()]
+
+
+def affirmed(clause: str, pattern: re.Pattern) -> re.Match | None:
+    """O primeiro acerto do padrão sem negação nas 3 palavras antes, na mesma oração."""
+    for match in pattern.finditer(clause):
+        before = _WORD.findall(clause[:match.start()])[-_NEGATION_WINDOW:]
+        if not NEGATION.intersection(before):
+            return match
+    return None
+
+
+def _hours_minutes(digits: str) -> int:
+    return min(_MAX_HOURS_MINUTES, (int(digits) if len(digits) <= 6 else 10**6) * 60)
+
 
 # Marcas de tempo na narração. Inteiro é minuto do dia; tupla é (dias à frente, minuto);
 # "relative" soma 3h. "noite" sozinha não move o relógio.
@@ -80,34 +136,58 @@ def now(state: dict) -> int:
 
 
 def turn_minutes(action_type: str | None, text: str) -> int:
-    """Minutos de um turno sem motor de regras: tipo de ação, ou palavras do jogador."""
-    text = text or ""
-    hours = _HOURS_RE.search(text)
-    if hours:
-        digits = hours.group(1)
-        return min(_MAX_HOURS_MINUTES, (int(digits) if len(digits) <= 6 else 10**6) * 60)
+    """Minutos de um turno sem motor de regras: tipo de ação, ou verbos do jogador.
+
+    Fala sempre gasta os minutos de fala. Horas explícitas valem com duração
+    ("por 2 horas") ou com verbo de espera, sono, viagem ou descanso na mesma oração
+    ("Espero 12 horas"); "às 11 horas" não. Negação e texto entre aspas anulam.
+    """
+    if action_type == "say":
+        return _ACTION_MINUTES["say"]
+    parts = clauses(fold(strip_quotes(text)))
+    for clause in parts:
+        duration = affirmed(clause, _DURATION_RE)
+        if duration:
+            return _hours_minutes(duration.group(1))
+        hours = affirmed(clause, _HOURS_RE)
+        if hours and any(affirmed(clause, verb) for verb in (_SLEEP_VERB, _WAIT_VERB, _TRAVEL_VERB, _REST_VERB)):
+            return _hours_minutes(hours.group(1))
     for pattern, minutes in _WORD_MINUTES:
-        if pattern.search(text):
+        if any(affirmed(clause, pattern) for clause in parts):
             return minutes
     return _ACTION_MINUTES.get(action_type or "continue", _DEFAULT_MINUTES)
 
 
-def prose_target(text: str, minute: int) -> tuple[int, int] | None:
-    """(dias à frente, minuto do dia) da última marca de tempo da prosa, ou None."""
+def prose_target(text: str, minute: int, *, day: int = 1, start: int | None = None) -> tuple[int, int] | None:
+    """(dias à frente, minuto do dia) da última marca de tempo da prosa, ou None.
+
+    Fala (aspas e travessão) não conta. `day` e `minute` são o agora; `start`, o
+    minuto absoluto em que o turno começou (padrão: o agora). "Na manhã seguinte"
+    é às 8h do dia seguinte ao começo do turno, ou do mesmo dia se o turno começou
+    antes das 6h, e só anda se essa hora ainda não passou.
+    """
     last: tuple[int, object] | None = None
+    prose = narration_only(text or "")
     for pattern, target in _PROSE_RE:
-        for match in pattern.finditer(text or ""):
+        for match in pattern.finditer(prose):
             if last is None or match.start() >= last[0]:
                 last = (match.start(), target)
     if last is None:
         return None
     minute = _int(minute, 0) % DAY
+    day = max(1, _int(day, 1))
     target = last[1]
     if target == "relative":
         days, at = divmod(minute + _LATE, DAY)
         return days, at
     if isinstance(target, tuple):
-        return target
+        current = (day - 1) * DAY + minute
+        begun = current if start is None else max(0, _int(start, current))
+        base = begun // DAY + (1 if begun % DAY >= 360 else 0)
+        goal = base * DAY + target[1]
+        if goal <= current:
+            return None
+        return base - (day - 1), target[1]
     if target > minute:
         return 0, target
     if minute - target <= _LATE:
@@ -131,13 +211,18 @@ def advance(state: dict, minutes: int) -> dict:
 
 
 def after_narration(state: dict, action_type: str | None, player_text: str, narration: str,
-                    *, engine_advanced: bool) -> dict:
-    """Passa o tempo do turno e depois segue a hora dita na narração."""
+                    *, engine_advanced: bool, start: int | None = None) -> dict:
+    """Passa o tempo do turno e depois segue a hora dita na narração.
+
+    `start`: minuto absoluto em que o turno começou, quando o motor já andou o
+    relógio antes daqui (padrão: o agora, antes do passo do turno).
+    """
     ensure(state)
+    begun = now(state) if start is None else _int(start, now(state))
     step = advance(state, 0 if engine_advanced else turn_minutes(action_type, player_text))
     crossed = step["crossed_midnight"]
     jumped = False
-    target = prose_target(narration, state["life"]["minute"])
+    target = prose_target(narration, state["life"]["minute"], day=state["life"]["day"], start=begun)
     if target is not None:
         days, at = target
         jump = advance(state, days * DAY + at - state["life"]["minute"])

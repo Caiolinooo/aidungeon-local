@@ -239,7 +239,10 @@ def test_activity_from_words():
     assert life.activity_of("Olho o mar", "Tomás bebe sozinho.") == "other"
     assert life.activity_of("Look around", "You come closer to the fire.") == "other"
     assert life.activity_of("Olho o mar", "Você come o pão em silêncio.") == "eat"
-    assert life.activity_of("Bebo o sangue do servo", "") == "feed"
+    vampire = nature.from_keywords({"race": "vampiro"})
+    assert life.activity_of("Bebo o sangue do servo", "", nature=vampire) == "feed"
+    # Sem natureza trocada, "sangue" não é atividade: beber é beber.
+    assert life.activity_of("Bebo o sangue do servo", "") == "drink"
 
 
 def _npc(cid: str, title: str, **sheet) -> dict:
@@ -316,3 +319,133 @@ def test_world_on_follows_world_switch():
     sim["world"] = {"life": {"enabled": False}}
     assert life.world_on(sim) is False
     assert life.world_on(state.empty()) is False
+
+
+# --- revisão: atividade pelas palavras certas ------------------------------------
+
+def test_activity_drink_and_eat_phrasings():
+    assert life.activity_of("Bebo água e limpo o sangue do rosto", "") == "drink"
+    assert life.activity_of("Tomo a água do cantil", "") == "drink"
+    assert life.activity_of("Mato a sede no riacho", "") == "drink"
+    assert life.activity_of("Tomo o vinho", "") == "drink"
+    assert life.activity_of("Tomo café da manhã", "") == "eat"
+    assert life.activity_of("Devoro o pão", "") == "eat"
+    assert life.activity_of("Faço uma refeição na taverna", "") == "eat"
+    assert life.activity_of("I eat the apple", "") == "eat"
+    assert life.activity_of("I drink from the well", "") == "drink"
+    assert life.activity_of("I quench my thirst", "") == "drink"
+    assert life.activity_of("We have a meal together", "") == "eat"
+
+
+def test_activity_negation_quotes_and_false_friends():
+    assert life.activity_of("Espero 12 horas sem beber nada", "") == "other"
+    assert life.activity_of("Recuso a comida e não bebo", "") == "other"
+    assert life.activity_of("Fico sem comer, em jejum", "") == "other"
+    assert life.activity_of("Não vou dormir", "") == "other"
+    assert life.activity_of("Pego o bebê no colo", "") == "other"
+    assert life.activity_of("Pego o bebe no colo", "") == "other"
+    assert life.activity_of('"Como a cidade mudou!"', "") == "other"
+    assert life.activity_of("Vou até o dormitório", "") == "other"
+
+
+def test_feed_only_for_a_replaced_need_and_then_it_wins():
+    vampire = nature.from_keywords({"race": "vampiro"})
+    assert life.activity_of("Mordo o pescoço do guarda", "", nature=vampire) == "feed"
+    assert life.activity_of("Bebo o sangue da taça", "", nature=vampire) == "feed"
+    assert life.activity_of("Mordo o pescoço do guarda", "") == "other"
+    assert life.activity_of("Bebo água", "", nature=vampire) == "drink"
+
+
+def test_activity_from_narration_of_the_player():
+    assert life.activity_of("Olho em volta", "Você toma a sopa quente.") == "eat"
+    assert life.activity_of("Olho em volta", "Você mata a sede no riacho.") == "drink"
+    assert life.activity_of("Olho em volta", "Você toma um longo gole") == "drink"
+    assert life.activity_of("Olho em volta", "Você devora o pão") == "eat"
+    assert life.activity_of("Olho em volta", "A água fresca alivia sua garganta seca.") == "drink"
+    assert life.activity_of("Olho em volta", "Nara bebe longamente a água do cantil.", names=["Nara"]) == "drink"
+    assert life.activity_of("Olho em volta", "Ela bebe longamente a água do cantil.", third_person=True) == "drink"
+    # Outra pessoa bebendo, ou fala de quem bebe, não é o jogador.
+    assert life.activity_of("Olho em volta", "Nara bebe longamente a água do cantil.") == "other"
+    assert life.activity_of("Olho em volta", "Ela bebe longamente a água do cantil.") == "other"
+    assert life.activity_of("Olho em volta", "— Você bebe demais — diz Tomás.") == "other"
+    assert life.activity_of("Olho em volta", "Você não come nada desde ontem.") == "other"
+
+
+# --- revisão: comer e beber possíveis ------------------------------------------
+
+def test_ui_inventory_reads_the_panel_widgets():
+    assert life.ui_inventory({"inventory": [{"name": "Pão", "qty": 2}]}) == [{"name": "Pão", "qty": 2}]
+    ui = {"bag": [{"name": "Cantil", "qty": 1}], "belt": [{"name": "Adaga"}], "_hud": [{"name": "x"}],
+          "hp": {"value": 3}, "world_effects": [{"summary": "Maldição", "name": "m"}]}
+    assert [row["name"] for row in life.ui_inventory(ui)] == ["Cantil", "Adaga"]
+    assert life.ui_inventory(None) == [] and life.ui_inventory({}) == []
+
+
+def _scene(place=None, items=(), nature_=None) -> dict:
+    return {"card": None, "place": place, "nature": nature_ or nature.DEFAULT, "pinned": set(), "locations": [],
+            "ui_items": list(items)}
+
+
+def test_feasible_without_economy_and_without_place():
+    sim = _fresh()
+    actor = life.ensure_player(sim, "_solo", "Nara")  # sem resources: sem economia
+    tavern = {"id": "t", "type": "location", "title": "Taverna do Javali", "entry": "", "sheet": ""}
+    assert life.feasible(sim, "drink", actor, _scene(tavern)) == "drink"
+    # Sem lugar e sem item, o turno narrado confia no jogador; o botão não.
+    assert life.feasible(sim, "drink", actor, _scene()) == "other"
+    assert life.feasible(sim, "drink", actor, _scene(), "A tarde passa.") == "drink"
+    sim["world"] = {"scarcity": "escassez"}
+    assert life.feasible(sim, "drink", actor, _scene(), "A tarde passa.") == "other"
+
+
+def test_feasible_reads_the_panel_inventory_and_the_third_person_narration():
+    sim = _fresh()
+    actor = life.ensure_player(sim, "_solo", "Nara")
+    desert = {"id": "d", "type": "location", "title": "Deserto Vermelho", "entry": "Areia.",
+              "sheet": json.dumps({"place_kind": "ermo"})}
+    assert life.feasible(sim, "drink", actor, _scene(desert, [{"name": "Cantil de água", "qty": 1}])) == "drink"
+    assert life.feasible(sim, "drink", actor, _scene(desert)) == "other"
+    told = "Nara bebe longamente a água do cantil."
+    assert life.feasible(sim, "drink", actor, _scene(desert), told) == "other"
+    assert life.feasible(sim, "drink", actor, _scene(desert), told, names=["Nara"]) == "drink"
+
+
+# --- revisão: os outros jogadores andam junto, sem morrer ----------------------
+
+def test_other_players_live_with_the_clock_but_never_die():
+    sim = _fresh(10 * 60)
+    sim["actors"]["ana"] = _plain()
+    sim["actors"]["bia"] = _plain(sede=0)
+    sim["actors"]["bia"]["deprivation"]["sede"] = 70
+    human = nature.from_keywords({})
+    out = life.advance(sim, 10 * 60, "other", "ana", [], Always(), 0, others={"bia": human})
+    bia = sim["actors"]["bia"]
+    assert bia["needs"]["sede"] == 0 and not bia.get("dead")
+    assert bia["deprivation"]["sede"] == 71  # trava 1 h antes do prazo letal (72 h)
+    assert out["lethal"] is None
+    assert any("sede" in text for text in out["other_warnings"]["bia"])
+    # Das 22h às 6h o outro dorme: a energia sobe.
+    sim["life"]["minute"] = 22 * 60
+    sim["actors"]["bia"]["needs"]["energia"] = 10
+    life.advance(sim, 8 * 60, "other", "ana", [], Always(), 0, others={"bia": human})
+    assert sim["actors"]["bia"]["needs"]["energia"] == 100
+    # Sem `others`, ninguém além do jogador anda.
+    before = json.loads(json.dumps(sim["actors"]["bia"]))
+    life.advance(sim, 60, "other", "ana", [], Always(), 0)
+    assert sim["actors"]["bia"] == before
+
+
+def test_write_out_without_deaths_does_not_parse_every_sheet(monkeypatch):
+    calls = []
+    real = life._sheet_of
+
+    def counting(card):
+        calls.append(card.get("id") if isinstance(card, dict) else None)
+        return real(card)
+
+    monkeypatch.setattr(life, "_sheet_of", counting)
+    cards = [_npc(f"n{i}", f"NPC {i}") for i in range(5)]
+    life.write_out(None, "adv", {"events": [], "feelings": {}, "relations": [], "deaths": [], "revived": []},
+                   cards=cards, state=_fresh())
+    # Uma leitura por card no laço das mudanças; nenhuma segunda passada de fichas.
+    assert len(calls) == len(cards)

@@ -257,3 +257,44 @@ def test_mark_seen_clears_new_flags():
     assert life["known"] == [{"id": event["id"], "seen": True}]
     assert news.known(life)[0]["new"] is False
     news.mark_seen({})  # sem notícias não quebra
+
+
+# --- revisão: teto de quem sabe e boato velho -------------------------------------------
+
+
+def test_thirty_days_of_gossip_keep_known_by_bounded():
+    """Revisão: 2019 ids em 62 eventos em 14 dias; o sim_state foi de 54 KB a 147 KB."""
+    life = {"day": 1, "minute": 0, "npcs": {}}
+    pick = random.Random(3)
+    people = [f"n{index}" for index in range(80)]
+    for day in range(1, 31):
+        life["day"] = day
+        for hour in range(0, 24, 3):
+            life["minute"] = hour * 60
+            if hour % 6 == 0:
+                news.record(life, _event(importance=pick.randint(2, 5), actors=[pick.choice(people)],
+                                         witnesses=pick.sample(people, 3)))
+            groups = {f"g{i}": pick.sample(people, 12) for i in range(6)}
+            news.spread(life, groups, random.Random(day * 100 + hour))
+    for event in life["events"]:
+        assert len(event["known_by"]) <= news.MAX_KNOWN_BY, event["id"]
+        assert set(event["actors"] + event["witnesses"]) <= set(event["known_by"])
+
+
+def test_old_news_stops_spreading():
+    life = _life(day=1, minute=600)
+    event = news.record(life, _event(importance=5, actors=["c1"]))
+    life["day"] = 5  # quatro dias depois
+    assert news.spread(life, {"p1": ["c1", "c2"]}, Always()) == 0
+    assert event["known_by"] == ["c1"]
+    life["day"] = 4
+    assert news.spread(life, {"p1": ["c1", "c2"]}, Always()) == 1
+
+
+def test_record_caps_known_by_keeping_actors_and_witnesses():
+    life = _life()
+    crowd = [f"x{i}" for i in range(40)]
+    saved = news.record(life, _event(importance=4, actors=["c1"], witnesses=["c2", "c3"], known_by=crowd))
+    assert len(saved["known_by"]) == news.MAX_KNOWN_BY
+    assert saved["known_by"][:3] == ["c1", "c2", "c3"]
+    assert saved["known_by"][-1] == "x39"

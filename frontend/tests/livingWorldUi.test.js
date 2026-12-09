@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import * as lucide from 'lucide-react'
+import { lifeButtons, npcLifeLine } from '../src/components/drawer/simTabView.js'
 import {
   STANCE_LABEL,
   activityText,
@@ -11,6 +13,7 @@ import {
 import {
   EFFECT_ICONS,
   faceHint,
+  hudWhen,
   presentHud,
   presentTurn,
 } from '../src/components/turnResultView.js'
@@ -193,4 +196,74 @@ test('vida do NPC: backend antigo, id de lugar sem nome e ficha como reserva', (
   assert.deepEqual(got.desires.map((d) => d.text), ['Amor por você · 30%', 'Riqueza · 0%', 'Fama · 5%'])
   assert.equal(got.nature, 'Imortal')
   assert.deepEqual(lifeGlance(undefined, null), { now: '', desires: [], nature: '' })
+})
+
+// --- barra da cena: a hora da HUD vence a da cena (que fica velha) ---
+
+test('hora do topo: relógio da HUD primeiro, a cena só sem relógio', () => {
+  const engine = presentHud({ engine: true, clock: { day: 2, clock: '21:10', hour: 21, weather: 'chuva', weather_label: 'Chuva' } })
+  assert.equal(hudWhen(engine, { hour: 8, weather: 'sol', weather_label: 'Sol' }), '21h · chuva')
+  assert.equal(hudWhen(presentHud({ engine: true }), { hour: 8 }), '8h')
+  assert.equal(hudWhen(null, null), '')
+})
+
+// --- Diário: botões de vida conforme a natureza ---
+
+test('natureza comum: botões de sempre, sem Alimentar-se', () => {
+  const labels = lifeButtons(null).map((b) => b.label)
+  assert.deepEqual(labels, ['Esperar 1h', 'Dormir 8h', 'Comer', 'Beber', 'Banho', 'Socializar 1h'])
+  assert.deepEqual(lifeButtons({ needs: { fome: 'normal', sede: 'normal' } }).map((b) => b.label), labels)
+  // Bateria no lugar do sono não é alimentar-se.
+  assert.deepEqual(lifeButtons({ needs: { energia: { replaced_by: 'bateria' } } }).map((b) => b.label), labels)
+})
+
+test('vampiro: Alimentar-se no lugar de Comer e Beber', () => {
+  const buttons = lifeButtons({ needs: { fome: 'none', sede: { replaced_by: 'sangue' } } })
+  assert.deepEqual(buttons.map((b) => b.label), ['Esperar 1h', 'Dormir 8h', 'Alimentar-se', 'Banho', 'Socializar 1h'])
+  assert.deepEqual(buttons.find((b) => b.activity === 'feed'), { label: 'Alimentar-se', activity: 'feed', minutes: 30 })
+  // Só a fome trocada: continua bebendo água.
+  const ghoul = lifeButtons({ needs: { fome: { replaced_by: 'carne' }, sede: 'normal' } }).map((b) => b.activity)
+  assert.deepEqual(ghoul, ['other', 'sleep', 'feed', 'drink', 'wash', 'social'])
+})
+
+// --- Diário: vida dos NPCs em português ---
+
+test('linha do NPC: atividade e agenda no gerúndio', () => {
+  assert.equal(npcLifeLine({
+    name: 'Tomás', activity: 'work', place: 'loc-1', place_name: 'Forja',
+    agenda_next: { activity: 'eat', place: 'casa', clock: '13:00' },
+  }), 'Tomás: trabalhando (Forja) · às 13:00 comendo')
+  assert.equal(npcLifeLine({ name: 'Bia', activity: 'sleep', place: 'casa', reason: 'noite' }),
+    'Bia: dormindo (casa) — noite')
+  assert.equal(npcLifeLine({ name: '', activity: 'other', place_name: '' }), 'NPC: …')
+  assert.equal(npcLifeLine({ name: 'Rui', activity: 'eat', agenda_next: { activity: 'other', clock: '09:00' } }),
+    'Rui: comendo · às 09:00')
+})
+
+// --- Diário: fiação ---
+
+const readSource = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+
+test('Recuperar até 24h manda uma chave nova a cada clique', () => {
+  const api = readSource('../src/api.js')
+  assert.match(api, /simCatchup: \(id, minutes = 1440\) =>[\s\S]{0,160}key: `manual:\$\{Date\.now\(\)\}`/)
+  assert.doesNotMatch(api, /key: 'manual'/)
+})
+
+test('Diário: tempo automático só para o dono; botões e NPCs pelos helpers', () => {
+  const sim = readSource('../src/components/drawer/SimTab.jsx')
+  assert.match(sim, /view\?\.owner && \([\s\S]{0,400}simSetPlayback/)
+  assert.match(sim, /lifeButtons\(actor\?\.nature\)/)
+  assert.match(sim, /npcLifeLine\(npc\)/)
+})
+
+test('partida: fim do turno soma os efeitos do corpo e relê o Diário', () => {
+  const play = readSource('../src/pages/Play.jsx')
+  assert.match(play, /data\.player_action\?\.rules/)
+  assert.match(play, /mergeTurnRules\(rulesChips\[String\(action\.id\)\], action\.rules\)/)
+  assert.match(play, /const rules = a\?\.id != null \? \(feedRules\[String\(a\.id\)\] \|\| null\) : null/)
+  const onTurnDone = play.slice(play.indexOf('const onTurnDone'), play.indexOf('const onChoices'))
+  assert.match(onTurnDone, /setSimVersion/)
+  assert.match(onTurnDone, /setRulesChips/)
+  assert.match(play, /adventureClosed\(simHud\)/)
 })

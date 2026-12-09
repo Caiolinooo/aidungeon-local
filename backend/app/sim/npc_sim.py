@@ -166,9 +166,16 @@ _CAUSE_TEXT = {"sede": "sede", "fome": "fome", "briga": "briga", "perigo": "peri
 
 _GONE = ("dead", "missing", "down")
 _BLOCKED = ("imprisoned", "preso")
-_CACHE_MAX = 4096
-_PARSED: dict = {}
-_ROWS: dict = {}
+_HURT = ("injured", "ferido", "ferida")
+# Preso não passa fome nem sede até morrer: alguém traz comida e água.
+PRISON_FLOOR = 30.0
+# Relações com outros NPCs por ficha; as mais fracas saem (a do jogador nunca).
+MAX_NPC_RELATIONS = 16
+# Caches pequenos: a VM tem pouca memória e o RSS do Python não volta.
+_CACHE_MAX = 256
+_PARSED_MAX = 2048
+_PARSED: dict = {}  # card id → (ficha crua, entry, resultado): só a última versão
+_ROWS: dict = {}    # card id → (chave, linha): só a última versão
 _AGENDA: dict = {}
 _NEXT: dict = {}
 
@@ -283,17 +290,28 @@ def _build_profile(card: dict, sheet: dict) -> dict:
 
 
 def _parsed(card: dict) -> tuple[dict, dict, str]:
-    """(ficha, perfil, profissão) do card, com cache pela ficha crua. Não mexa no que volta."""
+    """(ficha, perfil, profissão) do card. Não mexa no que volta.
+
+    O cache guarda só a última versão de cada card: a ficha muda quase toda
+    fatia (sentimento, relação), e guardar todas as versões passava de 80 MB.
+    """
     raw = card.get("sheet")
     if isinstance(raw, dict):
         raw = json.dumps(raw, sort_keys=True, ensure_ascii=False, default=str)
     raw = raw if isinstance(raw, str) else ""
-    key = (str(card.get("id") or ""), raw, str(card.get("entry") or ""))
-    hit = _PARSED.get(key)
-    if hit is None:
-        sheet = npc_assets.parse_sheet(raw)
-        hit = _remember(_PARSED, key, (sheet, _build_profile(card, sheet), _profession_key(sheet)))
-    return hit
+    cid = str(card.get("id") or "")
+    entry = str(card.get("entry") or "")
+    hit = _PARSED.get(cid)
+    if hit is not None and hit[0] == raw and hit[1] == entry:
+        return hit[2]
+    sheet = npc_assets.parse_sheet(raw)
+    result = (sheet, _build_profile(card, sheet), _profession_key(sheet))
+    if not cid:
+        return result
+    if cid not in _PARSED and len(_PARSED) >= _PARSED_MAX:
+        _PARSED.clear()
+    _PARSED[cid] = (raw, entry, result)
+    return result
 
 
 def profile_of(card: dict) -> dict:
@@ -325,7 +343,8 @@ def _rows(locations) -> list[tuple]:
         sheet = card.get("sheet")
         sheet_key = sheet if isinstance(sheet, str) else json.dumps(sheet, sort_keys=True, default=str)
         key = (cid, str(card.get("title") or ""), str(card.get("entry") or ""), sheet_key)
-        row = _ROWS.get(key)
+        cached = _ROWS.get(cid)
+        row = cached[1] if cached is not None and cached[0] == key else None
         if row is None:
             kind, covered = environment.place_kind_of(card)
             title = " ".join(str(card.get("title") or "").split()) or "lugar"
@@ -335,8 +354,10 @@ def _rows(locations) -> list[tuple]:
             water = kind in ("ermo", "outro") and survival.can_consume(
                 "drink", place_kind=kind, inventory=[], gold=0, scarcity="normal",
                 nature=nature_mod.DEFAULT, place_text=text)
-            row = _remember(_ROWS, key, (cid, title, kind, covered, text,
-                                         scarcity if scarcity in survival.SCARCITY else "", water))
+            row = (cid, title, kind, covered, text, scarcity if scarcity in survival.SCARCITY else "", water)
+            if cid not in _ROWS and len(_ROWS) >= _PARSED_MAX:
+                _ROWS.clear()
+            _ROWS[cid] = (key, row)
         rows.append(row)
     return rows
 
@@ -522,8 +543,8 @@ def _empty() -> dict:
 
 class _Npc:
     __slots__ = ("cid", "name", "card", "sheet", "profile", "traits", "nature", "prof", "inventory", "gold",
-                 "rec", "toward", "loose", "pinned", "frozen", "dormant", "last_tick", "home", "work",
-                 "place", "engaged", "starving", "tries", "seek", "avoid", "fear")
+                 "rec", "toward", "loose", "pinned", "frozen", "injured", "dormant", "last_tick", "home",
+                 "work", "place", "engaged", "starving", "tries", "seek", "avoid", "fear")
 
     def trait(self, name: str) -> int:
         return self.traits.get(name, TRAIT_DEFAULT)
@@ -562,7 +583,8 @@ class _Ctx:
         item["trust"] += delta[0]
         item["fear"] += delta[1]
         item["affinity"] += delta[2]
-        item["reason"] = reason[:240]
+        if reason or not item["reason"]:
+            item["reason"] = reason[:240]
 
     def feel(self, cid: str, kind: str, intensity: int, toward: str | None, cause: str) -> None:
         self.out["feelings"].setdefault(cid, []).append(
@@ -645,6 +667,7 @@ def _cast(ctx: _Ctx, cards, pinned: set[str]) -> None:
         npc.gold = _num(sheet.get("gold"), NPC_GOLD)
         npc.pinned = cid in pinned or rec["pinned_until"] > ctx.now
         npc.frozen = status in _BLOCKED
+        npc.injured = status in _HURT
         npc.dormant = False
         life_bits = sheet.get("life") if isinstance(sheet.get("life"), dict) else {}
         npc.last_tick = str(life_bits.get("last_tick") or "")
@@ -828,6 +851,19 @@ def _choose(npc: _Npc, ctx: _Ctx, places: _Places, prev: dict[str, str],
     return best[0][1], best[0][2], best[0][3]
 
 
+def _rest_hurt(npc: _Npc, ctx: _Ctx, present: dict[str, int]) -> tuple[str, _Place, str]:
+    """Ferido fica em casa: bebe e come se der, dorme à noite, senão descansa."""
+    needs = npc.rec["needs"]
+    for need, activity in (("sede", "drink"), ("fome", "eat")):
+        if (nature_mod.need_rule(npc.nature, need) == "normal" and needs[need] < NEED_COMFORT
+                and _feasible(npc, activity, npc.home, ctx, present)):
+            return activity, npc.home, f"ferido: {_NEED_TEXT[need]}"
+    sleepless = nature_mod.need_rule(npc.nature, "energia") == "none"
+    if not sleepless and (ctx.hour >= 22 or ctx.hour < 6 or needs["energia"] < NEED_URGENT):
+        return "sleep", npc.home, "ferido: dormindo"
+    return "rest", npc.home, "ferido: descansando"
+
+
 def _pair_view(a: _Npc, b: _Npc) -> dict:
     view = {}
     for x, y, tag in ((a, b, "a"), (b, a, "b")):
@@ -862,7 +898,7 @@ def _pick_meet(a: _Npc, b: _Npc, view: dict, place: _Place, ctx: _Ctx) -> tuple[
     wealth = any(w["kind"] == "riqueza" for n in (a, b) for w in n.rec["desires"])
     options: list[tuple[float, str, _Npc, _Npc]] = []
     if (hostile >= FIGHT_MIN_ANGER and hot.trait("impulsivo") >= FIGHT_MIN_IMPULSE
-            and vh["rel"]["trust"] < FIGHT_MAX_TRUST):
+            and vh["rel"]["trust"] < FIGHT_MAX_TRUST and not (a.injured or b.injured)):
         options.append((hostile * 0.6 + hot.trait("impulsivo") * 0.5 - hot.trait("empatico") * 0.2,
                         "briga", hot, cold))
     if hostile >= 25 or low_aff < 15:
@@ -896,8 +932,11 @@ def _meet(kind: str, first: _Npc, second: _Npc, group: list[_Npc], ctx: _Ctx, re
     place = first.place
     label = _MEET_TEXT[kind]
     reason = f"{label} em {place.name}" if place.name else label
-    ctx.relate(first.cid, second.cid, d_first, reason)
-    ctx.relate(second.cid, first.cid, d_second, reason)
+    # Conversa, fofoca e negócio mexem no número, mas não entram no histórico:
+    # o histórico de cada par crescia todo dia e inchava a ficha e o juiz.
+    said = reason if importance >= 2 else ""
+    ctx.relate(first.cid, second.cid, d_first, said)
+    ctx.relate(second.cid, first.cid, d_second, said)
     if f_first:
         ctx.feel(first.cid, f_first[0], f_first[1], second.cid, f"{label} com {second.name}")
     if f_second:
@@ -1059,6 +1098,9 @@ def _needs(npc: _Npc, ctx: _Ctx) -> None:
             elif ctx.weather == "neve" and need == "energia":
                 rate -= 2
         needs[need] = round(max(0.0, min(100.0, needs[need] + rate * ctx.hours)), 2)
+    if npc.frozen:
+        for need in ("sede", "fome"):
+            needs[need] = max(needs[need], PRISON_FLOOR)
     rec["deprivation"] = survival.track(needs, rec["deprivation"], ctx.slice_min, npc.nature)
     hunger = rec["deprivation"].get("fome", 0)
     if hunger_before < HUNGER_EVENT_HOURS <= hunger:
@@ -1134,7 +1176,12 @@ def step(state: dict, *, cards: list[dict], locations: list[dict], slice_min: in
     if not isinstance(life, dict) or hours <= 0 or _section(state, "life").get("enabled") is False:
         return _empty()
     ctx = _Ctx(state, life, hours, slice_min, int(_num(hour, 0)) % 24, max(0, int(_num(now, 0))), rng)
-    _cast(ctx, cards, set(pinned or ()))
+    pinned = set(pinned or ())
+    if isinstance(state.get("party"), dict):
+        # Companheiro anda com o jogador: não vive nem morre fora de cena.
+        from app.sim import party
+        pinned |= party.card_ids(state)
+    _cast(ctx, cards, pinned)
     if not ctx.npcs:
         return ctx.out
     places = _Places(state, locations)
@@ -1169,7 +1216,10 @@ def step(state: dict, *, cards: list[dict], locations: list[dict], slice_min: in
     where = dict(prev)
     for npc in movers:
         rec = npc.rec
-        activity, place, reason = _choose(npc, ctx, places, where, present)
+        if npc.injured:
+            activity, place, reason = _rest_hurt(npc, ctx, present)
+        else:
+            activity, place, reason = _choose(npc, ctx, places, where, present)
         moved = place.key != prev.get(npc.cid) or place.name != rec.get("place_name")
         npc.place = place
         where[npc.cid] = place.key
@@ -1194,7 +1244,8 @@ def step(state: dict, *, cards: list[dict], locations: list[dict], slice_min: in
     for npc in awake:
         if not npc.pinned:  # na cena, a história cuida do corpo
             _needs(npc, ctx)
-    _deaths([npc for npc in awake if not npc.pinned and npc.rec.get("status") != "dead"], ctx)
+    _deaths([npc for npc in awake if not npc.pinned and not npc.frozen
+             and npc.rec.get("status") != "dead"], ctx)
     if ctx.gossip:
         news.spread(life, {f"g{i}": pair for i, pair in enumerate(ctx.gossip)}, ctx.r)
     for npc in awake:
@@ -1202,6 +1253,26 @@ def step(state: dict, *, cards: list[dict], locations: list[dict], slice_min: in
             ctx.out["desires"][npc.cid] = [dict(wish) for wish in npc.rec["desires"]]
     ctx.out["relations"] = list(ctx.relations.values())
     return ctx.out
+
+
+def _strength(rel: dict) -> int:
+    def num(key: str, default: int) -> int:
+        return int(_clamp(rel.get(key), 0, 100, default)) if isinstance(rel, dict) else default
+    return abs(num("affinity", 30) - 50) + num("trust", 40) + num("fear", 10)
+
+
+def _prune_relations(sheet: dict, players: set[str]) -> dict:
+    """No máximo MAX_NPC_RELATIONS relações com NPCs: ficam as mais fortes. Jogador nunca sai."""
+    relations = sheet.get("relations")
+    if not isinstance(relations, dict):
+        return sheet
+    npcs = [key for key in relations if key not in players and key != "player"]
+    if len(npcs) <= MAX_NPC_RELATIONS:
+        return sheet
+    keep = set(sorted(npcs, key=lambda key: (-_strength(relations[key]), key))[:MAX_NPC_RELATIONS])
+    pruned = {key: value for key, value in relations.items()
+              if key in keep or key in players or key == "player"}
+    return {**sheet, "relations": pruned}
 
 
 def apply_to_cards(cards: list[dict], result: dict, now: int) -> list[dict]:
@@ -1215,6 +1286,7 @@ def apply_to_cards(cards: list[dict], result: dict, now: int) -> list[dict]:
     for item in result.get("relations") or ():
         relations.setdefault(str(item.get("a")), []).append(item)
     dead = {str(item.get("card_id")) for item in result.get("deaths") or ()}
+    players = {str(card.get("id")) for card in cards or () if card.get("player_username")}
     out = []
     for card in cards or ():
         cid = str(card.get("id") or "")
@@ -1230,6 +1302,8 @@ def apply_to_cards(cards: list[dict], result: dict, now: int) -> list[dict]:
             sheet = progression.update_relation(
                 sheet, str(item.get("b")), trust=int(item.get("trust") or 0), fear=int(item.get("fear") or 0),
                 affinity=int(item.get("affinity") or 0), event=str(item.get("reason") or ""))
+        if cid in relations:
+            sheet = _prune_relations(sheet, players)
         if cid in dead:
             sheet["status"] = "dead"
         out.append({**card, "sheet": sheet if isinstance(raw, dict) else json.dumps(sheet, ensure_ascii=False)})

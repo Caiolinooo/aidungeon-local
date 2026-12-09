@@ -426,5 +426,17 @@ def test_owner_ending_is_narrated_once_then_turns_are_refused(tmp_db, monkeypatc
     with db.session() as conn:
         saved = state.load(db.get_adventure(conn, adv["id"]))
     assert saved["ended"]["narrated"] is True
-    again = _events(adv["id"], _Narrator(ATTACK), "Ataco o goblin com minha espada")
-    assert "refused" in [event["event"] for event in again]
+    with db.session() as conn:
+        seq_before = db.max_seq(conn, adv["id"])
+    # Fim narrado: recusa com 409 antes do stream, sem gravar a ação do jogador.
+    from app import game_engine
+    from app.errors import GameError
+    with pytest.raises(GameError) as refused:
+        _events(adv["id"], _Narrator(ATTACK), "Ataco o goblin com minha espada")
+    assert refused.value.code == "adventure_ended"
+    assert refused.value.status == 409
+    with pytest.raises(GameError) as refused_continue:
+        game_engine.handle_continue(adv["id"], transport=_Narrator(ATTACK).transport())
+    assert refused_continue.value.code == "adventure_ended"
+    with db.session() as conn:
+        assert db.max_seq(conn, adv["id"]) == seq_before

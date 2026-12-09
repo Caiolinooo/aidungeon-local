@@ -29,6 +29,10 @@ class Resolution:
     outcome: str = ""
     outcome_kind: str = ""
     notes: list[str] = field(default_factory=list)
+    # card_id → tipo de dano do golpe que matou (a natureza do NPC decide se morre).
+    kill_causes: dict[str, str] = field(default_factory=dict)
+    # "tipo nome" de quem derrubou o jogador a 0 PV ("fogo Dragão").
+    player_hit_by: str = ""
 
 
 def ensure_actor(state: dict, pack: dict | None, user: str, name: str,
@@ -328,7 +332,8 @@ def _attack(out: Resolution, state: dict, actor: dict, pack: dict | None,
     if int(foe["hp"]) <= 0:
         foe["hp"] = 0
         foe["dead"] = True
-        _on_kill(out, actor, pack, foe, rng, state)
+        source = power if power and power.get("damage") else weapon
+        _on_kill(out, actor, pack, foe, rng, state, cause=creatures.damage_type(source))
 
 
 def _attack_d20(out, actor, pack, weapon, foe, penalty, intent, rng) -> tuple[bool, bool]:
@@ -490,7 +495,8 @@ def _matching_card(cards: list[dict], target: str) -> dict | None:
     return None
 
 
-def _on_kill(out: Resolution, actor: dict, pack: dict, foe: dict, rng, state: dict | None = None) -> None:
+def _on_kill(out: Resolution, actor: dict, pack: dict, foe: dict, rng, state: dict | None = None, *,
+             cause: str = "") -> None:
     _step(out, "kill", f"{foe.get('name')} morre.")
     xp = int(foe.get("xp") or 0)
     if xp:
@@ -506,6 +512,8 @@ def _on_kill(out: Resolution, actor: dict, pack: dict, foe: dict, rng, state: di
     card_id = foe.get("card_id")
     if card_id:
         out.card_status[str(card_id)] = "dead"
+        if cause:
+            out.kill_causes[str(card_id)] = cause
 
 
 def _counter(out: Resolution, actor: dict, pack: dict, foe: dict, rng) -> None:
@@ -547,6 +555,8 @@ def _counter(out: Resolution, actor: dict, pack: dict, foe: dict, rng) -> None:
     _step(out, "counter-damage", f"Dano {damage}. {who} PV {before}→{actor['hp']}.")
     if actor["hp"] == 0:
         actor["down"] = True
+        from app.sim import creatures
+        out.player_hit_by = " ".join(f"{creatures.damage_type(foe)} {foe.get('name') or 'Inimigo'}".split())
         _step(out, "down", "Você caiu (0 PV).")
 
 

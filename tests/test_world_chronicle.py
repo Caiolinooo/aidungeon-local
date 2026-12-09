@@ -226,6 +226,74 @@ def test_run_keeps_a_turn_that_landed_during_the_call(tmp_db, monkeypatch):
     assert life["chronicle"]["last_day"] == 2
 
 
+def test_an_undo_during_the_call_leaves_no_prose_nor_reflections(tmp_db, monkeypatch):
+    """O dia foi desfeito no meio da chamada: os eventos lidos sumiram e o dia voltou."""
+    w = _world()
+
+    def undo(*_a, **_k):
+        with db.session() as conn:
+            sim = db.get_adventure(conn, w["adv"]["id"])["sim_state"]
+            sim["life"]["day"] = 2
+            sim["life"]["events"] = [event for event in sim["life"]["events"]
+                                     if event["id"] not in ("e2-600-0", "e3-60-0")]
+            db.set_sim_state(conn, w["adv"]["id"], sim)
+        return json.dumps({
+            "events": [{"id": "e2-600-0", "prose": "Briga feia."},
+                       {"id": "e3-60-0", "prose": "Bento morreu ao lado de Nara."}],
+            "reflections": [{"name": "Tomás", "text": "Nara vai pagar."}],
+        })
+
+    monkeypatch.setattr("app.llm_client.chat_completion", undo)
+    result = world_chronicle.run(w["adv"]["id"])
+    assert result == {"events": 0, "reflections": 0, "last_day": 1}
+    assert _reflections(w["adv"]["id"]) == []
+    life = _life(w["adv"]["id"])
+    assert life["chronicle"]["last_day"] == 1
+    assert all(not event.get("prose") or event["id"] == "e2-800-0" for event in life["events"])
+
+
+def test_reflections_follow_only_the_events_that_survived(tmp_db, monkeypatch):
+    """A briga de Tomás foi desfeita; a morte de Bento ficou: só Nara reflete."""
+    w = _world()
+
+    def undo(*_a, **_k):
+        with db.session() as conn:
+            sim = db.get_adventure(conn, w["adv"]["id"])["sim_state"]
+            sim["life"]["events"] = [event for event in sim["life"]["events"] if event["id"] != "e2-600-0"]
+            db.set_sim_state(conn, w["adv"]["id"], sim)
+        return json.dumps({
+            "events": [{"id": "e2-600-0", "prose": "Briga feia."},
+                       {"id": "e3-60-0", "prose": "Bento morreu ao lado de Nara."}],
+            "reflections": [{"name": "Tomás", "text": "Nara vai pagar."},
+                            {"name": "Nara", "text": "Pobre Bento."}],
+        })
+
+    monkeypatch.setattr("app.llm_client.chat_completion", undo)
+    result = world_chronicle.run(w["adv"]["id"])
+    assert result == {"events": 1, "reflections": 1, "last_day": 2}
+    assert [row["card_id"] for row in _reflections(w["adv"]["id"])] == [w["nara"]["id"]]
+
+
+def test_a_canceled_job_writes_nothing(tmp_db, monkeypatch):
+    w = _world()
+    with db.session() as conn:
+        job = world_chronicle.enqueue_if_due(conn, w["adv"]["id"])
+
+    def cancel(*_a, **_k):
+        with db.session() as conn:
+            db.cancel_job(conn, job["id"], reason="adventure reset")
+        return json.dumps({"events": [{"id": "e2-600-0", "prose": "Briga feia."}],
+                           "reflections": [{"name": "Tomás", "text": "Nara vai pagar."}]})
+
+    monkeypatch.setattr("app.llm_client.chat_completion", cancel)
+    result = world_chronicle.run(w["adv"]["id"], job_id=job["id"])
+    assert result["events"] == 0 and result["reflections"] == 0
+    assert _reflections(w["adv"]["id"]) == []
+    life = _life(w["adv"]["id"])
+    assert life["chronicle"]["last_day"] == 1
+    assert life["events"][0]["prose"] == ""
+
+
 # ----------------------------------------------------------- enfileirar
 def test_enqueue_if_due_needs_a_finished_day_and_an_eligible_event(tmp_db):
     w = _world(day=2, last_day=1)
@@ -270,11 +338,12 @@ def test_jobs_run_the_chronicle(tmp_db, monkeypatch):
     assert "npc_day_tick" in db.JOB_TYPES
     calls = []
     monkeypatch.setattr(world_chronicle, "run",
-                        lambda adventure_id, transport=None: calls.append(
-                            (adventure_id, transport)) or {"events": 0})
-    jobs._EXECUTORS["npc_day_tick"]({"adventure_id": "a1"}, "tp")
-    jobs._EXECUTORS["world_chronicle"]({"adventure_id": "a2"}, None)
-    assert calls == [("a1", "tp"), ("a2", None)]
+                        lambda adventure_id, transport=None, *, job_id=None: calls.append(
+                            (adventure_id, transport, job_id)) or {"events": 0})
+    jobs._EXECUTORS["npc_day_tick"]({"adventure_id": "a1", "id": "j1"}, "tp")
+    jobs._EXECUTORS["world_chronicle"]({"adventure_id": "a2", "id": "j2"}, None)
+    # O executor passa o id do job: um job cancelado não grava.
+    assert calls == [("a1", "tp", "j1"), ("a2", None, "j2")]
     assert jobs._deadline_seconds("world_chronicle", {}, {}) == 900.0
 
 

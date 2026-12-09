@@ -180,11 +180,26 @@ def _parse(content: str, ids: set[str], candidates: list[dict]) -> tuple[dict, l
     return prose, reflections[:REFLECTION_LIMIT]
 
 
-def run(adventure_id: str, transport=None) -> dict:
+def _key(event: dict) -> tuple:
+    """O mesmo evento: id, dia, minuto, tipo e texto (um desfazer e refazer pode repetir o id)."""
+    return (event.get("id"), _int(event.get("day"), 0), _int(event.get("minute"), 0),
+            str(event.get("kind") or ""), str(event.get("text") or ""))
+
+
+def _canceled(conn, job_id: str | None) -> bool:
+    if not job_id:
+        return False
+    job = db.get_job(conn, job_id)
+    return bool(job) and job.get("status") == "canceled"
+
+
+def run(adventure_id: str, transport=None, *, job_id: str | None = None) -> dict:
     """Executor do job: prosa dos eventos do dia e reflexões; grava `last_day`.
 
     Vale a mesma regra de `enqueue_if_due`: um `npc_day_tick` antigo ou
-    repetido não paga outra crônica no mesmo dia.
+    repetido não paga outra crônica no mesmo dia. Na gravação, só vale o que
+    ainda existe: evento desfeito durante a chamada não ganha prosa nem
+    reflexão, e `last_day` não passa do dia de agora. Job cancelado não grava.
     """
     with db.session() as conn:
         adventure = db.get_adventure(conn, adventure_id)
@@ -212,25 +227,35 @@ def run(adventure_id: str, transport=None) -> dict:
     except (llm_client.LlmError, ValueError, TypeError) as exc:
         log.warning("world_chronicle: IA falhou (%s); fica o texto dos modelos", exc)
     from app import game_engine
-    # Relê dentro do lock: um turno pode ter gravado durante a chamada.
+    read = {_key(event) for event in picked}
+    # Relê dentro do lock: um turno (ou um desfazer) pode ter gravado durante a chamada.
     with game_engine.appending(adventure_id) as conn:
         adventure = db.get_adventure(conn, adventure_id)
         sim = (adventure or {}).get("sim_state")
         life = _life_of(sim)
-        if life is None:
+        if life is None or _canceled(conn, job_id):
             return {"events": 0, "reflections": 0, "last_day": last_day}
+        # Os eventos lidos que ainda existem, iguais: só eles valem.
+        survived = [event for event in life.get("events") or ()
+                    if isinstance(event, dict) and _key(event) in read]
+        involved = {actor for event in survived for actor in event.get("actors") or () if isinstance(actor, str)}
         written = 0
-        for event in life.get("events") or ():
-            if (isinstance(event, dict) and event.get("id") in prose
-                    and not str(event.get("prose") or "").strip()):
+        for event in survived:
+            if event.get("id") in prose and not str(event.get("prose") or "").strip():
                 event["prose"] = prose[event["id"]]
                 written += 1
-        chronicle = life.get("chronicle") if isinstance(life.get("chronicle"), dict) else {}
-        last = max(_last_day(life), cutoff)
-        life["chronicle"] = {**chronicle, "last_day": last}
-        db.set_sim_state(conn, adventure_id, sim)
+        last = _last_day(life)
+        # Dia desfeito: `last_day` não pula para um dia que ainda não acabou.
+        if _int(life.get("day"), 1) - 1 >= cutoff:
+            last = max(last, cutoff)
+        if written or last != _last_day(life):
+            chronicle = life.get("chronicle") if isinstance(life.get("chronicle"), dict) else {}
+            life["chronicle"] = {**chronicle, "last_day": last}
+            db.set_sim_state(conn, adventure_id, sim)
         kept = 0
         for card_id, text in reflections:
+            if card_id not in involved:
+                continue
             card = db.get_card(conn, adventure_id, card_id)
             if card and _alive(card):
                 db.insert_npc_memory(conn, adventure_id=adventure_id, card_id=card_id,

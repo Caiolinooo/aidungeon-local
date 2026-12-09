@@ -67,7 +67,8 @@ def test_ensure_start_minute_from_recent_text():
 def test_turn_minutes_other_words_and_caps():
     assert clock.turn_minutes("story", "") == 10
     assert clock.turn_minutes("continue", "") == 10
-    assert clock.turn_minutes("say", "Viajo até a capital") == 240
+    assert clock.turn_minutes("say", "Viajo até a capital") == 5  # fala nunca passa horas
+    assert clock.turn_minutes("do", "Viajo até a capital") == 240
     assert clock.turn_minutes("do", "I wait by the door") == 60
     assert clock.turn_minutes("do", "I sleep") == 480
     assert clock.turn_minutes("do", "Viajo por 30 horas") == 720
@@ -83,7 +84,7 @@ def test_prose_target_table_and_last_phrase_wins():
     assert clock.prose_target("À meia-noite, o portão abre.", 1300) == (1, 0)
     assert clock.prose_target("À meia-noite, o portão abre.", 60) is None
     assert clock.prose_target("Seguiram madrugada adentro.", 1300) == (1, 180)
-    assert clock.prose_target("The next morning, rain.", 300) == (1, 480)
+    assert clock.prose_target("The next morning, rain.", 300) == (0, 480)  # antes das 6h: a manhã é a de hoje
     assert clock.prose_target("Hours later, at dusk.", 600) == (0, 1080)
     assert clock.prose_target("Ao amanhecer partiram; ao meio-dia chegaram.", 300) == (0, 720)
     assert clock.prose_target("Algumas horas depois, a porta abre.", 1380) == (1, 120)
@@ -109,3 +110,95 @@ def test_after_narration_creates_clock_and_reports_now():
     info = clock.after_narration(sim, "do", "x", "Horas depois, de madrugada, chegam.", engine_advanced=True)
     assert info["jumped"] is True and info["crossed_midnight"] is True
     assert (sim["life"]["day"], sim["life"]["minute"]) == (2, 180)
+
+
+# --- revisão: a marca de dia seguinte conta do começo do turno ----------------
+
+def _at(day: int, minute: int) -> dict:
+    sim = state.empty()
+    clock.ensure(sim)
+    sim["life"].update(day=day, minute=minute)
+    return sim
+
+
+def test_next_morning_after_sleeping_is_the_next_day_not_two_days_later():
+    sim = _at(1, 22 * 60)
+    clock.after_narration(sim, "do", "Vou dormir", "Na manhã seguinte, você acorda com o sino.",
+                          engine_advanced=False)
+    assert (sim["life"]["day"], sim["life"]["minute"]) == (2, 480)
+
+
+def test_next_day_before_dawn_is_the_same_day_at_eight():
+    sim = _at(1, 2 * 60)
+    clock.after_narration(sim, "do", "Espero", "No dia seguinte, o mercado abre.", engine_advanced=False)
+    assert (sim["life"]["day"], sim["life"]["minute"]) == (1, 480)
+
+
+def test_next_morning_in_the_afternoon_is_tomorrow_at_eight():
+    sim = _at(3, 14 * 60)
+    clock.after_narration(sim, "do", "Converso com o ferreiro", "Na manhã seguinte, partem.",
+                          engine_advanced=False)
+    assert (sim["life"]["day"], sim["life"]["minute"]) == (4, 480)
+
+
+def test_next_morning_counts_from_the_turn_start_when_the_engine_moved_the_clock():
+    # O motor já dormiu 8 h (22:00 → 06:00); o começo do turno vem de fora.
+    sim = _at(2, 6 * 60)
+    clock.after_narration(sim, "do", "Vou dormir", "Na manhã seguinte, você acorda.",
+                          engine_advanced=True, start=22 * 60)
+    assert (sim["life"]["day"], sim["life"]["minute"]) == (2, 480)
+    # Já passou das 8h do dia seguinte: a marca não anda mais.
+    late = _at(2, 10 * 60)
+    clock.after_narration(late, "do", "Durmo 12 horas", "Na manhã seguinte, você acorda.",
+                          engine_advanced=True, start=22 * 60)
+    assert (late["life"]["day"], late["life"]["minute"]) == (2, 600)
+
+
+# --- revisão: o relógio não anda por palavra solta -----------------------------
+
+def test_speech_never_skips_hours():
+    assert clock.turn_minutes("say", "Nos vemos às 11 horas") == 5
+    assert clock.turn_minutes("say", "Vou dormir agora") == 5
+
+
+def test_quoted_words_do_not_move_the_clock():
+    assert clock.turn_minutes("do", 'Grito "vou dormir 10 horas!" para o guarda') == 15
+    assert clock.turn_minutes("do", "Leio “espero 3 horas” no bilhete") == 15
+    assert clock.turn_minutes("do", "Ele diz «viajo amanhã»") == 15
+
+
+def test_only_player_verbs_count():
+    assert clock.turn_minutes("do", "Vou até o dormitório procurar o mestre") == 15
+    assert clock.turn_minutes("do", "Espero que goste") == 15
+    assert clock.turn_minutes("do", "Guardo a esperança") == 15
+    assert clock.turn_minutes("do", "Vou dormir") == 480
+    assert clock.turn_minutes("do", "Deito para dormir") == 480
+    assert clock.turn_minutes("do", "Cochilo um pouco") == 480
+    assert clock.turn_minutes("do", "Aguardo o barco") == 60
+    assert clock.turn_minutes("do", "Sigo viagem para o norte") == 240
+
+
+def test_negation_cancels_the_verb():
+    assert clock.turn_minutes("do", "Não vou dormir") == 15
+    assert clock.turn_minutes("do", "Nunca espero ninguém") == 15
+    assert clock.turn_minutes("do", "I don't sleep tonight") == 15
+    assert clock.turn_minutes("do", "Não durmo, mas espero") == 60
+
+
+def test_explicit_hours_need_a_duration_or_a_waiting_verb():
+    assert clock.turn_minutes("do", "Nos vemos às 11 horas") == 15
+    assert clock.turn_minutes("do", "Espero 12 horas") == 720
+    assert clock.turn_minutes("do", "Leio o livro por 2 horas") == 120
+    assert clock.turn_minutes("do", "Trabalho durante 3 horas") == 180
+    assert clock.turn_minutes("do", "Descanso 4 horas") == 240
+    assert clock.turn_minutes("do", "I read for 2 hours") == 120
+    assert clock.turn_minutes("do", "Marco o encontro às 11 horas e espero") == 60
+
+
+def test_prose_marks_inside_speech_are_ignored():
+    assert clock.prose_target("— Partiremos ao amanhecer — diz o capitão.", 840) is None
+    assert clock.prose_target('"Partiremos ao amanhecer", diz o capitão.', 840) is None
+    assert clock.prose_target("“Ao anoitecer, voltem”, ordena ela.", 600) is None
+    # A fala some, a narração depois dela vale.
+    assert clock.prose_target("— Até logo — diz ela. Ao anoitecer, o cais esvazia.", 600) == (0, 1200)
+    assert clock.prose_target("— Olá — disse ele. — Vamos ao meio-dia.", 600) is None

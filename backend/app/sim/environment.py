@@ -273,8 +273,22 @@ def current_place(conn, adventure: dict, recent_text: str) -> dict | None:
     return best[1] if best else None
 
 
-def scene_env(conn, adventure: dict, recent_text: str, present: int) -> dict:
-    """Lugar, hora, clima e movimento da cena. Lê uma cópia do estado; não grava nada."""
+def _here(life: dict, place_id: str) -> set[str]:
+    """Ids dos NPCs que a simulação pôs neste lugar: vivos e acordados para o mundo."""
+    npcs = life.get("npcs") if isinstance(life.get("npcs"), dict) else {}
+    if not place_id:
+        return set()
+    return {str(cid) for cid, rec in npcs.items()
+            if isinstance(rec, dict) and str(rec.get("place") or "") == place_id
+            and rec.get("status") != "dead" and not rec.get("dormant")}
+
+
+def scene_env(conn, adventure: dict, recent_text: str, present) -> dict:
+    """Lugar, hora, clima e movimento da cena. Lê uma cópia do estado; não grava nada.
+
+    `present` é quem a cena já tem: um número ou os ids do elenco. Os registros de
+    `life.npcs` no lugar atual somam ao movimento; com ids, quem está nos dois conta uma vez.
+    """
     from app.sim import life as sim_life
     from app.sim import state as sim_state
     sim = copy.deepcopy(sim_state.load(adventure))
@@ -284,9 +298,15 @@ def scene_env(conn, adventure: dict, recent_text: str, present: int) -> dict:
     card = current_place(conn, adventure, recent_text)
     kind, covered = place_kind_of(card) if card else ("outro", None)
     weather = weather_at(sim)
-    movement = crowd(kind, hour, present)
+    here = _here(life, str((card or {}).get("id") or ""))
+    if isinstance(present, (list, tuple, set, frozenset)):
+        count = len({str(cid) for cid in present} | here)
+    else:
+        count = max(0, _int(present, 0)) + len(here)
+    movement = crowd(kind, hour, count)
     return {
         "place": " ".join(str((card or {}).get("title") or "").split()),
+        "place_id": str((card or {}).get("id") or ""),
         "place_kind": kind,
         "covered": covered,
         "clock": sim_life.clock(minute),

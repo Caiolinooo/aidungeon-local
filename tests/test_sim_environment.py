@@ -211,13 +211,15 @@ def test_current_place_uses_here_then_last_mention(tmp_db):
 
 
 def test_scene_env_reads_without_writing(tmp_db):
-    adv, _cards = _adventure_with(cards=[
+    adv, cards = _adventure_with(cards=[
         {"type": "location", "title": "Cais das Gaivotas", "triggers": []},
     ])
     with db.session() as conn:
         env = environment.scene_env(conn, adv, "A lua sobre o Cais das Gaivotas.", present=3)
         stored = db.get_adventure(conn, adv["id"])["sim_state"]
-    assert set(env) == {"place", "place_kind", "covered", "clock", "hour", "weather",
+    # O id do lugar: a postura sabe se o NPC está em casa ou no trabalho.
+    assert env["place_id"] == cards[0]["id"]
+    assert set(env) == {"place", "place_id", "place_kind", "covered", "clock", "hour", "weather",
                         "weather_label", "crowd", "flags"}
     assert (env["place"], env["place_kind"], env["covered"]) == ("Cais das Gaivotas", "transporte", False)
     assert (env["clock"], env["hour"]) == ("21:00", 21)
@@ -274,3 +276,32 @@ def test_narrator_block_failure_never_breaks_the_turn(tmp_db, monkeypatch):
     monkeypatch.setattr(db, "list_cards", boom)
     with db.session() as conn:
         assert environment.narrator_block(conn, adv, [{"text": "x"}]) == ""
+
+
+def test_simulated_people_in_the_place_fill_the_crowd(tmp_db):
+    """Revisão: o narrador via a taverna vazia com seis NPCs da simulação dentro."""
+    adv, (taverna, praca) = _adventure_with(cards=[
+        {"type": "location", "title": "Taverna do Porto", "triggers": []},
+        {"type": "location", "title": "Praça", "triggers": []},
+    ])
+    sim = state.empty(); clock.ensure(sim); sim["life"]["minute"] = 19 * 60
+    npcs = {f"n{i}": {"place": taverna["id"], "place_name": "Taverna do Porto"} for i in range(6)}
+    npcs["morto"] = {"place": taverna["id"], "status": "dead"}
+    npcs["dorme"] = {"place": taverna["id"], "dormant": True}
+    npcs["fora"] = {"place": praca["id"]}
+    sim["life"]["npcs"] = npcs
+    with db.session() as conn:
+        db.set_sim_state(conn, adv["id"], sim)
+        adv = db.get_adventure(conn, adv["id"])
+        text = "Na Taverna do Porto."
+        assert environment.scene_env(conn, adv, text, present=0)["crowd"] == "cheio"
+        block = environment.narrator_block(conn, adv, [{"type": "story", "text": text}])
+        assert block.startswith("[Ambiente] Taverna do Porto (comida e bebida, coberto) · 19h · ")
+        assert "· cheio." in block
+        # Com os ids do elenco, quem está nos dois conta uma vez.
+        assert environment.scene_env(conn, adv, text, present=["n0", "n1"])["crowd"] == "cheio"
+        sim["life"]["npcs"] = {key: npcs[key] for key in ("n0", "n1")}
+        db.set_sim_state(conn, adv["id"], sim)
+        adv = db.get_adventure(conn, adv["id"])
+        assert environment.scene_env(conn, adv, text, present=["n0", "n1"])["crowd"] == "movimentado"
+        assert environment.scene_env(conn, adv, text, present=2)["crowd"] == "cheio"

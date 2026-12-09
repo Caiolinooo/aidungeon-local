@@ -398,3 +398,111 @@ def test_week_long_world_keeps_its_invariants():
     for card in cards:
         for rel in json.loads(card["sheet"]).get("relations", {}).values():
             assert all(0 <= rel.get(key, 0) <= 100 for key in ("trust", "fear", "affinity"))
+
+
+# --- revisão: memória, grupo, preso, ferido e relações ------------------------------
+
+def test_parse_cache_keeps_one_version_per_card():
+    npc_sim._PARSED.clear()
+    npc_sim._NEXT.clear()
+    npc_sim._AGENDA.clear()
+    cards = [_card("ca", "Ana", {"profession": "bardo"}), _card("cb", "Bia", {"profession": "bardo"}),
+             _card("cc", "Caio", {"profession": "ferreiro"})]
+    st = _state(minute=8 * 60)
+    rng = random.Random(4)
+    for index in range(50):
+        life, now = st["life"], _now(st)
+        result = npc_sim.step(st, cards=cards, locations=_TOWN, slice_min=60, hour=life["minute"] // 60,
+                              now=now, rng=rng, pinned=set())
+        # A ficha muda a cada fatia (sentimento novo): a versão velha sai do cache.
+        result["feelings"].setdefault("ca", []).append(
+            {"kind": "alegria", "intensity": 10 + index, "toward": None, "cause": f"fatia {index}"})
+        cards = npc_sim.apply_to_cards(cards, result, now)
+        life["minute"] += 60
+        if life["minute"] >= 1440:
+            life["minute"] -= 1440
+            life["day"] += 1
+    assert sorted(npc_sim._PARSED) == ["ca", "cb", "cc"]
+    assert len(npc_sim._NEXT) <= 256 and len(npc_sim._AGENDA) <= 256
+    for _ in range(300):  # dias novos sem fim não crescem o cache da agenda
+        npc_sim._agenda_next("bardo", 10 + _, 600)
+    assert len(npc_sim._NEXT) <= 256
+
+
+def test_party_member_does_not_move_nor_die_offscreen():
+    cards = [_card("m", "Bram", {"profession": "ferreiro"})]
+    st = _state(minute=600, world={"scarcity": "fome"})
+    st["party"] = {"m": {"name": "Bram", "card_id": "m", "band": "normal", "down": False}}
+    st["life"]["npcs"]["m"] = {"place": "praca", "place_name": "Praça Central", "activity": "social",
+                               "needs": {"sede": 0}, "deprivation": {"sede": 100}}
+    for _ in range(3):
+        result = _step(st, cards, _TOWN)
+        assert result["deaths"] == []
+    rec = st["life"]["npcs"]["m"]
+    assert (rec["place"], rec["activity"]) == ("praca", "social")
+    assert "party" in st and set(st) >= {"life", "party"}
+    plain = _state(minute=600)
+    _step(plain, cards, _TOWN)
+    assert "party" not in plain  # ler o grupo não cria a chave
+
+
+def test_prisoner_does_not_die_of_thirst():
+    cards = [_card("p", "Rui", {"status": "imprisoned"})]
+    st = _state(minute=600, world={"scarcity": "fome"})
+    st["life"]["npcs"]["p"] = {"needs": {"sede": 10, "fome": 10}}
+    results = _run(st, cards, _TOWN, 24 * 5)
+    assert not any(r["deaths"] for r in results)
+    rec = st["life"]["npcs"]["p"]
+    assert rec["needs"]["sede"] >= 30 and rec["needs"]["fome"] >= 30
+    assert rec["deprivation"]["sede"] == 0 and rec["activity"] == "rest"
+
+
+def test_injured_rests_at_home_and_does_not_fight(monkeypatch):
+    rage = {"impulsivo": 95, "empatico": 5, "corajoso": 90}
+    a = _card("a", "Rui", {"profession": "guarda", "status": "injured", "life_profile": {"traits": rage},
+                           "feelings": [_feel("raiva", 95, "b")], "relations": {"b": {"trust": 0}}})
+    b = _card("b", "Gil", {"profession": "guarda", "life_profile": {"traits": rage},
+                           "feelings": [_feel("raiva", 95, "a")], "relations": {"a": {"trust": 0}}})
+    town = [_loc("casa", "Casa de Rui"), _loc("q", "Quartel")]
+    st = _state(minute=9 * 60)
+    st["life"]["npcs"]["b"] = {"place": "casa", "place_name": "Casa de Rui"}
+    monkeypatch.setattr(npc_sim, "_choose", lambda npc, *_a, **_k: ("social", npc.home, "visita"))
+    results = _run(st, [a, b], town, 8)
+    assert "briga" not in _kinds(results)
+    rec = st["life"]["npcs"]["a"]
+    assert rec["place"] == "casa" and rec["activity"] in ("rest", "eat", "drink", "sleep")
+    monkeypatch.undo()
+    st = _state(minute=10 * 60)
+    _step(st, [a], town)
+    rec = st["life"]["npcs"]["a"]
+    assert (rec["place"], rec["activity"]) == ("casa", "rest")
+
+
+def test_small_talk_does_not_grow_relation_history(monkeypatch):
+    monkeypatch.setattr(npc_sim, "_pick_meet", lambda a, b, view, place, ctx: ("conversa", a, b))
+    monkeypatch.setattr(npc_sim, "MEET_CHANCE", 5.0)
+    social = {"life_profile": {"traits": {"sociavel": 90}}, "profession": "bardo"}
+    cards = [_card("a", "Ana", social), _card("b", "Bia", social)]
+    st = _state(minute=18 * 60, weather="limpo")
+    results = _run(st, cards, _TOWN, 3)
+    talks = [item for r in results for item in r["relations"]]
+    assert talks and all(item["reason"] == "" for item in talks)
+    out = cards
+    for result in results:
+        out = npc_sim.apply_to_cards(out, result, 0)
+    sheet = json.loads(out[0]["sheet"])
+    assert sheet["relations"]["b"]["affinity"] > 30 and sheet["relations"]["b"]["history"] == []
+
+
+def test_apply_to_cards_keeps_the_16_strongest_npc_relations_and_the_player():
+    relations = {f"n{i}": {"trust": 40, "fear": 10, "affinity": 50 + i} for i in range(30)}
+    relations["hero"] = {"trust": 0, "fear": 0, "affinity": 50}
+    cards = [_card("a", "Ana", {"relations": relations}),
+             {**_card("hero", "Lia"), "player_username": "lia"}]
+    result = {"relations": [{"a": "a", "b": "n0", "trust": 1, "fear": 0, "affinity": 0, "reason": ""}]}
+    out = npc_sim.apply_to_cards(cards, result, 0)
+    kept = json.loads(out[0]["sheet"])["relations"]
+    assert "hero" in kept
+    others = [key for key in kept if key != "hero"]
+    assert len(others) == 16
+    assert set(others) == {f"n{i}" for i in range(14, 30)}

@@ -32,7 +32,9 @@ import GenerationPreferences from '../components/GenerationPreferences.jsx'
 import LiveFeed from '../components/LiveFeed.jsx'
 import MiniHud from '../components/MiniHud.jsx'
 import TurnResultCard from '../components/TurnResultCard.jsx'
-import { presentTurn } from '../components/turnResultView.js'
+import {
+  ADVENTURE_ENDED_TEXT, adventureClosed, mergeTurnRules, presentTurn,
+} from '../components/turnResultView.js'
 import useSimHud from '../hooks/useSimHud.js'
 import WorldMap from '../components/WorldMap.jsx'
 import ReaderPreferencesModal from '../components/ReaderPreferencesModal.jsx'
@@ -489,6 +491,17 @@ export default function Play() {
     () => (actions ?? []).slice(visibleStart),
     [actions, visibleStart],
   )
+  // Cartão do turno: chip ao vivo somado ao `rules` gravado (que vence).
+  // Memo: o feed não re-renderiza a cada token da narração.
+  const feedRules = useMemo(() => {
+    const out = {}
+    for (const action of visibleActions) {
+      if (action?.id == null) continue
+      const merged = mergeTurnRules(rulesChips[String(action.id)], action.rules)
+      if (merged) out[String(action.id)] = merged
+    }
+    return out
+  }, [visibleActions, rulesChips])
   const isDm = !!(
     session?.admin
     || !adventure?.owner
@@ -768,9 +781,29 @@ export default function Play() {
         detail: { type, adventureId: id, data, lastEventId },
       }))
     }
-    const onTurnDone = () => {
+    const onTurnDone = (ev) => {
       setLive('')
-      if (!genRef.current) refreshAdventure()
+      // O turno mexeu no corpo, nos NPCs e talvez no fim: o Diário e a barra releem.
+      setSimVersion((v) => v + 1)
+      if (genRef.current) return
+      // Turno de outro jogador: o `rules` recarregado da ação (com corpo e
+      // morte) substitui o chip ao vivo do rules_roll, que chegou sem eles.
+      const seq = Number(parse(ev)?.seq)
+      refreshAdventure().then((st) => {
+        const list = Array.isArray(st?.actions) ? st.actions : []
+        const player = list
+          .filter((a) => isPlayerAction(a) && (!Number.isFinite(seq) || Number(a.seq) < seq))
+          .sort(bySeq)
+          .pop()
+        if (player?.id == null) return
+        const key = String(player.id)
+        setRulesChips((prev) => {
+          if (!(key in prev)) return prev
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
+      })
     }
     const onChoices = (ev) => {
       const data = parse(ev)
@@ -969,6 +1002,8 @@ export default function Play() {
   const lastFeedAction = Array.isArray(actions) && actions.length > 0 ? actions[actions.length - 1] : null
   const hudTrigger = `${simVersion}|${Array.isArray(actions) ? actions.length : -1}|${lastFeedAction?.id ?? ''}|${lastFeedAction?.text?.length ?? 0}`
   const simHud = useSimHud(id, hudTrigger)
+  // Depois do turno que narrou o fim, nada de ação nem Continuar até o dono reabrir.
+  const adventureOver = adventureClosed(simHud)
 
   const openInspectorTab = useCallback((tab) => {
     setInspectorTab(tab)
@@ -1182,6 +1217,10 @@ export default function Play() {
           toast(text)
           return
         }
+        if (meta?.code === 'adventure_ended') {
+          // A barra relê o fim e trava o compositor.
+          setSimVersion((v) => v + 1)
+        }
         toast(text)
       }
       const streamOptions = {
@@ -1285,6 +1324,14 @@ export default function Play() {
             setPendingCheck(null)
             setActionChecks((prev) => ({ ...prev, [String(bakedId)]: baked }))
           }
+          // O rules_roll chega antes da narração, com efeitos vazios; corpo
+          // (sede, fome) e morte só vêm aqui, no fim do turno.
+          const doneRules = data.player_action?.rules
+          if (doneRules && typeof doneRules === 'object' && bakedId != null) {
+            const key = String(bakedId)
+            setRulesChips((prev) => ({ ...prev, [key]: { ...(prev[key] || {}), ...doneRules } }))
+          }
+          setSimVersion((v) => v + 1)
           const metaType = streamMetaRef.current.type
           if (adjudicationMode(metaType) === 'apply' && data.action?.seq != null) {
             const committed = presentAdjudication(data.adjudication, { includeDeltas: true })
@@ -1352,6 +1399,10 @@ export default function Play() {
       openCharacter()
       return
     }
+    if (adventureOver) {
+      toast(ADVENTURE_ENDED_TEXT)
+      return
+    }
     if (queuesIntent) {
       try {
         const res = await api.postAction(id, {
@@ -1413,6 +1464,10 @@ export default function Play() {
   const doContinue = () => {
     if (needsCharacter) {
       openCharacter()
+      return
+    }
+    if (adventureOver) {
+      toast(ADVENTURE_ENDED_TEXT)
       return
     }
     if (turnBlocked) return
@@ -1571,7 +1626,7 @@ export default function Play() {
   }
 
   const pickChoice = (choice) => {
-    if (generating || actionLocked) return
+    if (generating || actionLocked || adventureOver) return
     if (!['do', 'say', 'story'].includes(choice.type) || !choice.text?.trim()) return
     sendAction(choice.type, choice.text.trim())
   }
@@ -1661,7 +1716,7 @@ export default function Play() {
     <GamePanel
       profile={uiProfile}
       state={uiState}
-      disabled={generating || actionLocked || needsCharacter}
+      disabled={generating || actionLocked || needsCharacter || adventureOver}
       regenerating={regeneratingProfile}
       onStateChange={handleUiStateChange}
       onSend={sendAction}
@@ -1731,9 +1786,9 @@ export default function Play() {
                 </button>
                 <button
                   onClick={doContinue}
-                  disabled={generating || turnBlocked || needsCharacter}
+                  disabled={generating || turnBlocked || needsCharacter || adventureOver}
                   aria-label="Continuar a narração"
-                  title={needsCharacter ? 'Crie seu personagem para jogar' : (turnBlocked ? 'Aguarde a sua vez' : 'A IA escreve o próximo parágrafo')}
+                  title={adventureOver ? ADVENTURE_ENDED_TEXT : (needsCharacter ? 'Crie seu personagem para jogar' : (turnBlocked ? 'Aguarde a sua vez' : 'A IA escreve o próximo parágrafo'))}
                   className="flex h-10 items-center gap-1.5 rounded-full bg-accent-pri px-3 text-xs font-semibold text-canvas shadow transition hover:bg-accent-hov disabled:opacity-40 sm:px-4"
                 >
                   <PlayIcon className="w-3.5 h-3.5 fill-current" />
@@ -1938,9 +1993,7 @@ export default function Play() {
 
               {visibleActions.map((a, index) => {
                 const check = a?.id != null ? actionChecks[String(a.id)] : null
-                const rules = a?.id != null
-                  ? (rulesChips[String(a.id)] || a.rules || null)
-                  : null
+                const rules = a?.id != null ? (feedRules[String(a.id)] || null) : null
                 return (
                   <StoryFeedItem
                     key={a.id ?? a.seq ?? `${visibleStart + index}`}
@@ -2033,7 +2086,7 @@ export default function Play() {
               <GamePanel
                 profile={uiProfile}
                 state={uiState}
-                disabled={generating || actionLocked || needsCharacter}
+                disabled={generating || actionLocked || needsCharacter || adventureOver}
                 regenerating={regeneratingProfile}
                 onStateChange={handleUiStateChange}
                 onSend={sendAction}
@@ -2059,8 +2112,8 @@ export default function Play() {
                 <button
                   key={i}
                   onClick={() => pickChoice(c)}
-                  disabled={actionLocked}
-                  title={actionLocked ? 'Aguarde a sua vez' : `Send action as "${c.type}"`}
+                  disabled={actionLocked || adventureOver}
+                  title={adventureOver ? ADVENTURE_ENDED_TEXT : (actionLocked ? 'Aguarde a sua vez' : `Send action as "${c.type}"`)}
                   className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-subtle bg-elevated px-3 py-1 text-xs text-secondary hover:border-accent-pri hover:text-primary transition disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <span className="text-[10px] font-bold uppercase text-accent-pri">{c.type}</span>
@@ -2119,6 +2172,19 @@ export default function Play() {
           onReject={rejectIntent}
         />
 
+        {adventureOver && (
+          <div className="border-t border-danger-500/40 bg-danger-950/50 px-4 py-2 text-center text-sm text-danger-200" role="status">
+            {ADVENTURE_ENDED_TEXT}
+            <button
+              type="button"
+              onClick={openJournal}
+              className="ml-2 underline decoration-danger-400/70 hover:text-danger-50"
+            >
+              Abrir Diário
+            </button>
+          </div>
+        )}
+
         {needsCharacter && (
           <div className="border-t border-warn-600/40 bg-warn-950/50 px-4 py-2 text-center text-sm text-warn-200">
             Crie seu personagem para jogar.
@@ -2135,7 +2201,7 @@ export default function Play() {
         {/* Fixed Bottom Input Bar */}
         <InputBar
           disabled={generating}
-          disabledTurn={actionLocked || needsCharacter}
+          disabledTurn={actionLocked || needsCharacter || adventureOver}
           onSend={sendAction}
           onTextChange={(t) => setInputDirty(t.trim().length > 0)}
           tabs={uiProfile?.tabs}

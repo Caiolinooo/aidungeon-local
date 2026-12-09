@@ -357,24 +357,46 @@ def _sheet_of(card: dict | None) -> dict:
     return raw if isinstance(raw, dict) else npc_assets.parse_sheet(raw or "")
 
 
-def _items(actor: dict | None, sheet: dict) -> list:
+def ui_inventory(ui_state) -> list:
+    """Inventário do painel (aventura sem pacote): `ui_state["inventory"]`, ou a junção
+    das listas de itens com nome dos widgets."""
+    if not isinstance(ui_state, dict):
+        return []
+    rows = ui_state.get("inventory")
+    if isinstance(rows, list):
+        return [row for row in rows if isinstance(row, (dict, str))]
+    out: list = []
+    for key, value in ui_state.items():
+        if not isinstance(value, list) or str(key).startswith("_") or key == "world_effects":
+            continue
+        named = [row for row in value if isinstance(row, dict) and row.get("name")]
+        if named and len(named) == len(value):
+            out += named
+    return out
+
+
+def _items(actor: dict | None, sheet: dict, extra=()) -> list:
+    """Itens do jogador: os do motor, os da ficha e os do painel. Recipiente vazio fica de fora."""
     rows = [row for row in (actor or {}).get("inventory") or () if isinstance(row, (dict, str))]
     for key in ("inventory", "items"):
         value = sheet.get(key)
         if isinstance(value, list):
             rows += [item for item in value if isinstance(item, (dict, str))]
             break
-    return rows
+    rows += [item for item in extra or () if isinstance(item, (dict, str))]
+    return [row for row in rows if survival.usable(row)]
 
 
 _LIVE = ("item:", "efeito:")
 
 
-def player_nature(state: dict, actor: dict | None, card: dict | None, effects=(), powers=None) -> dict:
+def player_nature(state: dict, actor: dict | None, card: dict | None, effects=(), powers=None, *,
+                  extra_items=()) -> dict:
     """Natureza do jogador: o perfil (ou as palavras da ficha) mais itens, efeitos e poderes de agora.
 
     Do perfil fica só o que o personagem é: item e efeito do perfil podem ter saído
     (a pena já foi usada), então valem só os que estão no inventário agora.
+    `extra_items`: o inventário do painel (`ui_inventory`) das aventuras sem pacote.
     """
     sheet = _sheet_of(card)
     profile = sheet.get("life_profile") if isinstance(sheet.get("life_profile"), dict) else {}
@@ -397,7 +419,7 @@ def player_nature(state: dict, actor: dict | None, card: dict | None, effects=()
     if powers is None:
         powers = [row.get("name") if isinstance(row, dict) else row
                   for row in (actor or {}).get("powers") or () if isinstance(row, (dict, str))]
-    live = nature_mod.from_keywords(texts, items=_items(actor, sheet), effects=list(effects or ()),
+    live = nature_mod.from_keywords(texts, items=_items(actor, sheet, extra_items), effects=list(effects or ()),
                                     powers=[p for p in powers if isinstance(p, str)])
     return nature_mod.combine(core, live) if core is not None else live
 
@@ -414,34 +436,105 @@ def _player_card(state: dict, key: str, cards: list[dict]) -> dict | None:
 
 
 # Atividade por palavras (texto já sem acento). Lavar antes de beber: "tomo um banho".
+_DET = r"(?:(?:o|a|os|as|um|uma|meu|minha|seu|sua|teu|tua|mais|outro|outra)\s+)?"
+_TAKE = r"\btom(?:o|a|as|amos|am|ei|ou|ando)\s+" + _DET + r"(?:\w+\s+)?"
+_DRINKS = r"(?:agua|goles?|vinho|cerveja|cha|cafe(?! da manha)|leite|hidromel|suco|copo|caneca)\b"
+_SOUPS = r"(?:sopa|caldo)\b"
+_WASH = re.compile(r"\bbanho\b|\bme lav\w*|\blav[oa]-?me\b|\bse lava\w*|\bwash\w*|\bbath\w*")
+_DRINK = (r"\bbeb[aeiou]\w*|" + _TAKE + _DRINKS
+          + r"|\b(?:mat|saci)(?:o|a|as|amos|am|ei|ou)\s+a\s+(?:minha\s+|sua\s+|tua\s+)?sede\b"
+          + r"|\bgoles?\b|\bdrink\w*|\bsip\w*|\bquench\w*")
+_EAT = (r"\bcomer\b|\bcomendo\b|\bcomi\b|\bcomemos\b|\bcomeu\b"
+        r"|\bcomo (?:o|a|os|as|um|uma|uns|umas|algo|algum|alguma|meu|minha|seu|sua|pao|carne|frutas?|queijo|mais)\b"
+        r"|\balmoc\w*|\bjant(?:o|a|ar|amos|ei|ou|ando)\b|\bdevor\w*|\brefeic\w*|\bcafe da manha\b|\bdesjejum\b"
+        r"|\blanch\w*|\bsaborei\w*|\bmastig\w*|\bengul\w*|\bengol\w*"
+        r"|\b(?:mat|saci)(?:o|a|as|amos|am|ei|ou)\s+a\s+(?:minha\s+|sua\s+|tua\s+)?fome\b|\bsaci(?:o|a|amos|ei|ou)\b|"
+        + _TAKE + _SOUPS
+        + r"|\beat(?:s|ing|en)?\b|\bate (?:a|an|the|some|my|his|her)\b"
+        r"|\bhav(?:e|ing) (?:a meal|breakfast|lunch|dinner|supper)\b")
+# Sangue e almas: só quem tem a necessidade trocada (`nature.need_rule` com dict).
+_FEED = re.compile(r"\bsangue\b|\bmord\w* (?:o|a|seu|sua|no|na) pescoco|\bblood\b|\bfeed (?:on|from)\b")
+_SLEEP = re.compile(r"\bdurm\w*|\bdorm(?!itori)\w*|\bsleep\w*|\bslept\b|\bcochil\w*|\bnap\b|\badormec\w*")
+_WORK = re.compile(r"\btrabalh\w*|\bwork\w*")
 _ACTIVITY_WORDS = (
-    ("wash", re.compile(r"\bbanho\b|\bme lav|\blav[oa]-?me\b|\bse lava|\bwash|\bbath")),
-    # Sangue e almas: só quem tem a necessidade trocada consegue (survival.can_consume).
-    ("feed", re.compile(r"\bsangue\b|\bmord\w* (?:o|a|seu|sua) pescoco|\bblood\b|\bfeed (?:on|from)\b")),
-    ("drink", re.compile(r"\bbeb[aeiou]\w*|\btom[oa] (?:um |uma )?(?:gole|agua|vinho|cerveja)"
-                         r"|\bdrink\w*|\bsip\b")),
-    ("eat", re.compile(r"\bcomer\b|\bcomendo\b|\bcomi\b|\bcomo (?:o|a|os|as|um|uma|algo|algum|pao|carne)\b"
-                       r"|\balmoc|\bjant[oa]r?\b|\bjantando\b|\beat\w*|\bate (?:a|an|the|some)\b")),
-    ("sleep", re.compile(r"\bdurm|\bdorm|\bsleep|\bslept\b|\bcochil|\bnap\b")),
-    ("work", re.compile(r"\btrabalh|\bwork")),
+    ("wash", _WASH),
+    ("drink", re.compile(_DRINK)),
+    ("eat", re.compile(_EAT)),
+    ("sleep", _SLEEP),
+    ("work", _WORK),
 )
-# Na narração, só o que acontece com o jogador ("você bebe"), na mesma frase.
-_SECOND_PERSON = re.compile(r"\bvoce\b|\byou\b")
-_NARRATED = (("eat", re.compile(r"\bvoce (?:\w+ )?come\b")),)
+# Na narração, também o que se diz do corpo: "você come o pão", "a água alivia sua garganta".
+_NARRATED = (
+    ("wash", _WASH),
+    ("drink", re.compile(_DRINK + r"|\b(?:agua|vinho|cerveja|cha|leite|suco|hidromel|bebida)\b.*\b(?:garganta|goela)\b"
+                                  r"|\b(?:water|wine|ale|beer|mead|milk)\b.*\bthroat\b")),
+    ("eat", re.compile(_EAT + r"|\bcome (?:o|a|os|as|um|uma|uns|umas|algo|algum|alguma|seu|sua|pao|carne"
+                              r"|frutas?|queijo|mais|devagar|rapido|em silencio)\b")),
+    ("sleep", _SLEEP),
+    ("work", _WORK),
+)
+_SECOND_PERSON = r"\b(?:voce|voces|seu|sua|seus|suas|teu|tua|teus|tuas|you|your)\b"
+_THIRD_PERSON = r"|\b(?:ele|ela)\b"
+# "bebê" não é beber: some antes do fold (com acento) e depois do artigo (sem acento).
+_BABY = re.compile(r"\bbeb[êÊ]s?\b")
+_BABY_FOLDED = re.compile(r"\b(?:o|um|meu|seu|teu|nosso|do|no|ao|pelo|os|uns|meus|seus|dos|nos|aos)"
+                          r"(?: pequeno| pequenos)? bebes?\b")
 
 
-def activity_of(player_text: str, narration: str = "") -> str:
-    """Atividade do turno pelas palavras do jogador; senão, pela narração em segunda pessoa."""
-    text = fold(player_text or "")
-    for activity, pattern in _ACTIVITY_WORDS:
-        if pattern.search(text):
+def _words(text: str, *, narration: bool = False) -> str:
+    """Texto sem acento, sem fala e sem "bebê"."""
+    from app.sim import clock as clock_mod
+    plain = clock_mod.narration_only(text) if narration else clock_mod.strip_quotes(text)
+    return _BABY_FOLDED.sub(" ", fold(_BABY.sub(" ", plain or "")))
+
+
+def _replaced(nat) -> bool:
+    return isinstance(nat, dict) and any(
+        isinstance(nature_mod.need_rule(nat, need), dict) for need in ("sede", "fome"))
+
+
+def _match_activity(folded: str, table, *, feed: bool) -> str | None:
+    from app.sim import clock as clock_mod
+    parts = clock_mod.clauses(folded)
+    if feed and any(clock_mod.affirmed(part, _FEED) for part in parts):
+        return "feed"
+    for activity, pattern in table:
+        if any(clock_mod.affirmed(part, pattern) for part in parts):
             return activity
-    for sentence in re.split(r"[.!?\n]+", fold(narration or "")):
-        if not _SECOND_PERSON.search(sentence):
+    return None
+
+
+def _subject(names=(), third_person: bool = False) -> re.Pattern:
+    bits = [_SECOND_PERSON]
+    for name in names or ():
+        folded = " ".join(fold(str(name or "")).split())
+        for piece in {folded, folded.split(" ")[0] if folded else ""}:
+            if len(piece) >= 3:
+                bits.append(r"\b" + re.escape(piece) + r"\b")
+    pattern = "|".join(bits) + (_THIRD_PERSON if third_person else "")
+    return re.compile(pattern)
+
+
+def activity_of(player_text: str, narration: str = "", *, nature: dict | None = None,
+                names=(), third_person: bool = False) -> str:
+    """Atividade do turno pelos verbos do jogador; senão, pela narração sobre o jogador.
+
+    Fala entre aspas e verbo negado ("não bebo", "sem comer") não contam. "feed"
+    (sangue, morder o pescoço) só existe para a natureza com sede ou fome trocada e
+    aí vence o beber. Na narração vale a frase que fala do jogador: você/seu/you,
+    um dos `names` (o título do card) ou ele/ela em terceira pessoa.
+    """
+    feed = _replaced(nature)
+    found = _match_activity(_words(player_text or ""), _ACTIVITY_WORDS, feed=feed)
+    if found:
+        return found
+    subject = _subject(names, third_person)
+    for sentence in re.split(r"[.!?\n]+", _words(narration or "", narration=True)):
+        if not subject.search(sentence):
             continue
-        for activity, pattern in _ACTIVITY_WORDS + _NARRATED:
-            if pattern.search(sentence):
-                return activity
+        found = _match_activity(sentence, _NARRATED, feed=feed)
+        if found:
+            return found
     return "other"
 
 
@@ -468,13 +561,19 @@ def _player_rates(activity: str, nat: dict) -> dict[str, float | None]:
 
 def advance(state: dict, minutes: int, activity: str, actor_key_: str,
             cards: list[dict], rng, ctx_npc_chance: float = 0.25, *, locations=(),
-            pinned=frozenset(), now: int | None = None, player_nature: dict | None = None) -> dict:
+            pinned=frozenset(), now: int | None = None, player_nature: dict | None = None,
+            others: dict[str, dict] | None = None) -> dict:
     """Avança o relógio em fatias de no máximo uma hora: corpo do jogador e vida dos NPCs.
 
     Devolve o salto (`minutes`, `from`, `to`, `day`, `crossed_midnight`, `reactions`) e o
     que quem chama grava: `events`, `deaths`, `feelings`, `relations`, `desires`,
     `revived` (de `npc_sim.step`), mais `warnings`, `conditions` e `lethal` do jogador.
     `now` é aceito pelo contrato; o relógio de `state["life"]` manda.
+
+    `others` (chave do actor → natureza): os outros jogadores da mesa. Dormem das 22h
+    às 6h e no resto do tempo ficam em "other"; a privação de sede e fome para 1 h
+    antes do prazo letal, então ninguém morre fora da própria vez. Avisos em
+    `other_warnings[chave]`.
     """
     from app.sim import clock as clock_mod
     life = state.get("life")
@@ -499,6 +598,9 @@ def advance(state: dict, minutes: int, activity: str, actor_key_: str,
     if activity not in ACTIVITY_RATES:
         activity = "other"
     rates = _player_rates(activity, nat) if body else {}
+    company = _others(state, actors, others, actor_key_, cards) if settings["enabled"] else {}
+    limits = survival._limits(settings)
+    caps = {need: max(0.0, float(limits[need][4]) - 1) for need in ("sede", "fome")}
     remaining = max(0, int(minutes))
     worked = 0
     crossed = False
@@ -517,6 +619,16 @@ def advance(state: dict, minutes: int, activity: str, actor_key_: str,
                 rate = rates.get(key)
                 running[key] = 100.0 if rate is None else max(0.0, min(100.0, running[key] + rate * slice_min / 60))
             actor["deprivation"] = survival.track(running, actor["deprivation"], slice_min, nat)
+        for rec in company.values():
+            other_rates = rec["sleep"] if hour >= 22 or hour < 6 else rec["awake"]
+            for key in NEEDS:
+                rate = other_rates.get(key)
+                value = rec["running"][key]
+                rec["running"][key] = 100.0 if rate is None else max(0.0, min(100.0, value + rate * slice_min / 60))
+            deprived = survival.track(rec["running"], rec["actor"]["deprivation"], slice_min, rec["nature"])
+            for need, cap in caps.items():
+                deprived[need] = min(deprived.get(need, 0), cap)
+            rec["actor"]["deprivation"] = deprived
         if actor is not None and activity == "work":
             worked += slice_min
         step = npc_sim.step(state, cards=cards, locations=locations, slice_min=slice_min, hour=hour,
@@ -548,6 +660,11 @@ def advance(state: dict, minutes: int, activity: str, actor_key_: str,
         warnings = survival.warnings(final_needs, actor["deprivation"], settings, nat)
         conditions = survival.conditions(actor["deprivation"], settings)
         lethal = survival.lethal(actor["deprivation"], settings)
+    other_warnings: dict[str, list[str]] = {}
+    for other_key, rec in company.items():
+        rec["actor"]["needs"] = {key: int(max(0, min(100, round(rec["running"][key])))) for key in NEEDS}
+        other_warnings[other_key] = survival.warnings(rec["actor"]["needs"], rec["actor"]["deprivation"],
+                                                      settings, rec["nature"])
     if worked and actor is not None:
         wage = int(life.get("wage_per_hour") or 0)
         resources = actor.setdefault("resources", {"gold": 0, "san": None})
@@ -563,8 +680,28 @@ def advance(state: dict, minutes: int, activity: str, actor_key_: str,
         "warnings": warnings,
         "conditions": conditions,
         "lethal": lethal,
+        "other_warnings": other_warnings,
         "now": (int(life["day"]) - 1) * 1440 + int(life["minute"]),
     }
+
+
+def _others(state: dict, actors: dict, others, own_key: str, cards) -> dict[str, dict]:
+    """Corpo dos outros jogadores para `advance`: actor, natureza, taxas e necessidades correntes."""
+    out: dict[str, dict] = {}
+    for key, nat in (others or {}).items():
+        actor = actors.get(key)
+        if key == own_key or not isinstance(actor, dict) or actor.get("dead"):
+            continue
+        _fill(actor)
+        if not isinstance(nat, dict):
+            nat = _nature_of(state, actor, _player_card(state, key, cards))
+        actor["nature"] = nat
+        out[key] = {
+            "actor": actor, "nature": nat,
+            "sleep": _player_rates("sleep", nat), "awake": _player_rates("other", nat),
+            "running": {need: float(actor["needs"].get(need, NEED_START) or 0) for need in NEEDS},
+        }
+    return out
 
 
 _WARN: dict[str, str] = {
@@ -730,6 +867,12 @@ def locations_of(cards: list[dict]) -> list[dict]:
     return [card for card in cards or () if isinstance(card, dict) and (card.get("type") or "") == "location"]
 
 
+def _effect_key(row) -> str:
+    """Texto do efeito como a natureza o guarda (`nature._clean`: 80 letras), sem acento."""
+    text = (row.get("summary") or row.get("text")) if isinstance(row, dict) else row
+    return fold(" ".join(str(text or "").split())[:80].strip())
+
+
 def scene_of(conn, adventure: dict, state: dict, cards: list[dict], *, user: str, text: str,
              actor: dict | None = None) -> dict:
     """O que o turno do jogador lê do banco: card dele, lugar, natureza e quem está na cena."""
@@ -743,29 +886,184 @@ def scene_of(conn, adventure: dict, state: dict, cards: list[dict], *, user: str
         effects = consequences.active_effects(adventure, target=name) if name else []
     except Exception:  # efeito estranho na ui_state não derruba o turno
         effects = []
-    nat = player_nature(state, actor, card, effects=effects) if actor is not None else None
+    spent = {_effect_key(row) for row in (actor or {}).get("spent_effects") or ()}
+    if spent:
+        # Volta por efeito já gasta: o efeito segue no painel, mas não traz de volta de novo.
+        effects = [row for row in effects if _effect_key(row) not in spent]
+    ui_items = [] if state.get("pack") else ui_inventory(adventure.get("ui_state"))
+    nat = player_nature(state, actor, card, effects=effects, extra_items=ui_items) if actor is not None else None
     cast = [str(row.get("id")) for row in npc_bonds.characters_in_text(cards, text) if row.get("id")]
-    return {"card": card, "place": place, "nature": nat, "pinned": set(cast), "locations": locations_of(cards)}
+    return {"card": card, "place": place, "nature": nat, "pinned": set(cast), "locations": locations_of(cards),
+            "ui_items": ui_items}
 
 
-def feasible(state: dict, activity: str, actor: dict | None, scene: dict, narration: str = "") -> str:
-    """A atividade, se dá para fazer aqui (comer sem comida não enche a fome); senão "other".
-
-    A narração dizendo que o jogador comeu ou bebeu também vale.
-    """
+def feasibility(state: dict, activity: str, actor: dict | None, scene: dict, narration: str = "", *,
+                names=(), third_person: bool = False) -> tuple[str, str]:
+    """(atividade possível, fonte). Fonte: "place", "inventory", "trust" (turno narrado
+    sem lugar conhecido), "narration" (a narração diz que o jogador comeu ou bebeu) ou ""."""
     if activity not in ("eat", "drink", "feed") or actor is None:
-        return activity
+        return activity, ""
     from app.sim import environment
     place = scene.get("place")
     kind = environment.place_kind_of(place)[0] if place else "outro"
     text = " ".join(str((place or {}).get(key) or "") for key in ("title", "entry"))
-    gold = (actor.get("resources") or {}).get("gold") if isinstance(actor.get("resources"), dict) else 0
-    ok = survival.can_consume(activity, place_kind=kind, inventory=_items(actor, _sheet_of(scene.get("card"))),
-                              gold=int(gold or 0), scarcity=survival.scarcity_of(state, place),
-                              nature=scene.get("nature") or {}, place_text=text)
-    if ok or (narration and activity_of("", narration) == activity):
-        return activity
-    return "other"
+    resources = actor.get("resources")
+    gold = resources.get("gold") if isinstance(resources, dict) else None
+    scarcity = survival.scarcity_of(state, place)
+    nat = scene.get("nature") or {}
+    source = survival.consume_source(
+        activity, place_kind=kind, inventory=_items(actor, _sheet_of(scene.get("card")), scene.get("ui_items")),
+        gold=None if gold is None else int(gold or 0), scarcity=scarcity, nature=nat, place_text=text)
+    if source:
+        return activity, source
+    if narration and activity in ("eat", "drink") and place is None and scarcity not in ("escassez", "fome"):
+        # Sem lugar conhecido, o turno narrado aceita a ação do jogador; o botão não.
+        return activity, "trust"
+    if narration and activity_of("", narration, nature=nat, names=names, third_person=third_person) == activity:
+        return activity, "narration"
+    return "other", ""
+
+
+def feasible(state: dict, activity: str, actor: dict | None, scene: dict, narration: str = "", *,
+             names=(), third_person: bool = False) -> str:
+    """A atividade, se dá para fazer aqui (comer sem comida não enche a fome); senão "other".
+
+    Sem economia (actor sem `resources.gold`), a taverna não cobra. Com narração (turno
+    narrado) e sem lugar conhecido, vale a palavra do jogador; a narração dizendo que
+    o jogador (`names`, ele/ela com `third_person`) comeu ou bebeu também vale.
+    """
+    return feasibility(state, activity, actor, scene, narration, names=names, third_person=third_person)[0]
+
+
+def _spend_rows(rows, words) -> tuple[list | None, str]:
+    """Tira uma unidade (ou uma carga do recipiente) do primeiro item que casa."""
+    if not isinstance(rows, list):
+        return None, ""
+    for index, row in enumerate(rows):
+        if not isinstance(row, (dict, str)) or not survival.usable(row):
+            continue
+        if not words.search(fold(str((row.get("name") or row.get("title")) if isinstance(row, dict) else row))):
+            continue
+        name = str((row.get("name") or row.get("title")) if isinstance(row, dict) else row)
+        out = list(rows)
+        if survival.is_container(row):
+            item = dict(row) if isinstance(row, dict) else {"name": row, "qty": 1}
+            charges = survival.charges_of(item)
+            item["charges"] = (CONTAINER_CHARGES if charges is None else charges) - 1
+            out[index] = item
+        else:
+            qty = int(row.get("qty") or 1) if isinstance(row, dict) else 1
+            if qty > 1:
+                out[index] = {**row, "qty": qty - 1}
+            else:
+                del out[index]
+        return out, name
+    return None, ""
+
+
+def _refill_rows(rows) -> list | None:
+    """Recipientes com carga gasta voltam cheios. None: nada mudou."""
+    if not isinstance(rows, list):
+        return None
+    out, changed = [], False
+    for row in rows:
+        charges = survival.charges_of(row) if survival.is_container(row) else None
+        if charges is not None and charges < CONTAINER_CHARGES:
+            row = {**row, "charges": CONTAINER_CHARGES}
+            changed = True
+        out.append(row)
+    return out if changed else None
+
+
+def _ui_lists(ui_state: dict) -> list[str]:
+    if isinstance(ui_state.get("inventory"), list):
+        return ["inventory"]
+    return [key for key, value in ui_state.items()
+            if isinstance(value, list) and not str(key).startswith("_") and key != "world_effects"
+            and value and all(isinstance(row, dict) and row.get("name") for row in value)]
+
+
+CONTAINER_CHARGES = 3
+
+
+def spend_food(conn, adventure: dict, state: dict, actor: dict | None, scene: dict, activity: str,
+               source: str) -> str:
+    """Comer ou beber do inventário gasta: 1 unidade, ou 1 carga do recipiente (cantil,
+    odre), que não some. Beber no lugar (taverna, casa, água no ermo) enche os
+    recipientes. Ordem: inventário do motor, ficha, painel. Devolve o nome gasto."""
+    if actor is None or activity not in ("eat", "drink"):
+        return ""
+    if source == "place" and activity == "drink":
+        _refill(conn, adventure, actor, scene)
+        return ""
+    if source != "inventory":
+        return ""
+    from app import db, ui_runtime
+    words = survival._FOOD if activity == "eat" else survival._DRINK
+    rows, name = _spend_rows(actor.get("inventory"), words)
+    if name:
+        actor["inventory"] = rows
+        return name
+    adventure_id = str(adventure.get("id") or "")
+    card = scene.get("card")
+    if card and card.get("id"):
+        fresh = db.get_card(conn, adventure_id, str(card["id"])) or card
+        sheet = _sheet_of(fresh)
+        for key in ("inventory", "items"):
+            if not isinstance(sheet.get(key), list):
+                continue
+            rows, name = _spend_rows(sheet[key], words)
+            if name:
+                sheet[key] = rows
+                _save_sheet(conn, adventure_id, str(card["id"]), sheet)
+                scene["card"] = {**fresh, "sheet": json.dumps(sheet, ensure_ascii=False)}
+                return name
+            break
+    current = (db.get_adventure(conn, adventure_id) or {}).get("ui_state") if adventure_id else None
+    if not isinstance(current, dict):
+        return ""
+    for key in _ui_lists(current):
+        rows, name = _spend_rows(current[key], words)
+        if not name:
+            continue
+        updated = None
+        if not any(survival.is_container(row) and str(row.get("name")) == name for row in current[key]):
+            updated = ui_runtime.apply(adventure.get("ui_profile"), current, {
+                "inventory": [{"op": "remove", "name": name, "qty": 1, "widget": key}]})
+            if updated.get(key) == current.get(key):
+                updated = None
+        if updated is None:  # recipiente, ou painel sem esse widget no perfil
+            updated = {**current, key: rows}
+        db.update_adventure_ui_state(conn, adventure_id, updated)
+        scene["ui_items"] = ui_inventory(updated)
+        return name
+    return ""
+
+
+def _refill(conn, adventure: dict, actor: dict, scene: dict) -> None:
+    from app import db
+    rows = _refill_rows(actor.get("inventory"))
+    if rows is not None:
+        actor["inventory"] = rows
+    adventure_id = str(adventure.get("id") or "")
+    card = scene.get("card")
+    if card and card.get("id"):
+        fresh = db.get_card(conn, adventure_id, str(card["id"])) or card
+        sheet = _sheet_of(fresh)
+        for key in ("inventory", "items"):
+            rows = _refill_rows(sheet.get(key))
+            if rows is not None:
+                sheet[key] = rows
+                _save_sheet(conn, adventure_id, str(card["id"]), sheet)
+                scene["card"] = {**fresh, "sheet": json.dumps(sheet, ensure_ascii=False)}
+                break
+    current = (db.get_adventure(conn, adventure_id) or {}).get("ui_state") if adventure_id else None
+    if isinstance(current, dict):
+        changed = {key: rows for key in _ui_lists(current) if (rows := _refill_rows(current[key])) is not None}
+        if changed:
+            updated = {**current, **changed}
+            db.update_adventure_ui_state(conn, adventure_id, updated)
+            scene["ui_items"] = ui_inventory(updated)
 
 
 def pin_to_scene(state: dict, pinned, place: dict | None, now: int) -> None:
@@ -822,8 +1120,10 @@ def write_out(conn, adventure_id: str, out: dict, *, cards: list[dict], state: d
             card = {**card, "sheet": json.dumps(sheet, ensure_ascii=False)}
         result.append(card)
     names = {str(card.get("id")): " ".join(str(card.get("title") or "").split()) for card in cards or ()}
-    sheets = {str(card.get("id")): _sheet_of(card) for card in result if card.get("id")}
-    for death in out.get("deaths") or ():
+    deaths = out.get("deaths") or ()
+    # As fichas de todos só para achar os próximos de quem morreu.
+    sheets = {str(card.get("id")): _sheet_of(card) for card in result if card.get("id")} if deaths else {}
+    for death in deaths:
         dead = str(death.get("card_id") or "")
         event = next((row for row in out.get("events") or () if row.get("kind") == "morte"
                       and dead in (row.get("actors") or ())), {})
@@ -848,30 +1148,60 @@ def write_out(conn, adventure_id: str, out: dict, *, cards: list[dict], state: d
 
 def settle_player_death(conn, adventure_id: str, state: dict, actor: dict, card: dict | None,
                         nat: dict | None, cause: str, *, marked_dead: bool = False) -> dict:
-    """`ending.resolve_player_death` e o lado do banco: o item gasto sai da ficha, a ficha
-    marcada como morta pela crônica volta a viva, e a natureza é recalculada do inventário."""
+    """`ending.resolve_player_death` e o lado do banco: o item gasto sai da ficha (ou do
+    painel), a ficha marcada como morta pela crônica volta a viva, e a natureza é
+    recalculada do inventário. Volta por efeito (bênção ativa) fica em
+    `actor["spent_effects"]`: o efeito segue no painel, mas não traz de volta de novo."""
     from app.sim import ending
     verdict = ending.resolve_player_death(state, actor, nat, cause)
-    if not card or not card.get("id"):
-        return verdict
-    sheet = _sheet_of(card)
+    revived = verdict["result"] == "revives"
+    sheet = _sheet_of(card) if card and card.get("id") else None
     changed = False
-    if verdict["result"] == "revives" and not verdict["consumed"]:
+    if revived and not verdict["consumed"] and sheet is not None:
         for key in ("inventory", "items"):
             rows = ending.consume(sheet.get(key), verdict["used"] or "")
             if rows is not None:
                 sheet[key] = rows
                 verdict["consumed"] = changed = True
                 break
-    if verdict["result"] in ("survives", "revives") and (marked_dead or str(sheet.get("status") or "") == "dead"):
-        sheet["status"] = "alive"
-        changed = True
-    elif verdict["result"] == "dies" and verdict["permadeath"] and sheet.get("status") != "dead":
-        sheet["status"] = "dead"
-        changed = True
-    if changed:
-        _save_sheet(conn, adventure_id, str(card["id"]), sheet)
-        card = {**card, "sheet": json.dumps(sheet, ensure_ascii=False)}
-    if verdict["result"] == "revives":
+    if revived and not verdict["consumed"] and conn is not None and not state.get("pack"):
+        verdict["consumed"] = _drop_ui_item(conn, adventure_id, verdict["used"] or "")
+    if revived and not verdict["consumed"] and verdict["used"]:
+        spent = actor.get("spent_effects") if isinstance(actor.get("spent_effects"), list) else []
+        actor["spent_effects"] = (spent + [_effect_key(verdict["used"])])[-20:]
+    if sheet is not None:
+        if verdict["result"] in ("survives", "revives") and (marked_dead or str(sheet.get("status") or "") == "dead"):
+            sheet["status"] = "alive"
+            changed = True
+        elif verdict["result"] == "dies" and verdict["permadeath"] and sheet.get("status") != "dead":
+            sheet["status"] = "dead"
+            changed = True
+        if changed:
+            _save_sheet(conn, adventure_id, str(card["id"]), sheet)
+            card = {**card, "sheet": json.dumps(sheet, ensure_ascii=False)}
+    if revived:
         actor["nature"] = player_nature(state, actor, card)
     return verdict
+
+
+def _drop_ui_item(conn, adventure_id: str, used: str) -> bool:
+    """Tira uma unidade do item `used` do inventário do painel. True se tirou."""
+    from app import db, ui_runtime
+    from app.sim import ending
+    adventure = db.get_adventure(conn, adventure_id) if used else None
+    current = (adventure or {}).get("ui_state")
+    if not isinstance(current, dict):
+        return False
+    for key in _ui_lists(current):
+        rows = ending.consume(current[key], used)
+        if rows is None:
+            continue
+        name = next((str(row.get("name")) for row in current[key]
+                     if isinstance(row, dict) and ending._same(row.get("name"), used)), used)
+        updated = ui_runtime.apply(adventure.get("ui_profile"), current, {
+            "inventory": [{"op": "remove", "name": name, "qty": 1, "widget": key}]})
+        if updated.get(key) == current.get(key):
+            updated = {**current, key: rows}
+        db.update_adventure_ui_state(conn, adventure_id, updated)
+        return True
+    return False

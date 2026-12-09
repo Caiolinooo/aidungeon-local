@@ -214,8 +214,9 @@ export const api = {
     }),
   simStep: (id, minutes = 60) =>
     request(`/adventures/${id}/sim/life/step`, { method: 'POST', body: { minutes } }),
+  // Chave nova a cada clique: a mesma chave não aplica o tempo duas vezes.
   simCatchup: (id, minutes = 1440) =>
-    request(`/adventures/${id}/sim/life/catchup`, { method: 'POST', body: { minutes, key: 'manual' } }),
+    request(`/adventures/${id}/sim/life/catchup`, { method: 'POST', body: { minutes, key: `manual:${Date.now()}` } }),
   // O jogador viu "Notícias e boatos": nenhuma fica marcada como nova.
   simNewsSeen: (id) =>
     request(`/adventures/${id}/sim/news/seen`, { method: 'POST', body: {} }),

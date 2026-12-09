@@ -14,7 +14,7 @@ import logging
 from typing import Any
 
 from app import body_state, db, llm_client, npc_assets, npc_bonds, npc_feelings, settings_store
-from app.sim import clock, state as sim_state
+from app.sim import clock, npc_sim, state as sim_state
 
 log = logging.getLogger("aidungeon.npc_life")
 
@@ -29,11 +29,15 @@ Output STRICT JSON (no markdown) with exactly this shape:
    "activity": "what they are doing now",
    "expression": "short English expression for the face, compatible with the visible emotion, or empty if unchanged",
    "sentiments": "how they feel about who is in the scene, starting with the player, at most 240 characters",
-   "feelings": [{"kind": "one of: <kinds>", "intensity": 1-100, "toward": "player, another character's canonical name, or empty", "cause": "short reason, at most 120 characters"}]}
+   "feelings": [{"kind": "one of: <kinds>", "intensity": 1-100, "toward": "player, another character's canonical name, or empty", "cause": "short reason, at most 120 characters"}],
+   "desire_update": [{"action": "new, advance or drop", "kind": "one of: <desires>", "target": "player, another character's canonical name, or empty", "amount": 0-30, "origin": "short reason, at most 120 characters"}]}
 ]}
 Use the canonical name. Bond numbers in the user message are read-only context.
 Do not output bonds, trust, fear, affinity or any relationship value.
 Up to 3 feelings per character, only what the passage supports. Mixed feelings are expected (fear and desire toward the same person).
+At most 1 desire_update per character, only when the passage clearly creates a wish (new),
+moves it forward (advance) or ends it (drop); otherwise an empty list. amount is how strong
+the new wish is or how much it advanced.
 Infer mood and sentiments separately for each person from their own experience,
 never from the scene's general tone or another character's emotion. Preserve
 mixed signals: angry restraint is anger, relieved tears are joy, and a grieving
@@ -43,7 +47,8 @@ Do not change who the person is. Pain, injuries and conditions come from the
 chronicle; read them and let them shape mood/expression, but do not invent or
 heal a wound here. expression must be short and visual (English) and must not
 contradict the visible emotion.
-Output ONLY the JSON object.""".replace("<kinds>", ", ".join(npc_feelings.FEELINGS))
+Output ONLY the JSON object.""".replace("<kinds>", ", ".join(npc_feelings.FEELINGS)).replace(
+    "<desires>", ", ".join(npc_sim.DESIRE_KINDS))
 
 # Sentimentos novos por personagem num passe; o trecho recente decide quem está na cena.
 _MIND_FEELINGS = 3
@@ -270,6 +275,99 @@ def _apply_mind_item(conn, adventure_id: str, card: dict, item: dict, *,
         log.warning("npc_life: retrato não sincronizado", exc_info=True)
 
 
+_DESIRE_ACTIONS = ("new", "advance", "drop")
+_DESIRE_AMOUNT = 30
+_DESIRE_BASE = 50  # intensidade de um desejo novo: 50 + amount
+
+
+def _desire_update(item: dict, resolve_toward) -> dict | None:
+    """O 1º `desire_update` válido do personagem: ação, tipo do contrato e alvo resolvido."""
+    raw = item.get("desire_update")
+    rows = raw if isinstance(raw, list) else [raw]
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        action = str(row.get("action") or "").strip().casefold()
+        wish = npc_sim._desire({"kind": row.get("kind")})
+        if action not in _DESIRE_ACTIONS or wish is None:
+            continue
+        name = " ".join(str(row.get("target") or "").split())[:80]
+        target = resolve_toward(name) if name else None
+        try:
+            amount = max(0, min(_DESIRE_AMOUNT, int(float(row.get("amount") or 0))))
+        except (TypeError, ValueError):
+            amount = 0
+        return {"action": action, "kind": wish["kind"], "target": target or "",
+                "target_name": "" if target == "player" else name,
+                "amount": amount, "origin": " ".join(str(row.get("origin") or "").split())[:120]}
+    return None
+
+
+def _same_wish(wish: dict, update: dict) -> bool:
+    """Mesmo tipo e mesmo alvo (por id; sem id, por nome). Sem alvo, qualquer um do tipo."""
+    if wish.get("kind") != update["kind"]:
+        return False
+    if update["target"]:
+        return wish.get("target") == update["target"]
+    if update["target_name"]:
+        return _plain_name(wish.get("target_name")) == _plain_name(update["target_name"])
+    return True
+
+
+def _apply_desire(record: dict, update: dict, day: int) -> bool:
+    """Novo, avanço ou abandono em `record["desires"]` (teto 3). True se mudou."""
+    desires = [wish for wish in (npc_sim._desire(raw, day) for raw in record.get("desires") or ()) if wish]
+    match = next((wish for wish in desires if _same_wish(wish, update)), None)
+    if update["action"] == "drop":
+        if match is None:
+            return False
+        desires.remove(match)
+    elif update["action"] == "advance":
+        if match is None or not update["amount"]:
+            return False
+        match["progress"] = round(min(100.0, match["progress"] + update["amount"]), 2)
+    else:
+        if match is not None:
+            return False
+        wish = npc_sim._desire({**update, "intensity": _DESIRE_BASE + update["amount"],
+                                "progress": 0, "since_day": day}, day)
+        if len(desires) >= npc_sim.MAX_DESIRES:
+            weakest = min(desires, key=lambda item: item["intensity"])
+            if weakest["intensity"] >= wish["intensity"]:
+                return False
+            desires.remove(weakest)
+        desires.append(wish)
+    record["desires"] = desires
+    return True
+
+
+def _save_desires(adventure_id: str, updates: list[tuple[str, dict]]) -> None:
+    """Grava os desejos em `life.npcs` sob o lock do turno; o desfazer do último turno leva junto."""
+    from app import game_engine
+    from app.sim import engine
+    with game_engine.appending(adventure_id) as conn:
+        adventure = db.get_adventure(conn, adventure_id)
+        sim = (adventure or {}).get("sim_state")
+        life = sim.get("life") if isinstance(sim, dict) else None
+        if not isinstance(life, dict):
+            return  # mundo sem relógio: nada a simular
+        try:
+            day = max(1, int(life.get("day") or 1))
+        except (TypeError, ValueError):
+            day = 1
+        npcs = life.get("npcs") if isinstance(life.get("npcs"), dict) else {}
+        changed = False
+        for card_id, update in updates:
+            record = npcs.get(card_id) if isinstance(npcs.get(card_id), dict) else {}
+            if _apply_desire(record, update, day):
+                npcs[card_id] = record
+                changed = True
+        if changed:
+            life["npcs"] = npcs
+            db.set_sim_state(conn, adventure_id, sim)
+            engine.touch_after(conn, adventure_id, sim, ("life",))
+
+
 def run_mind(adventure_id: str, transport: Any = None, stop=None) -> dict:
     """Um passe de mente. Erro de LLM ou JSON é logado e engolido."""
     try:
@@ -314,6 +412,7 @@ def run_mind(adventure_id: str, transport: Any = None, stop=None) -> dict:
             ]
             fresh = [card for card in characters if card["id"] in present and _can_act(card)]
             resolve_toward = _toward_resolver(characters)
+            wishes: list[tuple[str, dict]] = []
             for item in items:
                 if not isinstance(item, dict):
                     continue
@@ -322,7 +421,15 @@ def run_mind(adventure_id: str, transport: Any = None, stop=None) -> dict:
                     continue
                 _apply_mind_item(conn, adventure_id, card, item, day=day, now=now,
                                  resolve_toward=resolve_toward)
+                update = _desire_update(item, resolve_toward)
+                if update and card["id"] not in {cid for cid, _ in wishes}:
+                    wishes.append((card["id"], update))
                 updated += 1
+        if wishes:
+            try:
+                _save_desires(adventure_id, wishes)
+            except Exception:  # noqa: BLE001 — desejo é extra; a mente já gravou
+                log.warning("npc_life: desejos não gravados (adventure=%s)", adventure_id, exc_info=True)
         return {"updated": updated}
     except Exception:
         log.exception("npc_life: mente falhou (adventure=%s)", adventure_id)

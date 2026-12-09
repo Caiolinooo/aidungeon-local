@@ -466,3 +466,98 @@ def test_map_routes_hide_someone_elses_adventure(client):
     ):
         response = getattr(client, method)(path, json=body) if body is not None else getattr(client, method)(path)
         assert response.status_code in (403, 404), (path, response.status_code)
+
+
+# --- mundo vivo: viagem passa o tempo, grupo sem pacote ------------------------------
+
+def _living_world(conn, owner: str = TEST_AUTH_USER, *, minute: int = 8 * 60, distance: int = 20):
+    """Aventura sem pacote com a vida do mundo ligada e dois lugares a `distance` km."""
+    from app.sim import clock, life
+    adv = db.insert_adventure(conn, title="Estrada", owner=owner)
+    a = db.insert_card(conn, adv["id"], type="location", title="Vila",
+                       sheet=json.dumps({"coordinates": {"x": 0, "y": 0}}))
+    b = db.insert_card(conn, adv["id"], type="location", title="Mosteiro",
+                       sheet=json.dumps({"coordinates": {"x": distance, "y": 0}}))
+    world_map.ensure_link(conn, adv["id"], a["id"], b["id"])
+    world_map.set_current_location(conn, adv["id"], a["id"])
+    sim = state.empty()
+    clock.ensure(sim)["minute"] = minute
+    sim["life"]["migrated"] = life.MIGRATION
+    db.set_sim_state(conn, adv["id"], sim)
+    return adv, a, b
+
+
+def test_travel_without_a_pack_passes_the_hours_of_the_road(tmp_db):
+    with db.session() as conn:
+        adv, _a, b = _living_world(conn)
+        db.insert_card(conn, adv["id"], type="character", title="Ana", sheet="{}",
+                       player_username=TEST_AUTH_USER)
+        result = world_map.travel(conn, adv["id"], b["id"], user=TEST_AUTH_USER)
+        saved = state.load(db.get_adventure(conn, adv["id"]))
+    trip = result["trip"]
+    assert trip["minutes"] == 240
+    assert saved["life"]["minute"] == 12 * 60 and saved["life"]["day"] == 1
+    assert trip["encounter"] is None
+    assert not any("XP" in note for note in trip["notes"])
+    actor = saved["actors"][state.actor_key(TEST_AUTH_USER)]
+    assert actor["name"] == "Ana" and not actor.get("xp")
+    assert actor["needs"]["sede"] < 80
+    assert saved["here"]["card_id"] == b["id"]
+
+
+def test_travel_can_kill_of_thirst_because_the_player_chose_to_go(tmp_db):
+    with db.session() as conn:
+        adv, _a, b = _living_world(conn)
+        db.insert_card(conn, adv["id"], type="character", title="Ana", sheet="{}",
+                       player_username=TEST_AUTH_USER)
+        sim = state.load(db.get_adventure(conn, adv["id"]))
+        sim["actors"] = {state.actor_key(TEST_AUTH_USER): {
+            "name": "Ana", "needs": {"fome": 80, "sede": 0, "energia": 80, "higiene": 80,
+                                      "social": 80, "diversao": 80, "bexiga": 80},
+            "deprivation": {"fome": 0, "sede": 70, "energia": 0}}}
+        db.set_sim_state(conn, adv["id"], sim)
+        trip = world_map.travel(conn, adv["id"], b["id"], user=TEST_AUTH_USER)["trip"]
+        saved = state.load(db.get_adventure(conn, adv["id"]))
+    assert saved["ended"]["result"] == "lose"
+    assert saved["actors"][state.actor_key(TEST_AUTH_USER)]["dead"] is True
+    assert "Fim de jogo: Derrota." in trip["notes"]
+
+
+def test_travel_by_a_guest_without_a_card_moves_no_body(tmp_db):
+    with db.session() as conn:
+        adv, _a, b = _living_world(conn)
+        db.insert_card(conn, adv["id"], type="character", title="Bia", sheet="{}",
+                       player_username="outra_pessoa")
+        world_map.travel(conn, adv["id"], b["id"], user=TEST_AUTH_USER)
+        saved = state.load(db.get_adventure(conn, adv["id"]))
+    assert saved["life"]["minute"] == 12 * 60
+    assert state.actor_key(TEST_AUTH_USER) not in (saved.get("actors") or {})
+
+
+def test_travel_crossing_midnight_refreshes_feelings_and_queues_the_chronicle(tmp_db, monkeypatch):
+    from app import npc_feelings, world_chronicle
+    feelings, chronicles = [], []
+    monkeypatch.setattr(npc_feelings, "refresh_all", lambda conn, aid, now: feelings.append(now) or 0)
+    monkeypatch.setattr(world_chronicle, "enqueue_if_due",
+                        lambda conn, aid, state=None: chronicles.append(aid) or None)
+    with db.session() as conn:
+        adv, _a, b = _living_world(conn, minute=22 * 60)
+        world_map.travel(conn, adv["id"], b["id"], user=TEST_AUTH_USER)
+        saved = state.load(db.get_adventure(conn, adv["id"]))
+    assert saved["life"]["day"] == 2 and saved["life"]["minute"] == 2 * 60
+    assert feelings == [1440 + 120] and chronicles == [adv["id"]]
+
+
+def test_chronicle_party_join_works_with_the_living_world_and_no_pack(tmp_db):
+    from app.sim import clock
+    sim = state.empty()
+    clock.ensure(sim)
+    with db.session() as conn:
+        adv = db.insert_adventure(conn, title="Porto")
+        db.set_sim_state(conn, adv["id"], sim)
+        card = db.insert_card(conn, adv["id"], type="character", title="Nara", entry="pescadora")
+    notes = party.apply_moves(adv["id"], [{"card_id": card["id"], "name": "Nara", "move": "joins"}])
+    assert notes == ["Nara entrou no grupo."]
+    with db.session() as conn:
+        members = state.load(db.get_adventure(conn, adv["id"]))["party"]
+    assert [row["name"] for row in members.values()] == ["Nara"]

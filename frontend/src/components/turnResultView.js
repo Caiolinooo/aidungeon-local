@@ -175,6 +175,16 @@ export function ladderSteps(rank, ladder = TIERS.length) {
   return out
 }
 
+// Chip ao vivo (rules_roll e o fim do turno) somado ao `rules` gravado da ação.
+// O gravado, recarregado do servidor, vence chave a chave. null sem nenhum.
+export function mergeTurnRules(chip, stored) {
+  const live = chip && typeof chip === 'object' ? chip : null
+  const saved = stored && typeof stored === 'object' ? stored : null
+  if (!live) return saved
+  if (!saved) return live
+  return { ...live, ...saved }
+}
+
 // Visão do cartão do turno. null quando não há desfecho nem efeitos.
 export function presentTurn(rules) {
   if (!rules || typeof rules !== 'object') return null
@@ -225,6 +235,39 @@ export function faceHint(npc) {
   return [head, text(npc.feeling, 80)].filter(Boolean).join(' · ')
 }
 
+// hud.ended -> {result, name, narrated}; false sem fim. Backend antigo sem
+// `narrated` (ou com `ended: true`) cai no padrão: não narrado.
+function endedView(ended) {
+  if (ended == null || ended === false) return false
+  const row = typeof ended === 'object' && !Array.isArray(ended) ? ended : {}
+  return {
+    result: typeof row.result === 'string' ? row.result : '',
+    name: text(row.name, 40),
+    narrated: row.narrated === true,
+  }
+}
+
+export const ADVENTURE_ENDED_TEXT = 'A aventura terminou. O dono pode reabri-la no Diário.'
+
+// O turno que narrou o fim já passou: nada de ação nem Continuar até o dono reabrir.
+export function adventureClosed(hud) {
+  return Boolean(hud && typeof hud === 'object' && hud.ended && hud.ended.narrated === true)
+}
+
+// Selo da barra da cena quando a aventura acabou. null sem fim.
+export function endedSeal(view) {
+  const ended = view && typeof view === 'object' ? view.ended : null
+  if (!ended) return null
+  if (ended.result === 'lose' && view.dead) return { label: 'Derrota: você morreu', result: 'lose' }
+  return { label: ended.name ? `Fim: ${ended.name}` : 'Fim', result: ended.result }
+}
+
+// "20h · chuva" no topo: o relógio da HUD (relido a cada mudança do motor)
+// vence o ambiente da cena, que só muda com a narração.
+export function hudWhen(view, sceneEnvironment) {
+  return view?.clock?.label || environmentLabel(sceneEnvironment) || ''
+}
+
 // Barra da cena a partir de /sim/hud. null sem motor.
 export function presentHud(hud) {
   if (!hud || typeof hud !== 'object' || hud.engine !== true) return null
@@ -240,7 +283,8 @@ export function presentHud(hud) {
     quest: null,
     questsOpen: int(hud.quests_open) || 0,
     foes: [],
-    ended: hud.ended != null && hud.ended !== false,
+    ended: endedView(hud.ended),
+    dead: Boolean(actor && actor.dead === true),
     clock: clockView(hud.clock),
     body: bodyView(hud.body),
   }

@@ -102,49 +102,60 @@ def _actor_line(actor: dict, currency: str, sim: dict | None = None, pack: dict 
     return line
 
 
-def render_block(adventure: dict, conn, actions: list[dict]) -> str:
-    """Texto pt-BR para o <lore>. Vazio se não há pack nem Modo Vida."""
+def render_parts(adventure: dict, conn, actions: list[dict]) -> tuple[str, str]:
+    """(bloco do motor, bloco de vida) para o <lore>; cada um vazio quando não se aplica.
+
+    O motor ("[Estado simulado]", actors, inimigos) só existe com pacote. A vida
+    ("[Vida]": dia, corpo do jogador, quem está aqui, boatos) vale com o mundo vivo
+    ligado, com ou sem pacote.
+    """
     state = load(adventure)
-    life = state.get("life") if isinstance(state.get("life"), dict) else None
-    life_on = bool(life and life.get("enabled"))
+    from app.sim import life as life_mod
+    life_on = life_mod.world_on(state)
     pack_id = state.get("pack") or ""
     if not pack_id and not life_on:
-        return ""
-    from app.sim import packs
-    pack = packs.load_pack(pack_id) if pack_id else None
-    currency = (pack or {}).get("currency") or "Ouro"
-    lines = ["[Estado simulado]"]
-    actors = state.get("actors") if isinstance(state.get("actors"), dict) else {}
-    for actor in actors.values():
-        if isinstance(actor, dict):
-            lines.append(_actor_line(actor, currency, state, pack))
-    foes = state.get("foes") if isinstance(state.get("foes"), dict) else {}
-    alive = [foe for foe in foes.values() if isinstance(foe, dict) and not foe.get("dead")]
-    if alive:
-        from app.sim import combat
-        bits = ", ".join(combat.foe_label(foe) for foe in alive)
-        lines.append(f"Inimigos: {bits}.")
-        fighting = [foe.get("name") for _key, foe in combat.active_foes(state)]
-        if fighting:
-            lines.append("Em combate agora: " + ", ".join(str(name) for name in fighting) + ".")
-        from app.sim import creatures
-        kinds = creatures.narrator_line(state)
-        if kinds:
-            lines.append(kinds)
+        return "", ""
+    lines: list[str] = []
+    if pack_id:
+        from app.sim import packs
+        pack = packs.load_pack(pack_id)
+        currency = (pack or {}).get("currency") or "Ouro"
+        lines.append("[Estado simulado]")
+        actors = state.get("actors") if isinstance(state.get("actors"), dict) else {}
+        for actor in actors.values():
+            if isinstance(actor, dict):
+                lines.append(_actor_line(actor, currency, state, pack))
+        foes = state.get("foes") if isinstance(state.get("foes"), dict) else {}
+        alive = [foe for foe in foes.values() if isinstance(foe, dict) and not foe.get("dead")]
+        if alive:
+            from app.sim import combat
+            bits = ", ".join(combat.foe_label(foe) for foe in alive)
+            lines.append(f"Inimigos: {bits}.")
+            fighting = [foe.get("name") for _key, foe in combat.active_foes(state)]
+            if fighting:
+                lines.append("Em combate agora: " + ", ".join(str(name) for name in fighting) + ".")
+            from app.sim import creatures
+            kinds = creatures.narrator_line(state)
+            if kinds:
+                lines.append(kinds)
     from app.sim import party
     group = party.narrator_line(state)
     if group:
         lines.append(group)
+    life_lines: list[str] = []
     if life_on:
-        from app import db, npc_bonds
-        from app.sim import life as life_mod
-        cards = db.list_cards(conn, adventure.get("id") or "")
-        recent = "\n".join((action.get("text") or "") for action in (actions or [])[-3:])
-        scene = npc_bonds.characters_in_text(cards, recent)[:4]
-        block = life_mod.render(state, "", scene)
-        if block:
-            lines.append(block)
-    return "\n".join(lines)
+        from app.sim import life_narration
+        try:
+            life_lines = life_narration.lines(conn, adventure, state, actions)
+        except Exception:  # noqa: BLE001 — o bloco de vida nunca derruba o prompt
+            import logging
+            logging.getLogger(__name__).warning("render: bloco de vida falhou", exc_info=True)
+    return "\n".join(lines), "\n".join(life_lines)
+
+
+def render_block(adventure: dict, conn, actions: list[dict]) -> str:
+    """Texto pt-BR para o <lore>: motor (só com pacote) e vida (com o mundo vivo). Vazio sem os dois."""
+    return "\n".join(part for part in render_parts(adventure, conn, actions) if part)
 
 
 def render_world(adventure: dict) -> str:

@@ -151,3 +151,47 @@ def test_old_life_mode_no_longer_turns_on_the_engine(tmp_db):
     got = engine.run_turn(adv["id"], adv, {"id": 1, "type": "do", "text": "> You bebo água"}, [], "",
                           {}, {"sim": {"enabled": True}}, no_call)
     assert got is None
+
+
+# --- revisão ------------------------------------------------------------------
+
+def test_refusal_points_to_the_journal():
+    sim = state.empty()
+    ending.finish(sim, "lose", "x")
+    sim["ended"]["narrated"] = True
+    assert ending.refusal(sim).endswith("O dono pode reabri-la no Diário.")
+
+
+def test_on_down_passes_the_cause_to_the_nature():
+    sim = state.empty()
+    vampire = nature.from_keywords({"race": "vampiro"})
+    actor = _actor()
+    verdicts: list = []
+    ending.on_down(sim, actor, was_down=False, nature=vampire, verdicts=verdicts, cause="queda: fogo Dragão")
+    # Fogo é fraqueza do vampiro: morre mesmo sendo imortal.
+    assert verdicts[0]["result"] == "dies" and verdicts[0]["cause"] == "queda: fogo Dragão"
+    sim = state.empty()
+    actor = _actor()
+    ending.on_down(sim, actor, was_down=False, nature=vampire, verdicts=verdicts)
+    assert verdicts[-1]["result"] == "survives" and verdicts[-1]["cause"] == "queda"
+
+
+def test_undo_never_moves_the_clock_back_because_of_a_later_change():
+    before = {"life": {"day": 1, "minute": 1430}}
+    after = {"life": {"day": 2, "minute": 20}}
+    current = {"life": {"day": 2, "minute": 25}}
+    got = engine.undo_state(before, after, current)
+    assert (got["life"]["day"], got["life"]["minute"]) == (2, 25)
+    # Nada andou depois do turno: o relógio volta ao de antes.
+    got = engine.undo_state(before, after, {"life": {"day": 2, "minute": 20}})
+    assert (got["life"]["day"], got["life"]["minute"]) == (1, 1430)
+
+
+def test_lean_snapshot_drops_the_heavy_life_keys():
+    sim = state.empty()
+    sim["world"] = {"x": 1}
+    sim["life"] = {"day": 1, "minute": 5, "npcs": {"a": {}}, "events": [{"id": "e"}], "known": [{"id": "e"}],
+                   "weather": {"kind": "chuva"}}
+    lean = engine._lean(sim)
+    assert "world" not in lean and set(lean["life"]) == {"day", "minute", "weather"}
+    assert "npcs" in sim["life"]  # não muta o original

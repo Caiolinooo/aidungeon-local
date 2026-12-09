@@ -6,7 +6,9 @@ mundo (filtrada pela região do destino) ou uma instrução genérica para o
 narrador. Encontro hostil numa aventura com pack vira inimigo engajado.
 
 Seção do mundo `location_settings`: encounter_chance (0 a 1), speed_kmh,
-encounters_enabled. Encontros só acontecem com pack, Modo Vida ou mundo.
+encounters_enabled. Encontros só acontecem com pack ou mundo configurado.
+Com a vida do mundo ligada, a viagem passa as horas da estrada: corpo de quem
+viaja e vida dos NPCs, como um turno (é ação do jogador: a sede pode matar).
 """
 
 from __future__ import annotations
@@ -109,13 +111,49 @@ def _pick(rows: list[dict], rng) -> dict:
     return rows[-1]
 
 
-def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict) -> dict:
-    """Depois de mudar de local: XP de descoberta e talvez um encontro.
+def _road_time(conn, adventure: dict, sim: dict, dest: dict, minutes: int, user: str,
+               info: dict) -> None:
+    """As horas da estrada para o corpo de quem viaja e para a vida dos NPCs."""
+    import random
+    from app import db, npc_feelings, world_chronicle
+    from app.sim import clock, environment, life, news, state
+    adventure_id = adventure["id"]
+    cards = db.list_cards(conn, adventure_id)
+    card = db.player_character(conn, adventure_id, user) if user else None
+    actor = None
+    key = ""  # sem corpo: chave que não está em `actors`
+    if card or not any(row.get("player_username") for row in cards):
+        key = state.actor_key(user)
+        actor = life.ensure_player(sim, key, (card or {}).get("title") or user)
+    scene = life.scene_of(conn, {**adventure, "sim_state": sim}, sim, cards, user=user,
+                          text=dest.get("title") or "", actor=actor)
+    seed = (sim.get("rng") or {}).get("seed") if isinstance(sim.get("rng"), dict) else None
+    seed = seed if seed is not None else adventure_id
+    rng = random.Random(f"{seed}:{clock.now(sim)}:travel")
+    jumped = life.advance(sim, min(int(minutes), 1440), "other", key, cards, rng,
+                          locations=scene["locations"], player_nature=scene["nature"])
+    life.write_out(conn, adventure_id, jumped, cards=cards, state=sim)
+    info["notes"].extend(jumped["warnings"])
+    if jumped["lethal"] and actor is not None and not actor.get("dead"):
+        verdict = life.settle_player_death(conn, adventure_id, sim, actor, scene["card"],
+                                           scene["nature"], jumped["lethal"])
+        info["notes"].extend(verdict.get("notes") or [])
+    place = scene["place"] or dest
+    news.player_learns(sim["life"], place_id=str(place.get("id") or ""), present_ids=[],
+                       place_kind=environment.place_kind_of(place)[0], seed=seed)
+    if jumped["crossed_midnight"]:
+        npc_feelings.refresh_all(conn, adventure_id, int(jumped["now"]))
+        world_chronicle.enqueue_if_due(conn, adventure_id, state=sim)
+
+
+def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict, *, user: str = "") -> dict:
+    """Depois de mudar de local: horas da estrada, XP de descoberta e talvez um encontro.
 
     Devolve {distance_km, minutes, encounter, notes}. Grava o sim_state.
+    `user` é quem viaja (o corpo dele anda com a vida do mundo ligada).
     """
     from app import db, world_map
-    from app.sim import combat, ending, packs, progress, rng as sim_rng, rules, state, story
+    from app.sim import combat, ending, life, packs, progress, rng as sim_rng, rules, state, story
     adventure = db.get_adventure(conn, adventure_id) or {}
     sim = state.load(adventure)
     cfg = settings(sim)
@@ -126,9 +164,11 @@ def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict) -> di
         "encounter": None,
         "notes": [],
     }
-    life_on = isinstance(sim.get("life"), dict) and sim["life"].get("enabled")
+    time_on = life.world_on(sim)
     pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
-    active = bool(pack or life_on or story.has_world(sim))
+    # Encontro só com pacote ou mundo: a vida do mundo sozinha não inventa cena.
+    encounters_on = bool(pack or story.has_world(sim))
+    active = bool(encounters_on or time_on)
     actors = [row for row in (sim.get("actors") or {}).values() if isinstance(row, dict)]
     # Aventura sem motor nenhum: só a distância, nada gravado.
     if ending.ended(sim) or not (active or actors):
@@ -150,12 +190,16 @@ def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict) -> di
     if dest.get("id") not in visited:
         visited.append(dest["id"])
         amount = progress.settings(sim)["discovery_xp"]
-        if amount and actors:
+        # XP de descoberta é do motor de regras: sem pacote, ninguém ganha nível.
+        if amount and actors and pack:
             info["notes"].append(f"Lugar novo: {dest.get('title')} (+{amount} XP).")
             for actor in actors:
                 info["notes"].extend(progress.gain(sim, actor, pack, amount))
     del visited[:-500]
-    if active and cfg["encounters_enabled"] and cfg["encounter_chance"] > 0:
+    if time_on and info["minutes"]:
+        _road_time(conn, adventure, sim, dest, info["minutes"], user, info)
+    if (encounters_on and not ending.ended(sim) and cfg["encounters_enabled"]
+            and cfg["encounter_chance"] > 0):
         rng = sim_rng.gameplay_rng(sim)
         if rng.random() < cfg["encounter_chance"]:
             region = world_map.location_hierarchy(dest).get("region") or ""

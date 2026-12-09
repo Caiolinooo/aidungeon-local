@@ -9,20 +9,12 @@ import CharacterPanel, { EndingBanner, bonusLabel } from './CharacterPanel.jsx'
 import { equipItem, unequipItem } from '../../api/character.js'
 import { NEED_LABEL, newsItems } from '../lifeView.js'
 import { unseenNewsKey } from './worldLifeView.js'
+import { lifeButtons, npcLifeLine } from './simTabView.js'
 
 const PACKS = [
   { id: '', label: 'Nenhum' },
   { id: 'd20', label: 'D20' },
   { id: 'd100', label: 'd100' },
-]
-
-const LIFE_BUTTONS = [
-  { label: 'Esperar 1h', activity: 'other', minutes: 60 },
-  { label: 'Dormir 8h', activity: 'sleep', minutes: 480 },
-  { label: 'Comer', activity: 'eat', minutes: 30 },
-  { label: 'Beber', activity: 'drink', minutes: 10 },
-  { label: 'Banho', activity: 'wash', minutes: 20 },
-  { label: 'Socializar 1h', activity: 'social', minutes: 60 },
 ]
 
 const NEED_ORDER = Object.keys(NEED_LABEL)
@@ -465,29 +457,34 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
           </div>
           {lifeOn && (
             <div className="flex flex-wrap items-end gap-2 rounded-lg bg-elevated p-2">
-              <button
-                type="button"
-                disabled={busy}
-                aria-label={life.running ? 'Pausar tempo automático' : 'Iniciar tempo automático'}
-                onClick={() => run(() => api.simSetPlayback(id, !life.running, life.speed || 1))}
-                className="rounded-lg border border-subtle px-2 py-1 text-[11px] hover:bg-surface disabled:opacity-40"
-              >
-                {life.running ? 'Pausar' : 'Iniciar'}
-              </button>
-              <label className="flex flex-col gap-0.5 text-[10px] text-muted">
-                Velocidade
-                <select
-                  aria-label="Velocidade do tempo automático"
-                  value={life.speed || 1}
-                  disabled={busy}
-                  onChange={(e) => run(() => api.simSetPlayback(id, !!life.running, Number(e.target.value)))}
-                  className="rounded-lg border border-subtle bg-surface px-2 py-1 text-[11px] text-primary outline-none focus:border-accent-pri"
-                >
-                  <option value={1}>1×</option>
-                  <option value={4}>4×</option>
-                  <option value={20}>20×</option>
-                </select>
-              </label>
+              {/* Ligar e acelerar o tempo automático é do dono (o servidor exige). */}
+              {view?.owner && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label={life.running ? 'Pausar tempo automático' : 'Iniciar tempo automático'}
+                    onClick={() => run(() => api.simSetPlayback(id, !life.running, life.speed || 1))}
+                    className="rounded-lg border border-subtle px-2 py-1 text-[11px] hover:bg-surface disabled:opacity-40"
+                  >
+                    {life.running ? 'Pausar' : 'Iniciar'}
+                  </button>
+                  <label className="flex flex-col gap-0.5 text-[10px] text-muted">
+                    Velocidade
+                    <select
+                      aria-label="Velocidade do tempo automático"
+                      value={life.speed || 1}
+                      disabled={busy}
+                      onChange={(e) => run(() => api.simSetPlayback(id, !!life.running, Number(e.target.value)))}
+                      className="rounded-lg border border-subtle bg-surface px-2 py-1 text-[11px] text-primary outline-none focus:border-accent-pri"
+                    >
+                      <option value={1}>1×</option>
+                      <option value={4}>4×</option>
+                      <option value={20}>20×</option>
+                    </select>
+                  </label>
+                </>
+              )}
               <button
                 type="button"
                 disabled={busy}
@@ -529,7 +526,7 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
           )}
           {lifeOn && (
             <div className="flex flex-wrap gap-1">
-              {LIFE_BUTTONS.map((button) => (
+              {lifeButtons(actor?.nature).map((button) => (
                 <button
                   key={button.label}
                   type="button"
@@ -581,17 +578,9 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
           )}
           {(life.npcs || []).length > 0 && (
             <ul className="flex flex-col gap-1 text-[11px] text-secondary">
-              {life.npcs.map((npc) => {
-                // Backend novo: place é id de card; o nome vem em place_name.
-                const placeName = 'place_name' in npc ? npc.place_name : npc.place
-                return (
-                  <li key={npc.card_id}>
-                    {npc.name || 'NPC'}: {npc.activity || '…'}{placeName ? ` (${placeName})` : ''}
-                    {npc.reason ? ` — ${npc.reason}` : ''}
-                    {npc.agenda_next?.clock ? ` · próximo ${npc.agenda_next.clock} ${npc.agenda_next.activity}` : ''}
-                  </li>
-                )
-              })}
+              {life.npcs.map((npc) => (
+                <li key={npc.card_id}>{npcLifeLine(npc)}</li>
+              ))}
             </ul>
           )}
           {(life.relations || []).length > 0 && (

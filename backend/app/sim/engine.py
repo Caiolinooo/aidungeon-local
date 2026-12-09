@@ -75,12 +75,15 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
     settings = _sim_settings(cfg)
     if not settings["enabled"]:
         return None
-    if player_action is None or player_action.get("type") not in ("do", "say"):
+    if player_action is None:
         return None
+    # Aventura encerrada e já narrada recusa qualquer ação, antes do filtro do/say.
     peek = state.load(adventure)
     closed = ending.refusal(peek)
     if closed:
         return {"refusal": closed}
+    if player_action.get("type") not in ("do", "say"):
+        return None
     # Encerrada e ainda não narrada: um último turno, sem mecânica, para fechar a história.
     closing = ending.ended(peek) is not None
     pack_id = peek.get("pack") or ""
@@ -166,17 +169,43 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
             if player_action.get("type") == "do":
                 learning.mark(loaded, actor, key, payload.get("outcome"), text, classified.get("skill") or "")
         verdicts = payload.pop("_verdicts", [])
+        causes = payload.pop("_kill_causes", {})
+        spared: list[tuple[str, str]] = []
         for card_id, status in payload.pop("_card_status", {}).items():
             card = db.get_card(conn, adventure_id, card_id)
             if not card:
                 continue
             sheet_now = npc_assets.parse_sheet(card.get("sheet") or "")
             previous = sheet_now.get("status")
+            if status == "dead":
+                # A natureza do NPC decide antes do mundo (vampiro, pena de fênix).
+                note, line, foe_names = _npc_death(loaded, card, sheet_now,
+                                                   causes.get(str(card_id)) or "combate")
+                if line:
+                    spared.append((note, line))
+                    gone = {f"{foe_name} morre." for foe_name in foe_names}
+                    payload["steps"] = [step for step in payload.get("steps") or ()
+                                        if step.get("text") not in gone]
+                    payload["block"] = "\n".join(row for row in (payload.get("block") or "").split("\n")
+                                                 if row not in gone)
+                    db.update_card(conn, adventure_id, card_id, {
+                        "sheet": json.dumps(sheet_now, ensure_ascii=False),
+                    })
+                    continue
             cards_before[str(card_id)] = previous if isinstance(previous, str) else None
             sheet_now["status"] = status
             db.update_card(conn, adventure_id, card_id, {
                 "sheet": json.dumps(sheet_now, ensure_ascii=False),
             })
+        if spared:
+            payload["notes"].extend(note for note, _line in spared)
+            lines = [line for _note, line in spared]
+            rows = (payload.get("block") or "").split("\n") if payload.get("block") else []
+            if rows and rows[-1].startswith("Regra:"):
+                rows[-1:-1] = lines
+                payload["block"] = "\n".join(rows)
+            else:
+                payload["block"] = "\n".join(rows + lines) if rows else rules.build_block([], [], None, None, lines)
         payload["turn"] = int(loaded.get("turn") or 0)
         try:  # os efeitos só descrevem o turno: um estado estranho não pode derrubá-lo
             payload["outcome"] = effects.decorate_outcome(payload.get("outcome"))
@@ -186,14 +215,93 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
             log.warning("efeitos do turno falharam", exc_info=True)
             payload["effects"] = []
         db.set_sim_state(conn, adventure_id, loaded)
-        db.set_action_rules(conn, int(player_action["id"]), {
-            "before": _lean(before),
-            "after": _lean(state.snapshot(loaded)),
-            "cards": cards_before,
-            "actor_key": key,
-            "resolution": payload,
-        })
+        if mechanics:
+            db.set_action_rules(conn, int(player_action["id"]), {
+                "before": _lean(before),
+                "after": _lean(state.snapshot(loaded)),
+                "cards": cards_before,
+                "actor_key": key,
+                "resolution": payload,
+            })
+        else:
+            # Sem pacote (só gatilhos, eventos, fila): a foto do canon cobre o desfazer
+            # e o bloco fica para o retry (`reuse_block`); sem antes/depois por turno.
+            db.set_action_rules(conn, int(player_action["id"]), {"resolution": payload, "actor_key": key})
     return {"resolution": payload}
+
+
+def _npc_death(loaded: dict, card: dict, sheet: dict, cause: str) -> tuple[str, str, list[str]]:
+    """NPC a 0 PV: a natureza decide. Quando ele não morre, devolve a nota ao jogador,
+    a linha do narrador e os nomes dos inimigos do motor que voltam a 1 PV (a ficha já
+    fica certa); quando morre de fato, ("", "", [])."""
+    from app.sim import nature as nature_mod, npc_sim
+    try:
+        nat = npc_sim.profile_of(card).get("nature") or {}
+    except Exception:
+        log.warning("natureza do NPC ilegível (card=%s)", card.get("id"), exc_info=True)
+        return "", "", []
+    verdict = nature_mod.resolve_death(nat, cause)
+    name = " ".join(str(card.get("title") or "").split()) or "O alvo"
+    if verdict["result"] == "dies":
+        return "", "", []
+    if verdict["result"] == "revives":
+        for key in ("inventory", "items"):
+            rows = ending.consume(sheet.get(key), verdict.get("used") or "")
+            if rows is not None:
+                sheet[key] = rows
+                break
+        profile = sheet.get("life_profile")
+        if isinstance(profile, dict) and isinstance(profile.get("nature"), dict):
+            sheet["life_profile"] = {**profile, "nature": nature_mod.after_revive(profile["nature"])}
+        note = f"{name} morreu e voltou à vida: {verdict.get('used') or verdict['reason']}."
+        line = f"[Volta à vida] {note} Narre a morte e a volta, com 1 de vida."
+    else:
+        note = f"{name} não pode morrer: {verdict['reason']}."
+        line = f"[Morte evitada] {note} Narre como resiste ao golpe que o mataria."
+    foe_names = []
+    for foe in (loaded.get("foes") or {}).values():
+        if isinstance(foe, dict) and str(foe.get("card_id") or "") == str(card.get("id")):
+            foe["dead"] = False
+            foe["hp"] = max(1, int(foe.get("hp") or 0))
+            foe_names.append(str(foe.get("name") or ""))
+    return note, line, foe_names
+
+
+def closing_block(adventure_id: str) -> str:
+    """Continuar depois do fim: o fim vindo do gancho (morte de sede) chega ao narrador.
+
+    Encerrada e ainda não narrada: esvazia a fila do narrador, marca `narrated` e
+    devolve o bloco. Senão, "".
+    """
+    from app import game_engine
+    with game_engine.appending(adventure_id) as conn:
+        adventure = db.get_adventure(conn, adventure_id)
+        if not adventure:
+            return ""
+        loaded = state.load(adventure)
+        row = ending.ended(loaded)
+        if not row or row.get("narrated"):
+            return ""
+        lines = story.drain(loaded)
+        loaded["ended"]["narrated"] = True
+        db.set_sim_state(conn, adventure_id, loaded)
+    return rules.build_block([], [], None, None, lines or [ending.end_instructions(loaded, row["result"])])
+
+
+def unclose(adventure_id: str, block: str) -> None:
+    """O narrador falhou no turno de fechamento: o fim volta a esperar narração."""
+    from app import game_engine
+    with game_engine.appending(adventure_id) as conn:
+        adventure = db.get_adventure(conn, adventure_id)
+        if not adventure:
+            return
+        loaded = state.load(adventure)
+        if not ending.ended(loaded):
+            return
+        loaded["ended"]["narrated"] = False
+        for line in block.splitlines()[1:-1]:
+            story.queue(loaded, line)
+        db.set_sim_state(conn, adventure_id, loaded)
 
 
 _BODY = ("needs", "deprivation", "nature", "dead")
@@ -258,8 +366,9 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
         gear.tick(loaded, actor)
         if actor.get("down") and not was_down:
             # Caiu a 0 PV: a natureza decide antes do mundo; o item gasto sai da ficha também.
+            cause = f"queda: {resolution.player_hit_by}" if resolution.player_hit_by else "queda"
             verdict = life.settle_player_death(conn, adventure_id, loaded, actor,
-                                               scene["card"] if scene else None, nat, "queda")
+                                               scene["card"] if scene else None, nat, cause)
             verdicts.append(verdict)
             pre_notes.extend(verdict["notes"])
             nat = actor.get("nature") or nat
@@ -282,11 +391,13 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
     if world_live:
         for hit in triggers.refresh(conn, adventure_id, loaded, user=user or "", cards=cards):
             pre_notes.extend(hit.get("notes") or [])
-        activity = life.feasible(loaded, classified.get("activity") or "other", actor, scene)
+        wanted = classified.get("activity") or "other"
+        activity, source = life.feasibility(loaded, wanted, actor, scene)
+        life.spend_food(conn, adventure or {"id": adventure_id}, loaded, actor, scene, activity, source)
         jumped = life.advance(
             loaded, int(classified.get("minutes") or 30), activity, key, cards, rng,
             settings["npc_colocation_chance"], locations=scene["locations"], pinned=scene["pinned"],
-            player_nature=nat,
+            player_nature=nat, others=others_of(loaded, cards, user),
         )
         life.pin_to_scene(loaded, scene["pinned"], scene["place"], jumped["now"])
         cards[:] = life.write_out(conn, adventure_id, jumped, cards=cards, state=loaded)
@@ -299,6 +410,9 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
             extra.append("[Corpo do jogador] " + " ".join(jumped["warnings"]))
         time_info = {field: jumped[field] for field in (
             "minutes", "from", "to", "day", "crossed_midnight", "reactions", "warnings")}
+        if wanted in ("eat", "drink") and activity == "other":
+            # Sem comida ou água à vista agora; a narração pode confirmar (gancho do relógio).
+            time_info["wanted"] = wanted
     world_lines, notes = triggers.advance_world(conn, adventure_id, loaded, user=user or "", cards=cards)
     extra.extend(world_lines)
     notes.extend(progress.on_quests(loaded, before, pack))
@@ -317,9 +431,24 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
         "time": time_info,
         "block": block,
         "_card_status": dict(resolution.card_status),
+        "_kill_causes": dict(resolution.kill_causes),
         "_verdicts": verdicts,
     }
     return payload, before, {}, time_info
+
+
+def others_of(loaded: dict, cards: list, user: str) -> dict[str, dict]:
+    """Corpo dos outros jogadores da mesa para `life.advance(others=...)`: chave → natureza."""
+    own = state.actor_key(user)
+    out: dict[str, dict] = {}
+    for card in cards or ():
+        username = card.get("player_username") if isinstance(card, dict) else None
+        if not username or state.actor_key(username) == own:
+            continue
+        key = state.actor_key(username)
+        actor = life.ensure_player(loaded, key, card.get("title") or username)
+        out[key] = life.player_nature(loaded, actor, card)
+    return out
 
 
 # A configuração do mundo não muda no turno e pesa até 120 KB: fica fora das
@@ -331,8 +460,28 @@ _TURN_KEYS = ("story_queue", "turn", "last_outcome")
 _COUPLED = ("resources", "inventory")
 
 
+# O que mais pesa na vida do mundo (NPCs, eventos, notícias) fica fora das fotos do
+# turno: a foto do canon (turn_canon) guarda e o desfazer devolve de lá.
+_LIFE_HEAVY = ("npcs", "events", "known")
+
+
+def _lean_life(life):
+    if not isinstance(life, dict):
+        return life
+    return {key: value for key, value in life.items() if key not in _LIFE_HEAVY}
+
+
 def _lean(snapshot: dict) -> dict:
-    return {key: value for key, value in snapshot.items() if key not in _STATIC_KEYS}
+    out = {key: value for key, value in snapshot.items() if key not in _STATIC_KEYS}
+    if "life" in out:
+        out["life"] = _lean_life(out["life"])
+    return out
+
+
+def _clock_of(life) -> tuple | None:
+    if not isinstance(life, dict):
+        return None
+    return life.get("day"), life.get("minute")
 
 
 def undo_state(before: dict, after: dict | None, current: dict | None) -> dict:
@@ -341,16 +490,48 @@ def undo_state(before: dict, after: dict | None, current: dict | None) -> dict:
     if not isinstance(after, dict):
         out = dict(before)
     else:
-        out = merge_back(before, after, current)
+        out = merge_back(_lean_lives(before), _lean_lives(after), _lean_lives(current))
         for key in _TURN_KEYS:
             if key in before:
                 out[key] = before[key]
             else:
                 out.pop(key, None)
+        _merge_heavy(out, before, after, current)
+        # O relógio nunca volta por uma mudança posterior: se ele andou depois do turno
+        # (tempo automático, outro gancho), a vida inteira fica a de agora.
+        now_clock = _clock_of(current.get("life"))
+        if (_clock_of(before.get("life")) is not None and _clock_of(after.get("life")) is not None
+                and now_clock is not None and now_clock != _clock_of(after.get("life"))):
+            out["life"] = current["life"]
     for key in _STATIC_KEYS:
         if key not in before and key in current:
             out[key] = current[key]
     return out
+
+
+def _lean_lives(snapshot):
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("life"), dict):
+        return {**snapshot, "life": _lean_life(snapshot["life"])}
+    return snapshot
+
+
+def _merge_heavy(out: dict, before: dict, after: dict, current: dict) -> None:
+    """NPCs, eventos e notícias da vida: a foto enxuta não os tem, então ficam os de agora;
+    a foto completa (retry) volta ao de antes onde o agora ainda é o que o turno deixou."""
+    if not isinstance(out.get("life"), dict):
+        return
+    then = before.get("life") if isinstance(before.get("life"), dict) else {}
+    left = after.get("life") if isinstance(after.get("life"), dict) else {}
+    now = current.get("life") if isinstance(current.get("life"), dict) else {}
+    life_out = out["life"] = dict(out["life"])
+    for key in _LIFE_HEAVY:
+        value = now.get(key, _MISSING)
+        if key in left and value == left[key]:
+            value = then.get(key, _MISSING)
+        if value is _MISSING:
+            life_out.pop(key, None)
+        else:
+            life_out[key] = value
 
 
 def revert(conn, adventure_id: str, action_id: int) -> bool:
@@ -423,6 +604,16 @@ def undo_after_restore(conn, adventure_id: str, action_ids: list[int], pre_resto
         for key in _STATIC_KEYS:
             if key in restored:
                 merged[key] = restored[key]
+        life_now, life_then = merged.get("life"), restored.get("life")
+        if (isinstance(life_now, dict) and isinstance(life_then, dict)
+                and _clock_of(life_now) == _clock_of(life_then)):
+            # NPCs, eventos e notícias não estão nas fotos do turno: voltam da foto do canon.
+            life_now = merged["life"] = dict(life_now)
+            for key in _LIFE_HEAVY:
+                if key in life_then:
+                    life_now[key] = life_then[key]
+                else:
+                    life_now.pop(key, None)
         db.set_sim_state(conn, adventure_id, merged)
         return
 
@@ -443,7 +634,7 @@ def touch_after(conn, adventure_id: str, sim: dict, keys: tuple[str, ...]) -> No
     after = dict(payload["after"])
     for key in keys:
         if key in sim:
-            after[key] = state.snapshot({key: sim[key]})[key]
+            after[key] = state.snapshot({key: _lean_life(sim[key]) if key == "life" else sim[key]})[key]
     db.merge_action_rules(conn, int(row["id"]), {"after": after})
 
 

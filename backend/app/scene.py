@@ -1005,8 +1005,9 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
     signature = cache_key[:40]
 
     # Relógio, clima e lugar: leitura numa cópia do estado, nada é gravado.
-    now, env = npc_bonds.scene_clock(conn, adventure, text, len(cast_cards))
-    flags = (env or {}).get("flags") or {}
+    now, env = npc_bonds.scene_clock(conn, adventure, text,
+                                     [card["id"] for card in cast_cards if card.get("id")])
+    records, seed = npc_bonds.stance_context(adventure)
     names = npc_bonds.names_by_id(cards)
     cast = []
     moods = _cast_moods(cast_cards, text, now=now)
@@ -1016,6 +1017,8 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
         sheet = npc_assets.parse_sheet(card.get("sheet") or "")
         feelings = npc_bonds.feelings_now(sheet, now)
         top = npc_bonds.strongest(feelings)
+        # Casa/trabalho, traços e ruído com a mesma semente do momento do narrador.
+        extras = npc_bonds.stance_extras(card, env, now, records, seed)
         member = {
             "id": card["id"],
             "title": card.get("title") or "",
@@ -1025,8 +1028,9 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
                 npc_bonds.read_bonds(sheet),
                 obedience=world_facts.obedience_of(card),
                 feelings=feelings,
-                env={**flags,
+                env={**extras["env"],
                      "allies_present": npc_bonds.allies_present(card, cast_cards)},
+                traits=extras["traits"], rng=extras["rng"],
             ),
             "feeling": npc_feelings.view(top, names) if top else None,
         }

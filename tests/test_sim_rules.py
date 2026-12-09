@@ -157,3 +157,31 @@ def test_dead_foe_is_refused():
     out = rules.resolve(sim, pack, _intent(kind="attack", target="Goblin"), key, [], 0, Script([]))
     assert out.refusal == "Goblin já está morto."
     assert json.dumps(out.card_status) == "{}"
+
+
+# --- revisão: causa da morte em combate ----------------------------------------
+
+def test_kill_records_the_damage_type_for_the_nature():
+    sim, pack, key = _actor()
+    card = {"id": "gob", "type": "character", "title": "Goblin"}
+    out = rules.resolve(sim, pack, _intent(
+        kind="attack", target="Goblin", toughness="weak", weapon="espada",
+    ), key, [card], 0, Script([15, 6, 4]))
+    assert out.card_status == {"gob": "dead"}
+    assert out.kill_causes == {"gob": "fisico"}
+
+
+def test_counter_that_drops_the_player_records_who_hit():
+    sim, pack, key = _actor()
+    sim["actors"][key]["hp"] = 4
+    out = rules.resolve(sim, pack, _intent(
+        kind="attack", target="Goblin", toughness="weak", weapon="espada", hostile=True,
+    ), key, [], 0, Script([1, 18, 4]))
+    assert sim["actors"][key]["down"] is True
+    assert out.player_hit_by == "fisico Goblin"
+    sim["foes"]["goblin"]["damage_type"] = "fogo"
+    sim["actors"][key].update(hp=4, down=False)
+    out = rules.resolve(sim, pack, _intent(
+        kind="attack", target="Goblin", toughness="weak", weapon="espada", hostile=True,
+    ), key, [], 0, Script([1, 18, 4]))
+    assert out.player_hit_by == "fogo Goblin"

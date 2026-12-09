@@ -1357,6 +1357,40 @@ def _feeling(kind: str, intensity: int, toward="player") -> dict:
     return npc_feelings.normalize({"kind": kind, "intensity": intensity, "toward": toward}, 0)
 
 
+def test_scene_stance_reads_home_traits_and_the_simulation_seed(client, monkeypatch):
+    """A barra da cena usa casa/trabalho, traços e a mesma semente do momento do narrador."""
+    import random
+
+    from app import npc_bonds
+    adv = make_adventure()
+    with db.session() as conn:
+        db.set_setting(conn, "image.enabled", json.dumps(False))
+        home = db.insert_card(conn, adv["id"], type="location", title="Casa de Tomás", triggers=[])
+        tomas = db.insert_card(conn, adv["id"], type="character", title="Tomás", entry="Estivador.",
+                               sheet=json.dumps({"life_profile": {"traits": {"corajoso": 85}}}))
+        db.insert_card(conn, adv["id"], type="character", title="Nara", entry="Pescadora.")
+        db.set_sim_state(conn, adv["id"], {"rng": {"seed": 11}, "life": {
+            "enabled": False, "world_on": True, "day": 1, "minute": 600,
+            "npcs": {tomas["id"]: {"home": home["id"], "work": ""}}}})
+    add_action(adv["id"], 0, "start", "Na Casa de Tomás, Tomás e Nara conversam.")
+    calls = {}
+    real = npc_bonds.stance_of
+
+    def spy(bonds, **kwargs):
+        rng = kwargs.get("rng")
+        calls[len(calls)] = {**kwargs, "seed_state": rng.getstate() if rng is not None else None}
+        return real(bonds, **kwargs)
+
+    monkeypatch.setattr(npc_bonds, "stance_of", spy)
+    resp = client.post(f"/api/adventures/{adv['id']}/scene", json={})
+    assert resp.status_code == 200, resp.text
+    by_brave = {bool((call.get("traits") or {}).get("corajoso") == 85): call for call in calls.values()}
+    brave, other = by_brave[True], by_brave[False]
+    assert brave["env"]["at_home"] is True
+    assert brave["seed_state"] == random.Random(f"11:600:{tomas['id']}").getstate()
+    assert other["rng"] is None and "at_home" not in other["env"]
+
+
 def test_scene_cast_carries_dominant_feeling_and_environment(client):
     adv = make_adventure()
     with db.session() as conn:

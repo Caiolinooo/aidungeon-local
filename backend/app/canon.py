@@ -87,9 +87,18 @@ def fingerprint(conn, adventure_id: str) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+# Fotos ancoradas guardadas por aventura: o desfazer volta até aqui pela foto; antes
+# disso, só pelo antes/depois do motor.
+KEEP = 40
+
+
 def capture(conn, adventure_id: str, generation_id: str,
             anchor_action_id: int | None = None) -> None:
-    """Grava a foto se esta geração ainda não tiver uma. Não substitui."""
+    """Grava a foto se esta geração ainda não tiver uma. Não substitui.
+
+    Fica só com as `KEEP` fotos ancoradas mais novas da aventura; a foto sem âncora
+    (continue ainda gerando) nunca sai daqui.
+    """
     if not generation_id:
         return
     conn.execute(
@@ -99,6 +108,13 @@ def capture(conn, adventure_id: str, generation_id: str,
            ON CONFLICT(adventure_id, generation_id) DO NOTHING""",
         (adventure_id, generation_id, anchor_action_id,
          _dumps(logical_view(conn, adventure_id)), db.utcnow()),
+    )
+    conn.execute(
+        """DELETE FROM turn_canon
+           WHERE adventure_id=? AND anchor_action_id IS NOT NULL AND rowid NOT IN (
+             SELECT rowid FROM turn_canon WHERE adventure_id=? AND anchor_action_id IS NOT NULL
+             ORDER BY created_at DESC, rowid DESC LIMIT ?)""",
+        (adventure_id, adventure_id, KEEP),
     )
 
 

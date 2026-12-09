@@ -2,11 +2,11 @@
 
 O perfil fica na ficha, em `sheet.life_profile`: sete traços de 0 a 100, até
 3 desejos, casa e trabalho (ids de cards de local) e a natureza
-(`sim/nature.py`). `source_hash` é o hash do que entrou na extração: título,
-entry, os campos da ficha que dizem quem o personagem é, a natureza por
-palavras-chave, o inventário, os efeitos e os poderes. Mudou um deles, o perfil
-é refeito. O estado vivo (sentimentos, humor do dia, vínculos, notas da
-crônica) não entra, senão todo turno pagaria um perfil novo.
+(`sim/nature.py`). `source_hash` é o hash do que o personagem é: título, os
+campos de identidade da ficha (classe, raça, espécie, condição) e a natureza
+calculada da ficha, do inventário, dos efeitos e dos poderes. Mudou um deles, o
+perfil é refeito. Entry, personalidade, nomes de itens e quantidades não entram:
+a crônica mexe neles quase todo turno, e cada mudança pagaria um perfil novo.
 
 Uma chamada de IA por lote de até 6 cards, só dentro do job. Sem IA (erro,
 JSON ruim ou vazio): traços 50, desejos pelas palavras dos objetivos e
@@ -40,12 +40,12 @@ BATCH = 6
 MAX_DESIRES = 3
 ORIGIN_MAX = 120
 TRAIT_DEFAULT = 50
-# Troque a versão quando o prompt mudar e os perfis antigos precisarem refazer.
-_HASH_VERSION = 1
-# Quem o personagem é. `notes` fica fora (a crônica anexa fatos a cada turno);
-# o que ele traz de natureza entra pela natureza por palavras-chave.
-_IDENTITY_FIELDS = ("class", "race", "species", "especie", "personality", "background",
-                    "body", "condition", "goals", "habits", "likes", "lifestyle", "humor")
+# Troque a versão quando o hash mudar de forma. O perfil gravado leva `hash_v`;
+# o perfil sem a versão atual não refaz enquanto a natureza calculada bater com a dele.
+_HASH_VERSION = 2
+# Quem o personagem é. Entry, personalidade e notas ficam fora (a crônica anexa
+# fatos quase todo turno); o que eles dizem de natureza entra pela natureza.
+_IDENTITY_FIELDS = ("class", "race", "species", "especie", "condition")
 _CARD_TEXT_MAX = 900
 _WORLD_TEXT_MAX = 1500
 _NAME_MAX = 80
@@ -82,7 +82,8 @@ Output STRICT JSON (no markdown) with exactly this shape:
    "home": "exact title of a listed location, or \\"\\"",
    "work": "exact title of a listed location, or \\"\\"",
    "nature": {{"needs": {{{", ".join(f'"{need}": "normal"' for need in nature.NEED_KEYS)}}},
-              "death": "mortal", "revive": null, "weaknesses": [], "label": ""}}}}
+              "death": "mortal", "revive": null, "weaknesses": [], "label": "",
+              "sources": ["where each part comes from: \\"ficha: <what the sheet says>\\", \\"item: <item>\\", \\"efeito: <effect>\\" or \\"poder: <power>\\""]}}}}
 ]}}
 Traits go from 0 to 100 and 50 is average: sociavel (sociable), corajoso (brave),
 empatico (empathetic), ambicioso (ambitious), impulsivo (impulsive), leal (loyal),
@@ -95,7 +96,8 @@ diversao (fun) and bexiga (bladder). Each need is "normal", "none" or
 "mortal", "immortal" or "revives"; revive is {{"source": "item or effect", "uses": n}} or null;
 weaknesses kill even the immortal. An ordinary person keeps every need "normal", death
 "mortal", revive null and no weaknesses. Change nature only when the sheet, items,
-effects or powers say so.
+effects or powers say so. sources says where it comes from: an immortality that only an
+item or an effect gives is "item: <name>" or "efeito: <text>", never "ficha".
 home and work: copy a title from the location list exactly, or use "".
 Output ONLY the JSON object."""
 
@@ -168,6 +170,19 @@ def _nature_source(card: dict) -> dict:
     return {"entry": card.get("entry") or "", "sheet": _sheet(card)}
 
 
+def _panel_items(adventure: dict) -> list[str]:
+    """Inventário do painel (`ui_state`) da aventura sem pacote: é lá que ele fica."""
+    state = adventure.get("ui_state") if isinstance(adventure.get("ui_state"), dict) else {}
+    named = state.get("inventory")
+    if isinstance(named, list):
+        return _names(named)
+    out: list[str] = []
+    for value in state.values():
+        if isinstance(value, list) and any(isinstance(row, dict) and "name" in row for row in value):
+            out += _names([row for row in value if isinstance(row, dict) and "name" in row])
+    return out
+
+
 # ------------------------------------------------------------- entradas
 def _actor_powers(sim: dict, actor: dict) -> list[str]:
     from app.sim import packs, traits
@@ -196,6 +211,8 @@ def gather_inputs(adventure: dict, card: dict) -> tuple[list[str], list[str], li
         if isinstance(actor, dict):
             items += _names(actor.get("inventory"))
             powers += _actor_powers(sim, actor)
+        if not sim.get("pack"):
+            items += _panel_items(adventure)
     title = _fold(card.get("title"))
     effects = [
         _clean(str(row.get("summary") or ""), 200)
@@ -205,28 +222,49 @@ def gather_inputs(adventure: dict, card: dict) -> tuple[list[str], list[str], li
     return items, [text for text in effects if text], powers
 
 
+def _calc_nature(card: dict, items, effects, powers) -> dict:
+    return nature.normalize(nature.from_keywords(_nature_source(card), items, effects, powers))
+
+
 def inputs_hash(card: dict, items: list[str], effects: list[str], powers: list[str]) -> str:
+    """Hash do que o personagem é: título, identidade da ficha e a natureza calculada.
+
+    Os nomes de itens, efeitos e poderes só contam pelo que mudam na natureza
+    (o anel da imortalidade conta; o terceiro pão, não).
+    """
     sheet = _sheet(card)
     identity = {key: sheet[key] for key in _IDENTITY_FIELDS if sheet.get(key) not in (None, "", [], {})}
     payload = {
         "v": _HASH_VERSION,
         "title": _clean(card.get("title"), 200),
-        "entry": _clean(card.get("entry"), 4000),
         "sheet": identity,
-        "nature": nature.from_keywords(_nature_source(card)),
-        "items": _texts(items),
-        "effects": _texts(effects),
-        "powers": _texts(powers),
+        "nature": _calc_nature(card, items, effects, powers),
     }
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
-def needs_profile(card: dict, digest: str) -> bool:
+def _same_nature(stored, now: dict) -> bool:
+    """O que muda a vida do corpo: necessidades, morte e se volta."""
+    old, new = nature.normalize(stored), nature.normalize(now)
+    return (old["needs"] == new["needs"] and old["death"] == new["death"]
+            and bool(old["revive"]) == bool(new["revive"]))
+
+
+def needs_profile(card: dict, digest: str, *, nature_now: dict | None = None) -> bool:
+    """Perfil ausente ou de outras entradas. Perfil de uma versão antiga do hash vale
+    enquanto a natureza calculada agora (`nature_now`) bater com a dele."""
     if card.get("type") != "character":
         return False
     profile = _sheet(card).get("life_profile")
-    return not isinstance(profile, dict) or profile.get("source_hash") != digest
+    if not isinstance(profile, dict):
+        return True
+    if profile.get("source_hash") == digest:
+        return False
+    if (profile.get("hash_v") != _HASH_VERSION and nature_now is not None
+            and isinstance(profile.get("nature"), dict)):
+        return not _same_nature(profile["nature"], nature_now)
+    return True
 
 
 def _pending(adventure: dict, cards: list[dict]) -> list[tuple[dict, str, tuple]]:
@@ -237,7 +275,7 @@ def _pending(adventure: dict, cards: list[dict]) -> list[tuple[dict, str, tuple]
             continue
         inputs = gather_inputs(adventure, card)
         digest = inputs_hash(card, *inputs)
-        if needs_profile(card, digest):
+        if needs_profile(card, digest, nature_now=_calc_nature(card, *inputs)):
             out.append((card, digest, inputs))
     out.sort(key=lambda row: not row[0].get("player_username"))
     return out
@@ -372,10 +410,30 @@ def _keyword_nature(card: dict, inputs: tuple) -> dict:
 
 
 def _from_reply(reply: dict, card: dict, inputs: tuple) -> dict:
-    """Resposta da IA para um card; itens e palavras-chave somam na natureza."""
+    """Resposta da IA para um card; itens e palavras-chave somam na natureza.
+
+    Imortalidade ou volta que só os itens e efeitos explicam não vira da ficha:
+    sem o anel, o personagem volta a ser mortal.
+    """
     data = dict(reply)
     said = nature.normalize(reply.get("nature"))
-    if said != nature.normalize({}) and not said["sources"]:
+    items, effects, powers = inputs
+    sheet_only = nature.from_keywords(_nature_source(card))
+    gear = nature.from_keywords({}, items, effects, powers)
+    rank = nature.DEATHS.index
+    borrowed = (said["death"] in ("immortal", "revives")
+                and rank(sheet_only["death"]) < rank(said["death"])
+                and rank(gear["death"]) >= rank(said["death"]))
+    if borrowed:
+        said["death"] = sheet_only["death"]
+        said["revive"] = None
+        said["sources"] = [src for src in said["sources"] if not src.startswith("ficha:")]
+        said["label"] = sheet_only["label"]
+        said = nature.normalize(said)
+    elif said["revive"] and gear["revive"]:
+        said["revive"] = None  # o item já conta os usos; a IA não soma outra volta
+        said = nature.normalize(said)
+    if said != nature.normalize({}) and not said["sources"] and not borrowed:
         said["sources"] = [f"ficha: {said['label'] or 'natureza'}"]
     data["nature"] = nature.combine(said, _keyword_nature(card, inputs))
     return data
@@ -412,6 +470,7 @@ def apply(conn, adventure_id: str, card: dict, data: dict, digest: str) -> dict:
         "work": _place(data.get("work"), places),
         "nature": nature.normalize(data.get("nature")),
         "source_hash": str(digest or ""),
+        "hash_v": _HASH_VERSION,
     }
     sheet = _sheet(current)
     sheet["life_profile"] = profile
@@ -478,14 +537,58 @@ def run(adventure_id: str, transport=None) -> dict:
     return {"profiled": profiled, "fallback": fallback, "remaining": remaining}
 
 
+# Última assinatura sem pendência por aventura: turno igual não relê todos os cards.
+_QUIET: dict[str, str] = {}
+_QUIET_MAX = 256
+
+
+def _signature(adventure: dict, cards: list[dict]) -> str:
+    """O que pode pedir perfil novo: os cards de personagem, o inventário e os poderes
+    dos actors, o painel (inventário e efeitos) e o pacote."""
+    digest = hashlib.sha1()
+    for card in cards:
+        if card.get("type") != "character":
+            continue
+        for part in (card.get("id"), card.get("updated_at"), card.get("title"), card.get("entry"),
+                     card.get("player_username"), card.get("sheet")):
+            raw = part if isinstance(part, str) else json.dumps(part, sort_keys=True, default=str)
+            digest.update(raw.encode("utf-8", "replace"))
+            digest.update(b"\0")
+    sim = adventure.get("sim_state") if isinstance(adventure.get("sim_state"), dict) else {}
+    actors = sim.get("actors") if isinstance(sim.get("actors"), dict) else {}
+    live = {key: {field: actor.get(field) for field in ("inventory", "powers", "traits")}
+            for key, actor in actors.items() if isinstance(actor, dict)}
+    ui = adventure.get("ui_state") if isinstance(adventure.get("ui_state"), dict) else {}
+    panel = {key: value for key, value in ui.items()
+             if key in ("inventory", "world_effects")
+             or (isinstance(value, list) and any(isinstance(row, dict) and "name" in row for row in value))}
+    extra = {"pack": sim.get("pack") or "", "actors": live, "panel": panel}
+    digest.update(json.dumps(extra, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8"))
+    return digest.hexdigest()
+
+
 def enqueue_missing(conn, adventure_id: str) -> dict | None:
     """Job novo quando algum personagem vivo precisa de perfil; None se não
-    precisa ou se já há um job ativo."""
+    precisa ou se já há um job ativo.
+
+    Roda em todo turno: com a mesma assinatura da última vez sem pendência,
+    devolve None sem reler fichas e natureza de todo o elenco.
+    """
     from app import jobs
     if db.find_active_job(conn, "npc_profile", adventure_id):
         return None
     adventure = db.get_adventure(conn, adventure_id)
-    if not adventure or not _pending(adventure, db.list_cards(conn, adventure_id)):
+    if not adventure:
         return None
+    cards = db.list_cards(conn, adventure_id)
+    signature = _signature(adventure, cards)
+    if _QUIET.get(adventure_id) == signature:
+        return None
+    if not _pending(adventure, cards):
+        if adventure_id not in _QUIET and len(_QUIET) >= _QUIET_MAX:
+            _QUIET.clear()
+        _QUIET[adventure_id] = signature
+        return None
+    _QUIET.pop(adventure_id, None)
     return jobs.enqueue(conn, "npc_profile", adventure_id, adventure_id, {},
                         priority=jobs.PRIORITY_LIFE_TICK)

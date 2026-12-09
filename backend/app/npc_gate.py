@@ -60,7 +60,7 @@ RULES:
   stronger actions when the established rules allow it.
 - Relationships between NPCs matter: allies may help each other, rivals may
   undermine each other, and fear can change who acts first.
-- `surroundings` gives place, hour, weather, crowd and each present person's strongest feeling. Let them shape reactions (witnesses, guards, darkness, fear). Do not quote them.
+- `surroundings` gives place, hour, weather, crowd and, for each present person, the strongest feeling and the main wish. Let them shape reactions (witnesses, guards, darkness, fear, what they want). Do not quote them.
 - The player controls only their own attempt, never NPC reactions.
 - Physical consequences must be plausible. Small visible wounds can appear on the
   face/hands/neck for a bust portrait; hidden wounds stay covered by clothing.
@@ -311,7 +311,26 @@ def _absent_context(card: dict) -> dict:
     }
 
 
-def _card_context(card: dict, *, present: bool) -> dict:
+_CARD_RELATIONS = 6       # relações por presente: com o jogador e com quem está na cena
+_SCENE_RELATIONS = 12     # pares entre os presentes, os mais fortes
+
+
+def _relations_toward(sheet: dict, own_id, others: dict[str, str] | None) -> dict:
+    """{nome: {trust, fear, affinity}} com o jogador e os presentes, sem histórico."""
+    from app import progression
+    relations = progression.relations_of(sheet)
+    out: dict[str, dict] = {}
+    for other_id, name in (others or {}).items():
+        if other_id == own_id or other_id not in relations or not name:
+            continue
+        details = progression.relation_with(sheet, other_id)
+        out[name] = {key: details[key] for key in ("trust", "fear", "affinity")}
+        if len(out) >= _CARD_RELATIONS:
+            break
+    return out
+
+
+def _card_context(card: dict, *, present: bool, others: dict[str, str] | None = None) -> dict:
     sheet = npc_assets.parse_sheet(card.get("sheet") or "")
     bonds = npc_bonds.read_bonds(sheet)
     state = body_state.body_state_of(sheet)
@@ -340,7 +359,9 @@ def _card_context(card: dict, *, present: bool) -> dict:
         },
         "bonds": bonds,
         "progression": __import__("app.progression", fromlist=["progression_of"]).progression_of(sheet),
-        "relationships": sheet.get("relations") if isinstance(sheet.get("relations"), dict) else {},
+        # Só o jogador e quem está na cena: o histórico de todas as relações
+        # passava de 100 mil caracteres e o juiz estourava o prazo.
+        "relationships": _relations_toward(sheet, card.get("id"), others),
         "power": scale,
         "memories": [],
     }
@@ -525,22 +546,24 @@ def _salvage(raw: str) -> dict | None:
     return data
 
 
-_SURROUNDING_FEELINGS = 3  # linha do lugar + 3 sentimentos = no máximo 4 linhas
+_SURROUNDING_FEELINGS = 3  # linha do lugar + 3 pessoas = no máximo 4 linhas
+_SURROUNDING_CHARS = 160
 
 
 def _surroundings(conn, adventure: dict, scene: str, present: list[dict],
                   cards: list[dict], player_name: str) -> list[str]:
-    """Lugar, hora, clima e movimento; depois o sentimento mais forte de até 3 presentes.
+    """Lugar, hora, clima e movimento; depois sentimento mais forte e desejo principal de até 3 presentes.
 
     Só lê: o relógio é aplicado numa cópia. Falha aqui nunca derruba o juiz.
     """
     from app import npc_feelings
-    from app.sim import clock, environment
+    from app.sim import clock, environment, life_narration
     from app.sim import state as sim_state
     lines: list[str] = []
     try:
-        lines.append(environment.line(
-            environment.scene_env(conn, adventure, scene, present=len(present))))
+        # Quem a cena cita mais quem a simulação pôs neste lugar, sem contar duas vezes.
+        lines.append(environment.line(environment.scene_env(
+            conn, adventure, scene, present=[card["id"] for card in present])))
     except Exception:  # noqa: BLE001
         log.warning("npc_gate: ambiente indisponível", exc_info=True)
     try:
@@ -548,18 +571,25 @@ def _surroundings(conn, adventure: dict, scene: str, present: list[dict],
         probe = {"life": dict(life)} if isinstance(life, dict) else {}
         clock.ensure(probe, scene)
         now = clock.now(probe)
+        records = (life or {}).get("npcs") if isinstance(life, dict) else None
+        records = records if isinstance(records, dict) else {}
         # O juiz vê o jogador pelo nome em `player`; "você" ficaria ambíguo.
         names = {card["id"]: " ".join(str(card.get("title") or "").split()) for card in cards}
         names["player"] = player_name or "você"
         strongest = []
         for card in present:
             feeling = npc_feelings.dominant(npc_feelings.read(card.get("sheet")), now)
-            if feeling:
-                strongest.append((feeling["intensity"], card, feeling))
+            wish = life_narration.main_wish(card, records.get(card["id"]))
+            if feeling or wish:
+                weight = feeling["intensity"] if feeling else wish["intensity"]
+                strongest.append((weight, card, feeling, wish))
         strongest.sort(key=lambda row: -row[0])
-        for _intensity, card, feeling in strongest[:_SURROUNDING_FEELINGS]:
+        for _weight, card, feeling, wish in strongest[:_SURROUNDING_FEELINGS]:
             name = " ".join(str(card.get("title") or "Alguém").split())
-            lines.append(f"{name}: {npc_feelings.describe(feeling, names)}")
+            bits = [npc_feelings.describe(feeling, names)] if feeling else []
+            if wish:
+                bits.append(life_narration.wish_text(wish, names))
+            lines.append(f"{name}: {'; '.join(bits)}"[:_SURROUNDING_CHARS])
     except Exception:  # noqa: BLE001
         log.warning("npc_gate: sentimentos da cena indisponíveis", exc_info=True)
     return lines
@@ -575,6 +605,12 @@ def _payload(conn, adventure_id: str, text: str, user: str) -> tuple[dict, list[
     if not present_ids:
         mentioned = npc_bonds.characters_in_text(living, plain(text))
         present_ids = {card["id"] for card in mentioned}
+    player_card = db.player_character(conn, adventure_id, user)
+    others = {card["id"]: " ".join(str(card.get("title") or "").split())
+              for card in living if card["id"] in present_ids}
+    if player_card and player_card.get("id"):
+        others = {player_card["id"]: " ".join(str(player_card.get("title") or user or "").split()),
+                  **others}
     roster = []
     absent_kept = 0
     for card in living:
@@ -584,7 +620,7 @@ def _payload(conn, adventure_id: str, text: str, user: str) -> tuple[dict, list[
             roster.append(_absent_context(card))
             absent_kept += 1
             continue
-        item = _card_context(card, present=True)
+        item = _card_context(card, present=True, others=others)
         memories = npc_life.list_memories(
             conn, adventure_id, card["id"], limit=_GATE_MEMORY_KEEP,
         )
@@ -597,7 +633,7 @@ def _payload(conn, adventure_id: str, text: str, user: str) -> tuple[dict, list[
             seen.add(memory.casefold())
             item["memories"].append({"kind": row.get("kind"), "text": memory})
         roster.append(item)
-    player = _player_context(db.player_character(conn, adventure_id, user), user)
+    player = _player_context(player_card, user)
     try:
         adventure = db.get_adventure(conn, adventure_id) or {}
     except Exception:
@@ -618,7 +654,8 @@ def _payload(conn, adventure_id: str, text: str, user: str) -> tuple[dict, list[
         },
         "player": player,
         "people": roster,
-        "relationships_between_npcs": __import__("app.progression", fromlist=["relationship_context"]).relationship_context(living),
+        "relationships_between_npcs": __import__("app.progression", fromlist=["relationship_context"]).relationship_context(
+            living, only_ids=present_ids, limit=_SCENE_RELATIONS, history=False),
         "language": _REPLY_LANGUAGE,
     }
     return payload, roster

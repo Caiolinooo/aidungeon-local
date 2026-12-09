@@ -7,6 +7,7 @@ import json
 import pytest
 
 from app import db, game_engine
+from app.errors import GameError
 from app.sim import packs, rules, state
 
 from conftest import add_action, make_adventure, make_llm_transport
@@ -73,8 +74,10 @@ def test_thirst_kills_and_ends_the_adventure_without_rules(tmp_db):
     names = [event["event"] for event in _events(adv["id"], "Tento me levantar", capture=capture)]
     assert "done" in names
     assert "Narre a morte sem reverter" in _stream_text(capture)
-    names = [event["event"] for event in _events(adv["id"], "Tento de novo")]
-    assert "refused" in names
+    # Depois do fim narrado, a aventura recusa antes de gravar a ação (409).
+    with pytest.raises(GameError) as refused:
+        _events(adv["id"], "Tento de novo")
+    assert (refused.value.status, refused.value.code) == (409, "adventure_ended")
 
 
 # (b) vampiro, deus e anel da imortalidade não morrem de sede.

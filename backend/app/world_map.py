@@ -360,7 +360,7 @@ def travel(conn, adventure_id: str, to_card_id: str, user: str = "") -> dict:
     reveal_location(conn, adventure_id, to_card_id)
     destination = set_current_location(conn, adventure_id, to_card_id)
     from app.sim import travel as sim_travel
-    trip = sim_travel.after_travel(conn, adventure_id, current, destination)
+    trip = sim_travel.after_travel(conn, adventure_id, current, destination, user=user or "")
     trip["traveler"] = user or ""
     add_journal(
         conn, adventure_id, kind="travel", title=f"Viagem para {destination['title']}",

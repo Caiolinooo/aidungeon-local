@@ -131,3 +131,18 @@ def test_chronicle_is_idempotent_and_drops_after_undo(tmp_db, monkeypatch):
             "SELECT type FROM world_events WHERE adventure_id=?", (fresh["id"],),
         )]
     assert kinds.count("stale_work_dropped") == 1
+
+
+def test_capture_keeps_only_the_40_newest_anchored_photos(tmp_db):
+    adventure = make_adventure(title="Canon")
+    with db.session() as conn:
+        canon.capture(conn, adventure["id"], "pending")  # continue ainda sem action
+        for index in range(45):
+            canon.capture(conn, adventure["id"], f"gen-{index}", index + 1)
+        rows = conn.execute(
+            "SELECT generation_id, anchor_action_id FROM turn_canon WHERE adventure_id=?",
+            (adventure["id"],)).fetchall()
+    anchored = [row["generation_id"] for row in rows if row["anchor_action_id"] is not None]
+    assert len(anchored) == 40
+    assert "gen-44" in anchored and "gen-0" not in anchored and "gen-4" not in anchored
+    assert "pending" in [row["generation_id"] for row in rows]

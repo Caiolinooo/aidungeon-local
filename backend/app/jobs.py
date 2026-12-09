@@ -2078,15 +2078,20 @@ def _scene_clip_prompt(job: dict) -> str:
     return f"{base}. {_SCENE_CLIP_MOTION}"
 
 
+_RELATION_STAGE_MAX = 6
+
+
 def _relation_stage_bits(sheet: dict, roster: list[dict]) -> list[str]:
-    """Estágio de cada relação já gravada. Sem peso, histórico ou seq."""
+    """Estágio das relações com quem está no roster (no máximo 6). Sem peso, histórico ou seq."""
     from app import npc_bonds, progression
 
     relations = sheet.get("relations") if isinstance(sheet.get("relations"), dict) else {}
-    by_id = {item.get("id"): item for item in roster}
+    by_id = {item.get("id"): item for item in roster or () if isinstance(item, dict)}
     bits: list[str] = []
     for other_id, raw in relations.items():
-        if not isinstance(raw, dict):
+        if len(bits) >= _RELATION_STAGE_MAX:
+            break
+        if not isinstance(raw, dict) or other_id not in by_id:
             continue
         if not any(key in raw for key in _RELATION_STAGE_KEYS):
             continue
@@ -2330,7 +2335,7 @@ def enqueue_day_tick(conn, adventure_id: str, *, reason: str = "auto") -> dict:
 
 def _execute_world_chronicle(job: dict, transport: Any) -> dict:
     from app import world_chronicle
-    return world_chronicle.run(job["adventure_id"], transport)
+    return world_chronicle.run(job["adventure_id"], transport, job_id=job.get("id"))
 
 
 def _execute_npc_profile(job: dict, transport: Any) -> dict:

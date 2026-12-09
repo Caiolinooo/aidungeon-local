@@ -41,6 +41,11 @@ HEARSAY_CHANCE = {"comida_bebida": 1.0, "comercio": 1.0}
 HEARSAY_DEFAULT = 0.5
 PUBLIC_MIN_IMPORTANCE = 4
 LEARN_PER_CALL = 2
+# Quem sabe de cada evento: as testemunhas primeiro, depois os mais recentes.
+# Sem teto o sim_state crescia 7 KB por dia de jogo.
+MAX_KNOWN_BY = 24
+# Boato com mais de 3 dias de jogo não se espalha mais.
+SPREAD_MAX_AGE = 3 * 1440
 
 SOMEONE = "alguém"
 
@@ -141,6 +146,18 @@ def template(event: dict, names: dict[str, str]) -> str:
     return text[:1].upper() + text[1:] + "."
 
 
+def _cap(event: dict) -> list[str]:
+    """`known_by` com no máximo MAX_KNOWN_BY: atores e testemunhas, depois os mais recentes."""
+    ids = _ids(event.get("known_by"))
+    if len(ids) <= MAX_KNOWN_BY:
+        return ids
+    core = [cid for cid in _ids(_ids(event.get("actors")) + _ids(event.get("witnesses"))) if cid in ids]
+    core = core[:MAX_KNOWN_BY]
+    rest = [cid for cid in ids if cid not in core]
+    room = MAX_KNOWN_BY - len(core)
+    return core + (rest[-room:] if room > 0 else [])
+
+
 def _evict(life: dict, events: list[dict]) -> None:
     removed: set[str] = set()
     while len(events) > MAX_EVENTS:
@@ -184,6 +201,7 @@ def record(life: dict, event: dict) -> dict:
         "known_by": _ids(actors + witnesses + _ids(event.get("known_by"))),
         "public": bool(event.get("public")),
     }
+    saved["known_by"] = _cap(saved)
     saved["text"] = str(event.get("text") or "").strip() or template(saved, _names_from(life))
     events.append(saved)
     _evict(life, events)
@@ -201,12 +219,16 @@ def spread(life: dict, groups: dict[str, list[str]], rng) -> int:
     Usa o que cada um sabia no começo da chamada: o boato anda um passo por chamada.
     """
     # Índice = posição no ranking: o menor índice é o mais importante.
+    now = _abs_minute(life.get("day"), life.get("minute"))
     events = sorted(_events(life), key=_rank)
     if not events:
         return 0
+    fresh_enough = {index for index, event in enumerate(events) if now - _when(event) <= SPREAD_MAX_AGE}
     live: dict[str, set[int]] = {}
     for index, event in enumerate(events):
-        event["known_by"] = _ids(event.get("known_by"))
+        event["known_by"] = _cap(event)
+        if index not in fresh_enough:
+            continue
         for cid in event["known_by"]:
             live.setdefault(cid, set()).add(index)
     snap = {cid: frozenset(indexes) for cid, indexes in live.items()}
@@ -221,6 +243,8 @@ def spread(life: dict, groups: dict[str, list[str]], rng) -> int:
                         event = events[index]
                         if rng.random() < SPREAD_CHANCE * _int(event.get("importance"), 1):
                             event["known_by"].append(listener)
+                            if len(event["known_by"]) > MAX_KNOWN_BY:
+                                event["known_by"] = _cap(event)
                             live.setdefault(listener, set()).add(index)
                             passed += 1
     return passed

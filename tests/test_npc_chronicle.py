@@ -687,3 +687,97 @@ def test_bodies_update_player_and_npc_and_snapshot_for_undo(tmp_db):
         player_sheet = npc_assets.parse_sheet(db.get_card(conn, adv["id"], player["id"])["sheet"])
         assert player_sheet["body_state"]["pain"] == 0
         assert player_sheet["body_state"]["conditions"] == []
+
+
+# ------------------------------------------------ revisão: morte narrada e prisão
+def _living_world(conn, adventure_id: str) -> None:
+    db.set_sim_state(conn, adventure_id, {"life": {
+        "enabled": False, "world_on": True, "day": 2, "minute": 600, "npcs": {}, "events": []}})
+
+
+def test_player_death_cause_is_only_the_fact_that_kills(tmp_db):
+    """A causa da morte narrada é o fato da morte, não o resumo do card."""
+    adv = make_adventure()
+    with db.session() as conn:
+        hero = db.insert_card(conn, adv["id"], type="character", title="Nara",
+                              player_username="tester", sheet=json.dumps({"status": "alive"}))
+        result = npc_chronicle.apply_chronicle(conn, adv["id"], {"characters": [{
+            "name": "Nara", "status": "dead",
+            "summary": "Vampira ancestral que teme a luz do sol.",
+            "facts": ["Nara é filha do barão.", "Nara foi decapitada pelo carrasco."],
+        }]}, "")
+    assert result["player_deaths"] == [{"card_id": hero["id"], "previous": "alive",
+                                        "cause": "Nara foi decapitada pelo carrasco."}]
+    from app.sim import nature
+    vamp = nature.from_keywords({"race": "vampira"})
+    verdict = nature.resolve_death(vamp, "morte narrada: " + result["player_deaths"][0]["cause"])
+    assert verdict["result"] == "survives"
+    with db.session() as conn:
+        db.update_card(conn, adv["id"], hero["id"], {"sheet": json.dumps({"status": "alive"})})
+        quiet = npc_chronicle.apply_chronicle(conn, adv["id"], {"characters": [{
+            "name": "Nara", "status": "dead", "summary": "Teme a luz do sol.",
+            "facts": ["Nara ficou imóvel no chão."]}]}, "")
+    assert quiet["player_deaths"][0]["cause"] == ""
+
+
+def test_narrated_npc_death_becomes_news_and_grief(tmp_db):
+    adv = make_adventure()
+    add_action(adv["id"], 0, "story", "Ana vê Bruno cair no cais.")
+    with db.session() as conn:
+        _living_world(conn, adv["id"])
+        ana = db.insert_card(conn, adv["id"], type="character", title="Ana", triggers=["Ana"],
+                             sheet=json.dumps({"status": "alive"}))
+        lia = db.insert_card(conn, adv["id"], type="character", title="Lia", triggers=["Lia"],
+                             sheet=json.dumps({"status": "alive"}))
+        bruno = db.insert_card(conn, adv["id"], type="character", title="Bruno",
+                               triggers=["Bruno"], sheet=json.dumps({"status": "alive"}))
+        db.update_card(conn, adv["id"], lia["id"], {"sheet": json.dumps({
+            "status": "alive", "relations": {bruno["id"]: {"trust": 70, "fear": 0, "affinity": 80}}})})
+        result = npc_chronicle.apply_chronicle(conn, adv["id"], {"characters": [{
+            "name": "Bruno", "status": "dead", "facts": ["Bruno morreu afogado no cais."]}]}, "")
+    assert result["npc_deaths"] == [bruno["id"]]
+    npc_chronicle.settle_npc_deaths(adv["id"], result["npc_deaths"], None)
+    with db.session() as conn:
+        sim = db.get_adventure(conn, adv["id"])["sim_state"]
+        memories = db.list_npc_memories(conn, adv["id"])
+        lia_sheet = npc_assets.parse_sheet(db.get_card(conn, adv["id"], lia["id"])["sheet"])
+    deaths = [e for e in sim["life"]["events"] if e["kind"] == "morte"]
+    assert len(deaths) == 1 and deaths[0]["actors"] == [bruno["id"]]
+    assert deaths[0]["importance"] == 4 and deaths[0]["public"] is True
+    assert ana["id"] in deaths[0]["known_by"] and ana["id"] in deaths[0]["witnesses"]
+    assert bruno["id"] not in deaths[0]["witnesses"]
+    grief = {(row["card_id"], row["mood"]) for row in memories}
+    assert (ana["id"], "luto") in grief and (lia["id"], "luto") in grief
+    assert not any(row["card_id"] == bruno["id"] for row in memories)
+    feelings = lia_sheet["feelings"]
+    assert feelings[0]["kind"] == "luto" and feelings[0]["toward"] == bruno["id"]
+    # Rodar de novo não duplica a notícia.
+    npc_chronicle.settle_npc_deaths(adv["id"], [bruno["id"]], None)
+    with db.session() as conn:
+        again = db.get_adventure(conn, adv["id"])["sim_state"]["life"]["events"]
+    assert len([e for e in again if e["kind"] == "morte"]) == 1
+
+
+def test_imprisoned_status_needs_the_passage_to_say_prison(tmp_db):
+    assert "imprisoned" in npc_chronicle._STATUSES
+    assert "imprisoned" in npc_chronicle._SYSTEM
+    adv = make_adventure()
+    with db.session() as conn:
+        db.insert_card(conn, adv["id"], type="character", title="Rui", triggers=["Rui"],
+                       sheet=json.dumps({"status": "alive"}))
+        npc_chronicle.apply_chronicle(conn, adv["id"], {"characters": [{
+            "name": "Rui", "status": "imprisoned", "facts": ["Rui discutiu com o guarda."]}]}, "")
+        sheet = npc_assets.parse_sheet(db.list_cards(conn, adv["id"])[0]["sheet"])
+        assert sheet["status"] == "alive"
+        npc_chronicle.apply_chronicle(conn, adv["id"], {"characters": [{
+            "name": "Rui", "status": "imprisoned", "facts": ["Rui foi jogado na cela do quartel."]}]}, "")
+        sheet = npc_assets.parse_sheet(db.list_cards(conn, adv["id"])[0]["sheet"])
+        assert sheet["status"] == "imprisoned"
+        npc_chronicle.apply_chronicle(conn, adv["id"], {"characters": [{
+            "name": "Rui", "status": "alive", "facts": ["Rui olhou pela janela gradeada."]}]}, "")
+        sheet = npc_assets.parse_sheet(db.list_cards(conn, adv["id"])[0]["sheet"])
+        assert sheet["status"] == "imprisoned"
+        npc_chronicle.apply_chronicle(conn, adv["id"], {"characters": [{
+            "name": "Rui", "status": "alive", "facts": ["Rui foi solto ao amanhecer."]}]}, "")
+        sheet = npc_assets.parse_sheet(db.list_cards(conn, adv["id"])[0]["sheet"])
+        assert sheet["status"] == "alive"

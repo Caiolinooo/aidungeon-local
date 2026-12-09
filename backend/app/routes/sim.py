@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from app import auth, db, events, npc_assets
+from app import auth, consequences, db, events, npc_assets
 from app.deps import get_http_transport
 from app.errors import GameError
 from app.routes.adventures import _managed_adventure, _visible_adventure
@@ -104,10 +104,23 @@ class RollBody(BaseModel):
 
 
 _PACKS = ("", "d20", "d100")
+ENDED_MESSAGE = "A aventura terminou. O dono pode reabri-la no Diário."
+LIFE_OFF_MESSAGE = "A vida do mundo está desligada nesta aventura."
 
 
 def _publish(adventure_id: str) -> None:
     events.publish(adventure_id, "sim_changed", {})
+
+
+def _refuse_if_ended(sim: dict) -> None:
+    """Depois do fim, o tempo não anda: nem botão, nem passo, nem recuperação."""
+    if ending.ended(sim):
+        raise GameError(409, "adventure_ended", ENDED_MESSAGE)
+
+
+def _require_world(sim: dict) -> None:
+    if not _world_on(sim):
+        raise GameError(409, "life_disabled", LIFE_OFF_MESSAGE)
 
 
 def _legacy_inventory(ui_state: dict) -> list | None:
@@ -389,15 +402,47 @@ def _mutate_actor(adventure_id: str, user: str, fn) -> dict:
     return payload
 
 
+def _revive_bodies(sim: dict) -> None:
+    """Reabrir uma derrota: quem morreu fica de pé (1 PV se tem PV, sede e fome a 50)."""
+    for actor in (sim.get("actors") or {}).values():
+        if not isinstance(actor, dict) or not actor.get("dead"):
+            continue
+        no_hp = "hp" in actor and actor.get("hp") is None
+        ending._stand(actor, "", revived=True)
+        if no_hp:
+            actor["hp"] = None  # sem motor de regras não há PV para devolver
+
+
+def _revive_sheets(conn, adventure_id: str) -> None:
+    """Ficha de personagem de jogador marcada como morta volta a viva."""
+    for card in db.list_cards(conn, adventure_id):
+        if not card.get("player_username"):
+            continue
+        sheet = npc_assets.parse_sheet(card.get("sheet") or "")
+        if str(sheet.get("status") or "") != "dead":
+            continue
+        sheet["status"] = "alive"
+        db.update_card(conn, adventure_id, card["id"], {"sheet": json.dumps(sheet, ensure_ascii=False)})
+
+
 @router.post("/{adventure_id}/sim/ending")
 def post_ending(adventure_id: str, body: EndingBody,
                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    lost = {"value": False}
+
     def apply(sim: dict) -> None:
         if body.reopen:
+            lost["value"] = (ending.ended(sim) or {}).get("result") == "lose"
             ending.reopen(sim)
+            if lost["value"]:
+                _revive_bodies(sim)
         elif body.result:
             ending.finish(sim, body.result, body.text)
-    return _mutate_quests(adventure_id, info.user, apply)
+
+    def after(conn, sim: dict) -> None:
+        if lost["value"]:
+            _revive_sheets(conn, adventure_id)
+    return _mutate_quests(adventure_id, info.user, apply, after=after)
 
 
 @router.post("/{adventure_id}/sim/party")
@@ -506,9 +551,20 @@ def get_sim(adventure_id: str, info: auth.AuthInfo = Depends(auth.require_auth))
 
 
 def _player_nature(sim: dict, adventure: dict | None, card: dict | None, actor) -> dict:
-    """Natureza do personagem do jogador: `life_profile.nature` do card; sem
-    perfil ainda, as palavras-chave da ficha, o inventário e os efeitos."""
+    """Natureza do personagem do jogador agora: o que ele é (perfil ou palavras da
+    ficha) mais itens, efeitos e poderes de agora. Perdeu o anel, perdeu a imortalidade."""
     try:
+        if isinstance(actor, dict):
+            body = actor
+            legacy = None if sim.get("pack") else _legacy_inventory((adventure or {}).get("ui_state") or {})
+            if legacy:
+                body = {**actor, "inventory": list(actor.get("inventory") or []) + list(legacy)}
+            title = " ".join(str((card or {}).get("title") or "").split())
+            try:
+                effects = consequences.active_effects(adventure, target=title) if adventure and title else []
+            except Exception:  # efeito estranho na ui_state não derruba a barra
+                effects = []
+            return life.player_nature(sim, body, card, effects=effects)
         if card:
             sheet = npc_assets.parse_sheet(card.get("sheet") or "")
             profile = sheet.get("life_profile")
@@ -518,8 +574,7 @@ def _player_nature(sim: dict, adventure: dict | None, card: dict | None, actor) 
             items, effects, powers = npc_profile.gather_inputs(adventure or {"sim_state": sim}, card)
             return nature.from_keywords({"entry": card.get("entry") or "", "sheet": sheet},
                                         items, effects, powers)
-        inventory = actor.get("inventory") if isinstance(actor, dict) else None
-        return nature.from_keywords({}, items=inventory if isinstance(inventory, list) else [])
+        return nature.from_keywords({}, items=[])
     except Exception:
         # A barra nunca cai por causa da natureza: fica a comum.
         log.warning("hud: natureza do jogador ilegível", exc_info=True)
@@ -571,6 +626,7 @@ def _hud_view(sim: dict, user: str, *, adventure: dict | None = None, card: dict
             "hp": actor.get("hp"),
             "hp_max": actor.get("hp_max"),
             "down": bool(actor.get("down")),
+            "dead": bool(actor.get("dead")),
             "level": prog.get("level"),
             "xp": prog.get("xp"),
             "next_xp": prog.get("next_xp"),
@@ -612,6 +668,7 @@ def _hud_view(sim: dict, user: str, *, adventure: dict | None = None, card: dict
             for _, foe in combat.active_foes(sim)
         ],
         "ended": ({key: ended_row.get(key) for key in ("result", "name", "turn")}
+                  | {"narrated": bool(ended_row.get("narrated"))}
                   if (ended_row := ending.ended(sim)) else None),
         "clock": _hud_clock(sim) if world_on else None,
         "body": _hud_body(sim, actor, _player_nature(sim, adventure, card, actor)) if world_on else None,
@@ -675,10 +732,23 @@ def put_pack(adventure_id: str, body: PackBody,
         sim["pack"] = pack_id
         if pack_id:
             stats_raw, title = _sheet_stats(conn, adventure_id, info.user)
-            rules.ensure_actor(
+            key = state.actor_key(info.user)
+            old = (sim.get("actors") or {}).get(key)
+            if isinstance(old, dict) and not old.get("abilities"):
+                # Actor só de corpo (mundo vivo) ou sem regras: refaz com PV e
+                # atributos do pacote e guarda o corpo e o que ele carrega.
+                del sim["actors"][key]
+            fresh = rules.ensure_actor(
                 sim, packs.load_pack(pack_id), info.user, title, stats_raw,
                 _legacy_inventory(adventure.get("ui_state") or {}),
             )
+            if isinstance(old, dict) and fresh is not old:
+                for field in ("needs", "deprivation", "nature", "dead"):
+                    if field in old:
+                        fresh[field] = old[field]
+                for field in ("inventory", "xp", "level"):
+                    if old.get(field):
+                        fresh[field] = old[field]
         db.set_sim_state(conn, adventure_id, sim)
         saved = db.get_adventure(conn, adventure_id) or adventure
         payload = _view(saved, info.user, conn)
@@ -740,30 +810,75 @@ def _live(conn, adventure: dict, sim: dict, user: str, minutes: int, activity: s
     return jumped
 
 
+def _day_hooks(conn, adventure: dict, sim: dict, scene: dict, jumped: dict) -> None:
+    """Depois do tempo dos botões, como no turno: o jogador ouve notícias e boatos
+    do lugar; virou o dia, os sentimentos decaem e a crônica do dia entra na fila."""
+    place = scene.get("place") or None
+    seed = (sim.get("rng") or {}).get("seed") if isinstance(sim.get("rng"), dict) else None
+    news.player_learns(
+        sim["life"], place_id=str((place or {}).get("id") or ""), present_ids=[],
+        place_kind=environment.place_kind_of(place)[0] if place else "outro",
+        seed=seed if seed is not None else adventure["id"],
+    )
+    if jumped.get("crossed_midnight"):
+        from app import npc_feelings, world_chronicle
+        npc_feelings.refresh_all(conn, adventure["id"], int(jumped.get("now") or sim_clock.now(sim)))
+        world_chronicle.enqueue_if_due(conn, adventure["id"], state=sim)
+
+
+_NOTHING = {
+    "drink": ("nothing_to_drink",
+              "Não há água por perto nem no inventário. Procure um rio, uma taverna ou um cantil."),
+    "eat": ("nothing_to_eat", "Não há comida por perto nem no inventário."),
+}
+
+
+def _refuse_activity(activity: str, nat: dict | None) -> None:
+    """O botão pediu comer, beber ou alimentar-se e não dá: o tempo não passa."""
+    nat = nat if isinstance(nat, dict) else {}
+    sources = {}
+    for need in ("sede", "fome"):
+        rule = nature.need_rule(nat, need)
+        if isinstance(rule, dict) and str(rule.get("replaced_by") or "").strip():
+            sources[need] = " ".join(str(rule["replaced_by"]).split())
+    if activity == "feed":
+        source = sources.get("sede") or sources.get("fome")
+        if source:
+            raise GameError(409, "cannot_feed", f"Você só se alimenta de {source}. Aqui não há como conseguir.")
+        raise GameError(409, "cannot_feed", "Você come e bebe como todo mundo: use Comer ou Beber.")
+    need = "sede" if activity == "drink" else "fome"
+    if need in sources:
+        raise GameError(409, "cannot_feed", f"Você só se alimenta de {sources[need]}.")
+    code, message = _NOTHING[activity]
+    if nature.need_rule(nat, need) == "none":
+        message = "Você não precisa beber." if activity == "drink" else "Você não precisa comer."
+    raise GameError(409, code, message)
+
+
 @router.post("/{adventure_id}/sim/life/advance")
 def post_advance(adventure_id: str, body: AdvanceBody,
                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     if body.activity not in intent.ACTIVITIES:
-        raise GameError(422, "invalid_activity", "unknown activity")
+        raise GameError(422, "invalid_activity", "Atividade desconhecida.")
     from app import game_engine
     with game_engine.appending(adventure_id) as conn:
         adventure = _visible_adventure(conn, adventure_id, info.user)
         sim = state.load(adventure)
-        if not _world_on(sim):
-            raise GameError(409, "life_disabled", "world life is off")
+        _require_world(sim)
+        _refuse_if_ended(sim)
         life_state = sim["life"]
         cards = db.list_cards(conn, adventure_id)
         stats_raw, title = _sheet_stats(conn, adventure_id, info.user)
         actor = rules.ensure_actor(sim, packs.load_pack(sim.get("pack") or ""), info.user, title, stats_raw)
         rng = sim_rng.gameplay_rng(sim)
         scene = life.scene_of(conn, adventure, sim, cards, user=info.user, text="", actor=actor)
-        # Comer e beber pelo botão também pedem comida ou água ao alcance.
+        # Comer e beber pelo botão pedem comida ou água ao alcance; sem, o tempo não passa.
         activity = life.feasible(sim, body.activity, actor, scene)
+        if activity != body.activity:
+            _refuse_activity(body.activity, scene.get("nature"))
         jumped = _live(conn, adventure, sim, info.user, body.minutes, activity, cards, rng, scene)
         triggers.refresh(conn, adventure_id, sim, user=info.user, cards=cards)
-        if jumped.get("crossed_midnight"):
-            from app import jobs
-            jobs.enqueue_day_tick(conn, adventure_id, reason="clock")
+        _day_hooks(conn, adventure, sim, scene, jumped)
         db.set_sim_state(conn, adventure_id, sim)
         events.record(conn, adventure_id, "sim_advanced", {"minutes": body.minutes, "activity": body.activity}, actor=info.user, sim_day=life_state.get("day"), sim_minute=life_state.get("minute"))
         saved = db.get_adventure(conn, adventure_id) or adventure
@@ -779,8 +894,9 @@ def put_playback(adventure_id: str, body: PlaybackBody,
     with game_engine.appending(adventure_id) as conn:
         adventure = _managed_adventure(conn, adventure_id, info.user)
         sim = state.load(adventure)
-        if not _world_on(sim):
-            raise GameError(409, "life_disabled", "world life is off")
+        _require_world(sim)
+        if body.running:
+            _refuse_if_ended(sim)
         runtime.set_playback(conn, adventure_id, body.running, body.speed)
         saved = db.get_adventure(conn, adventure_id) or adventure
         payload = _view(saved, info.user, conn)
@@ -795,11 +911,17 @@ def put_playback(adventure_id: str, body: PlaybackBody,
     return payload
 
 
+def _time_allowed(adventure_id: str, user: str) -> None:
+    with db.session() as conn:
+        sim = state.load(_visible_adventure(conn, adventure_id, user))
+    _require_world(sim)
+    _refuse_if_ended(sim)
+
+
 @router.post("/{adventure_id}/sim/life/catchup")
 def post_catchup(adventure_id: str, body: CatchupBody,
                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
-    with db.session() as conn:
-        _visible_adventure(conn, adventure_id, info.user)
+    _time_allowed(adventure_id, info.user)
     runtime.catch_up(adventure_id, body.minutes, key=body.key or "catchup")
     with db.session() as conn:
         saved = _visible_adventure(conn, adventure_id, info.user)
@@ -809,8 +931,7 @@ def post_catchup(adventure_id: str, body: CatchupBody,
 @router.post("/{adventure_id}/sim/life/step")
 def post_step(adventure_id: str, body: StepBody,
               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
-    with db.session() as conn:
-        _visible_adventure(conn, adventure_id, info.user)
+    _time_allowed(adventure_id, info.user)
     runtime.run_tick(adventure_id, body.minutes, source="step")
     with db.session() as conn:
         saved = _visible_adventure(conn, adventure_id, info.user)
@@ -931,7 +1052,7 @@ _ACTION_KINDS = ("attack", "skill", "save", "use_item", "buy", "sell", "take", "
 def post_action(adventure_id: str, body: ActionBody,
                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     if body.kind not in _ACTION_KINDS:
-        raise GameError(422, "invalid_kind", "unknown action kind")
+        raise GameError(422, "invalid_kind", "Ação desconhecida.")
     from app import game_engine
     minutes = max(1, min(720, int(body.minutes or 5)))
     activity = "rest"
@@ -953,10 +1074,10 @@ def post_action(adventure_id: str, body: ActionBody,
         pack_id = sim.get("pack") or ""
         life_on = _world_on(sim)
         if not pack_id and not life_on:
-            raise GameError(409, "sim_off", "rules and world life are off")
+            raise GameError(409, "sim_off", "Ligue um sistema de regras ou a vida do mundo.")
         pack = packs.load_pack(pack_id)
         if ending.ended(sim):
-            raise GameError(409, "adventure_ended", "A aventura terminou. O dono pode reabri-la.")
+            raise GameError(409, "adventure_ended", ENDED_MESSAGE)
         quests_before = state.snapshot(sim)
         cards = db.list_cards(conn, adventure_id)
         stats_raw, title = _sheet_stats(conn, adventure_id, info.user)
@@ -979,9 +1100,7 @@ def post_action(adventure_id: str, body: ActionBody,
             time_info = _live(conn, adventure, sim, info.user, int(raw.get("minutes") or 5),
                               raw.get("activity") or "other", cards, rng, scene)
             triggers.refresh(conn, adventure_id, sim, user=info.user, cards=cards)
-            if time_info.get("crossed_midnight"):
-                from app import jobs
-                jobs.enqueue_day_tick(conn, adventure_id, reason="clock")
+            _day_hooks(conn, adventure, sim, scene, time_info)
         for card_id, status in resolution.card_status.items():
             card = db.get_card(conn, adventure_id, card_id)
             if not card:
@@ -1017,7 +1136,8 @@ def _raise_quest(exc: quests.QuestError) -> None:
     raise GameError(status, exc.code, exc.message) from exc
 
 
-def _mutate_quests(adventure_id: str, user: str, fn) -> dict:
+def _mutate_quests(adventure_id: str, user: str, fn, *, after=None) -> dict:
+    """`after(conn, sim)`, se houver, roda na mesma transação depois de `fn`."""
     from app import game_engine
     with game_engine.appending(adventure_id) as conn:
         adventure = _managed_adventure(conn, adventure_id, user)
@@ -1027,6 +1147,8 @@ def _mutate_quests(adventure_id: str, user: str, fn) -> dict:
             fn(sim)
         except quests.QuestError as exc:
             _raise_quest(exc)
+        if after is not None:
+            after(conn, sim)
         pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
         progress.on_quests(sim, before, pack)
         db.set_sim_state(conn, adventure_id, sim)

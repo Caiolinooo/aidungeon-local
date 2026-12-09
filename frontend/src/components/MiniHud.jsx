@@ -1,10 +1,9 @@
 import {
-  Activity, Bandage, BatteryLow, Coins, Dna, Frown, GlassWater, Heart, HeartPulse, Map as MapIcon,
-  ScrollText, ShowerHead, Sparkles, Swords, Toilet, UserRound, Users, Utensils,
+  Activity, Bandage, BatteryLow, Coins, Dna, Flag, Frown, GlassWater, Heart, HeartPulse, Map as MapIcon,
+  ScrollText, ShowerHead, Skull, Sparkles, Swords, Toilet, UserRound, Users, Utensils,
 } from 'lucide-react'
 import { NEED_LABEL } from './lifeView.js'
-import { environmentLabel } from './sceneEnvView.js'
-import { faceHint, presentHud } from './turnResultView.js'
+import { endedSeal, faceHint, hudWhen, presentHud } from './turnResultView.js'
 
 // Barra da cena, no alto da partida (como no Voyage): onde você está, a hora
 // e o clima, e quem está por perto à esquerda; vida, corpo, nível, ouro,
@@ -160,8 +159,9 @@ export default function MiniHud({
   const engine = presentHud(rawHud)
   const place = scene?.location || engine?.here || ''
   const painting = scene?.backdrop === 'pending'
-  // "20h · chuva": a cena manda; sem ela, o relógio da HUD.
-  const when = environmentLabel(scene?.environment) || engine?.clock?.label || ''
+  // "20h · chuva": o relógio da HUD (relido a cada mudança do motor); sem ele, a cena.
+  const when = hudWhen(engine, scene?.environment)
+  const seal = endedSeal(engine)
   const placeNote = [when, painting ? 'pintando a cena…' : ''].filter(Boolean).join(' · ')
   const bodyView = engine?.body || null
   const bodyHint = (bodyView?.warnings || []).join('\n')
@@ -180,7 +180,7 @@ export default function MiniHud({
   const hud = Array.isArray(state?._hud) ? state._hud : []
 
   const hasScene = Boolean(place || placeNote) || npcs.length > 0
-  const hasStatus = Boolean(engine?.hp || engine?.level || engine?.gold || engine?.quest || bodyView)
+  const hasStatus = Boolean(seal || engine?.hp || engine?.level || engine?.gold || engine?.quest || bodyView)
     || (engine?.foes.length ?? 0) > 0
     || stats.length > 0 || pain > 0 || conditions.length > 0 || hud.length > 0
   const hasShortcuts = Boolean(onOpenCharacter || onOpenJournal || onOpenMap)
@@ -209,7 +209,7 @@ export default function MiniHud({
                 {placeNote && (
                   <p
                     className="truncate text-[10px] leading-tight text-muted"
-                    title={when && engine?.clock ? [engine.clock.full, engine.clock.weekday, engine.clock.season].filter(Boolean).join(' · ') : undefined}
+                    title={engine?.clock && when === engine.clock.label ? [engine.clock.full, engine.clock.weekday, engine.clock.season].filter(Boolean).join(' · ') : undefined}
                   >
                     {placeNote}
                   </p>
@@ -242,6 +242,25 @@ export default function MiniHud({
             role="group"
             aria-label="Seu estado"
           >
+            {seal && (
+              <button
+                type="button"
+                onClick={onOpenJournal}
+                disabled={!onOpenJournal}
+                title={onOpenJournal ? `${seal.label}. Abrir o Diário` : seal.label}
+                className={`${ITEM} rounded-full border px-2 py-0.5 font-semibold transition disabled:cursor-default ${
+                  seal.result === 'lose'
+                    ? 'border-danger-500/40 bg-danger-950/50 text-danger-300 hover:text-danger-200'
+                    : 'border-accent-gld/40 bg-accent-gld/10 text-accent-gld hover:text-primary'
+                }`}
+              >
+                {seal.result === 'lose'
+                  ? <Skull className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  : <Flag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                <span>{seal.label}</span>
+              </button>
+            )}
+
             {engine?.hp && (
               <span
                 title={engine.hp.max != null ? `Pontos de vida: ${engine.hp.value}/${engine.hp.max}` : `Pontos de vida: ${engine.hp.value}`}
