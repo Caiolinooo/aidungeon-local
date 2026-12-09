@@ -1,6 +1,6 @@
 # Mundo vivo: NPCs com sentimentos, desejos e vida própria (design)
 
-Data: 2026-12-09. Status: proposta para aprovação do dono.
+Data: 2026-12-09. Status: aprovado pelo dono em 2026-12-09.
 
 ## 1. Intenção
 
@@ -502,8 +502,8 @@ missões: isso é desdobramento desejado. A trava é só a de morte (6.9).
    aba NPCs mostrando sentimentos.
 2. **Corpo e morte**: sede, necessidades para todos com estágios e avisos,
    privação letal, escassez, natureza e exceções (perfil com `nature`),
-   checagem de morte única, morte real do jogador e o que vem depois
-   (seção 11).
+   checagem de morte única, morte real do jogador encerrando a aventura
+   em derrota (seção 11).
 3. **Mundo que anda**: perfis completos (job), lugares reais, ações por
    utilidade, encontros NPC↔NPC com relações que sobem e descem, desejos,
    eventos, mortes fora de cena com causa, migração (incluindo gatilhos
@@ -563,13 +563,15 @@ final de sentimentos, palavras-chave dos tipos de lugar, modelos de frase dos
 eventos, prioridade dos jobs, desenho exato dos componentes da interface
 (seguindo o estilo atual: texto solto e colorido, sem caixinhas).
 
-## 11. Em aberto: depois que o personagem do jogador morre
+## 11. Depois que o personagem do jogador morre
 
-A decidir com o dono antes do plano:
-- **A. A aventura termina em derrota**, como a morte permanente já funciona
-  hoje (`sim/ending.py`): o narrador fecha a história e a aventura recusa
-  ações até o dono reabrir ou desfazer o último turno.
-- **B. O mundo continua e o jogador escolhe outro personagem**: um NPC que
-  ele já conhece, um herdeiro ou alguém novo. O mundo lembra do morto (luto,
-  boatos, inimigos que comemoram, itens que ficaram com alguém).
+Decidido pelo dono (opção A): **a aventura termina em derrota**, como a morte
+permanente já funciona hoje (`sim/ending.py`). O narrador fecha a história com
+`PERMADEATH_LINE` e o final `lose`; a aventura recusa ações até o dono
+reabrir ou desfazer o último turno. Nada de trocar de personagem.
 
+Isso vale quando a checagem de morte (6.9) termina em "morre". Imortalidade,
+volta por item ou efeito e a volta própria do mundo (`death.permadeath:
+false` com instruções) acontecem antes e evitam o fim.
+
+Descartada: o mundo continuar com outro personagem (opção B).
