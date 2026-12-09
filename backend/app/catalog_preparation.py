@@ -23,6 +23,22 @@ _REFRESH_DAYS = 30
 _VOICES = ("F1", "F2", "F3", "M1", "M2", "M3")
 _FIELDS = ("appearance", "body", "clothing", "class", "personality", "humor", "speech",
            "background", "habits", "likes")
+_PROFILE_RESPONSE = {"type": "json_schema", "json_schema": {
+    "name": "catalog_character", "strict": True, "schema": {
+        "type": "object", "additionalProperties": False,
+        "required": ["entry", "portrait_prompt", "career"],
+        "properties": {
+            "entry": {"type": "string", "minLength": 1},
+            **{field: {"type": "string"} for field in _FIELDS},
+            "portrait_prompt": {"type": "string"},
+            "voice_preset": {"type": "string", "enum": [*_VOICES, ""]},
+            "career": {"type": "array", "maxItems": 8, "items": {
+                "type": "object", "additionalProperties": False, "required": ["fact", "url"],
+                "properties": {"fact": {"type": "string"}, "url": {"type": "string"}},
+            }},
+        },
+    },
+}}
 
 
 def needs_references(sheet):
@@ -501,7 +517,7 @@ def _profile(job, transport):
             reply = llm_client.chat_completion(llm, [{"role": "system", "content": _PROFILE_SYSTEM},
                                                      {"role": "user", "content": prompt}],
                                                role="assets", transport=safe, temperature=0.4, max_tokens=1400,
-                                               response_format={"type": "json_object"})
+                                               response_format=_PROFILE_RESPONSE)
         try:
             profile = npc_assets._extract_json(reply)
         except ValueError:

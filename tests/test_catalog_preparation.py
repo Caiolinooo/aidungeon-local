@@ -83,6 +83,8 @@ def test_resume_at_checkpoint_and_ground_profile(tmp_db, monkeypatch):
     prompts = []
 
     def model(_cfg, messages, **kwargs):
+        shape = kwargs["response_format"]["json_schema"]["schema"]
+        assert {"entry", "portrait_prompt", "career"} <= set(shape["required"])
         prompts.append(messages)
         return json.dumps({"entry": "Uma pilota enfrenta ventos cruzados.", "appearance": "cabelo curto",
                            "speech": "frases curtas", "portrait_prompt": "A pilot wearing a jacket",
