@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { useToast } from '../Toast.jsx'
 import MerchantShop from './MerchantShop.jsx'
@@ -8,6 +8,7 @@ import WorldPanel from './WorldPanel.jsx'
 import CharacterPanel, { EndingBanner, bonusLabel } from './CharacterPanel.jsx'
 import { equipItem, unequipItem } from '../../api/character.js'
 import { NEED_LABEL, newsItems } from '../lifeView.js'
+import { unseenNewsKey } from './worldLifeView.js'
 
 const PACKS = [
   { id: '', label: 'Nenhum' },
@@ -132,6 +133,32 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
     return () => { dead = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [iconIds])
+
+  // "Notícias e boatos" apareceu na tela com novidade: avisa o servidor uma
+  // vez por conjunto. O "novo" continua aqui até a próxima leitura.
+  const unseenKey = unseenNewsKey(newsItems(view?.life?.news))
+  const newsRef = useRef(null)
+  const markedNews = useRef('')
+  useEffect(() => {
+    const node = newsRef.current
+    if (!id || !unseenKey || !node || markedNews.current === unseenKey) return undefined
+    const mark = () => {
+      if (markedNews.current === unseenKey) return
+      markedNews.current = unseenKey
+      api.simNewsSeen(id).catch(() => { markedNews.current = '' })
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      mark()
+      return undefined
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
+      observer.disconnect()
+      mark()
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [id, unseenKey])
 
   const applyView = (next) => {
     setView(next)
@@ -528,7 +555,7 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
             </div>
           )}
           {Array.isArray(life.news) && (
-            <div>
+            <div ref={newsRef}>
               <div className="mb-1 text-[11px] text-muted">Notícias e boatos</div>
               {news.length === 0 ? (
                 <p className="text-[11px] text-muted">Nada chegou aos seus ouvidos ainda.</p>

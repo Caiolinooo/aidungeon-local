@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from uuid import UUID, NAMESPACE_URL, uuid5
 
 from pydantic import BaseModel, Field
@@ -15,6 +16,7 @@ from app.errors import GameError
 from app.schemas import CardBulkAction, CardEnrichRequest, CardRegenerateRequest, StoryCardUpsert
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 def _adventure_or_404(adventure_id: str) -> None:
@@ -36,6 +38,20 @@ def _show_card(conn, adventure_id: str, adventure: dict, card: dict, viewer: str
         return True
     from app import world_map
     return world_map.location_visible(conn, adventure_id, card["id"], viewer=viewer)
+
+
+def _queue_profile(conn, adventure_id: str, card: dict | None) -> None:
+    """Personagem novo ou editado: perfil de vida (traços, desejos, natureza) na fila.
+
+    A fila nunca derruba a gravação do card.
+    """
+    if not card or (card.get("type") or "") != "character":
+        return
+    try:
+        from app import npc_profile
+        npc_profile.enqueue_missing(conn, adventure_id)
+    except Exception:
+        log.warning("cards: perfil de vida não entrou na fila", exc_info=True)
 
 
 def _publish_card(adventure_id: str, card_id: str, action: str) -> None:
@@ -60,6 +76,7 @@ def create_card(adventure_id: str, body: StoryCardUpsert) -> dict:
         )
         card = db.attach_portrait(conn, card)
         events.record(conn, adventure_id, "card_created", {"card_id": card["id"]}, entity_id=card["id"])
+        _queue_profile(conn, adventure_id, card)
     _publish_card(adventure_id, card["id"], "created")
     return card
 
@@ -139,6 +156,7 @@ def update_card(adventure_id: str, card_id: str, body: StoryCardUpsert) -> dict:
         if card:
             db.attach_portrait(conn, card)
             events.record(conn, adventure_id, "card_updated", {"card_id": card_id}, entity_id=card_id)
+            _queue_profile(conn, adventure_id, card)
     if not card:
         raise GameError.not_found(f"card {card_id} not found")
     _publish_card(adventure_id, card_id, "updated")

@@ -350,20 +350,34 @@ class RoleModelsUpdate(BaseModel):
     jev: bool | None = None
 
 
+def _borrowed_target(main: dict, roles: tuple) -> dict:
+    """Modelo emprestado por um papel sem modelo próprio (`llm_client.ROLE_FALLBACK`):
+    a vida do mundo usa o da crônica. {} = modelo principal."""
+    overrides = (main.get("scheduler") or {}).get("role_overrides") or {}
+    for role in roles:
+        parent = llm_client.ROLE_FALLBACK.get(role)
+        spec = overrides.get(parent) if parent else None
+        if isinstance(spec, dict) and (spec.get("base_url") or spec.get("model_alias")):
+            return spec
+    return {}
+
+
 def _roles_response(conn) -> dict:
     main = settings_store.effective_llm_settings(conn)
     groups = {}
     for group, spec in settings_store.role_groups(conn).items():
         target = settings_store.role_group_target(conn, spec)
+        roles = settings_store.ROLE_GROUPS[group]
+        used = target or _borrowed_target(main, roles)
         groups[group] = {
             "profile_id": spec["profile_id"],
             "base_url": spec["base_url"], "model_alias": spec["model_alias"],
             "api_key": settings_store.mask_api_key(spec["api_key"]),
             "own": bool(target),
             # O que a função usa de fato, já com o perfil resolvido.
-            "effective": {"base_url": target.get("base_url") or main["base_url"],
-                          "model_alias": target.get("model_alias") or main["model_alias"]},
-            "roles": list(settings_store.ROLE_GROUPS[group]),
+            "effective": {"base_url": used.get("base_url") or main["base_url"],
+                          "model_alias": used.get("model_alias") or main["model_alias"]},
+            "roles": list(roles),
         }
     return {"groups": groups,
             "main": {"base_url": main["base_url"], "model_alias": main["model_alias"]},

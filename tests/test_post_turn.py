@@ -393,7 +393,8 @@ def test_deferred_summary_writes_nothing(tmp_db, error):
     assert all(call["cancel"] is cancel for call in llm.calls)
 
 
-def test_chronicle_failure_still_runs_mind_xp_and_tick(tmp_db, monkeypatch):
+def test_chronicle_failure_still_runs_mind_and_xp(tmp_db, monkeypatch):
+    # O tick automático a cada 5 turnos saiu: a crônica do dia vai pelo relógio.
     monkeypatch.setenv("AIDUNGEON_CHRONICLE", "1")
     adv = _adventure()
     order: list[object] = []
@@ -409,8 +410,6 @@ def test_chronicle_failure_still_runs_mind_xp_and_tick(tmp_db, monkeypatch):
                         lambda adventure_id, user: order.append(("xp", user)))
     monkeypatch.setattr("app.npc_life.run_mind",
                         lambda adventure_id, transport, stop=None: order.append("mind"))
-    monkeypatch.setattr(game_engine, "_maybe_auto_tick",
-                        lambda adventure_id: order.append("tick"))
     monkeypatch.setattr(game_engine, "_maybe_update_memory",
                         lambda adventure_id, cancel=None: order.append("summary"))
     monkeypatch.setattr(game_engine, "_prime_memory_query", lambda adventure_id: None)
@@ -419,7 +418,8 @@ def test_chronicle_failure_still_runs_mind_xp_and_tick(tmp_db, monkeypatch):
     deadline = time.monotonic() + 5
     while "summary" not in order and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert order == ["chronicle", "consequences", ("xp", "hero"), "mind", "tick", "summary"]
+    assert order == ["chronicle", "consequences", ("xp", "hero"), "mind", "summary"]
+    assert not hasattr(game_engine, "_maybe_auto_tick")
 
 
 

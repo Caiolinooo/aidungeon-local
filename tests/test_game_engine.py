@@ -192,9 +192,15 @@ def test_payload_carries_sampler_stop_and_thinking_flag(adventure):
     assert payload["dry_base"] == 1.75
     assert payload["dry_sequence_breakers"] == ["\n", ":", "\"", "*"]
     assert payload["chat_template_kwargs"] == {"enable_thinking": False}
-    # última mensagem = pistas de estilo e cânone + última ação do jogador
+    # última mensagem = <lore> só com a linha [Ambiente] (toda aventura tem),
+    # pistas de estilo e cânone + última ação do jogador
     assert payload["messages"][-1]["role"] == "user"
-    assert payload["messages"][-1]["content"] == (
+    lore, closed, rest = payload["messages"][-1]["content"].partition(
+        f"{context_builder.LORE_CLOSE}\n")
+    assert closed
+    assert lore.startswith(f"{context_builder.LORE_OPEN}\n[Ambiente] 8h · ")
+    assert lore.count("\n") == 2
+    assert rest == (
         f"{context_builder.STYLE_CUE}\n{context_builder.CANON_CUE}\n"
         f"{context_builder.LORE_CUE}\n"
         f"[Facts: where=unestablished; places=none; items=none. {ATTEMPT_RULE}]\n"
@@ -481,7 +487,8 @@ def test_web_research_goes_inside_the_lore(adventure, monkeypatch):
         adventure["id"], "do", "inspect the gate", transport=transport, web_search=True))
     assert _done(events)["web_sources"] == [{"title": "Gate"}]
     final = next(call for call in captured if call.get("stream"))["messages"][-1]["content"]
-    assert final.startswith(f"<lore>\n{block}\n</lore>\n")
+    # A pesquisa abre o <lore>; a linha [Ambiente] de toda aventura vem logo depois.
+    assert final.startswith(f"<lore>\n{block}\n[Ambiente] 8h · ")
     from app.world_facts import ATTEMPT_RULE
     assert final.endswith(
         f"{context_builder.LORE_CUE}\n"

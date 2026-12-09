@@ -1,7 +1,9 @@
 """Morte do personagem e fim da aventura (vitória, derrota ou final neutro).
 
-`death` no mundo: `permadeath` (cair a 0 PV encerra como derrota) e
-`instructions` (como narrar a volta quando não é permanente). `end_game`:
+`death` no mundo: `permadeath` (morrer encerra como derrota; vale sempre, a não
+ser que o mundo diga `false`) e `instructions` (como narrar a volta quando não é
+permanente). Antes do mundo, a natureza do personagem decide (`nature.resolve_death`):
+imortal sobrevive, quem tem volta (pena de fênix) volta. `end_game`:
 instrução ao narrador para cada final. O efeito de gatilho `end_game`
 encerra; aventura encerrada recusa ações até o dono reabrir.
 """
@@ -33,9 +35,9 @@ def _text(value, limit: int) -> str:
 def death_rules(sim: dict | None) -> dict:
     raw = world.section(sim, "death")
     raw = raw if isinstance(raw, dict) else {}
-    # O modo de jogo pode endurecer: "permadeath" no modo vale mesmo com o mundo em false.
+    # Morte é permanente, salvo o mundo dizer false. O modo de jogo pode endurecer.
     return {
-        "permadeath": raw.get("permadeath") is True or world.mode(sim).get("permadeath") is True,
+        "permadeath": raw.get("permadeath") is not False or world.mode(sim).get("permadeath") is True,
         "instructions": _text(raw.get("instructions"), 600) or DEFAULT_DEATH,
     }
 
@@ -74,19 +76,105 @@ def reopen(sim: dict) -> str:
     return "Aventura reaberta."
 
 
-def on_down(sim: dict, actor: dict, was_down: bool) -> list[str]:
+def on_down(sim: dict, actor: dict, was_down: bool, *, nature: dict | None = None,
+            verdicts: list | None = None) -> list[str]:
     """Chamado depois de resolver: o actor acabou de cair a 0 PV?"""
     if was_down or not actor.get("down"):
         return []
+    verdict = resolve_player_death(sim, actor, nature, "queda")
+    if verdicts is not None:
+        verdicts.append(verdict)
+    return verdict["notes"]
+
+
+_DEPRIVED = ("sede", "fome")
+
+
+def _same(a, b) -> bool:
+    from app.sim.state import fold
+    return fold(" ".join(str(a or "").split())) == fold(" ".join(str(b or "").split()))
+
+
+def consume(rows, used: str):
+    """Tira uma unidade do item `used` de uma lista de inventário. Devolve a lista nova ou None."""
+    if not isinstance(rows, list) or not used:
+        return None
+    for index, row in enumerate(rows):
+        name = row.get("name") if isinstance(row, dict) else row
+        if not isinstance(name, str) or not _same(name, used):
+            continue
+        out = list(rows)
+        qty = int(row.get("qty") or 1) if isinstance(row, dict) else 1
+        if qty > 1:
+            out[index] = {**row, "qty": qty - 1}
+        else:
+            del out[index]
+        return out
+    return None
+
+
+def _stand(actor: dict, cause: str, revived: bool) -> None:
+    """De pé de novo: 1 PV se tem PV, sem queda nem morte; a privação da causa recomeça."""
+    if "hp" in actor:
+        actor["hp"] = max(1, int(actor.get("hp") or 0)) if not revived else 1
+    actor.pop("dead", None)
+    actor["down"] = False
+    if revived:
+        _refill(actor)
+    elif cause in _DEPRIVED and isinstance(actor.get("deprivation"), dict):
+        actor["deprivation"][cause] = 0
+
+
+def _refill(actor: dict) -> None:
+    """Sede e fome a 50 e privação zerada: quem volta não morre de novo no turno seguinte."""
+    needs = actor.get("needs") if isinstance(actor.get("needs"), dict) else None
+    if needs is not None:
+        for need in _DEPRIVED:
+            needs[need] = max(int(needs.get(need) or 0), 50)
+    if isinstance(actor.get("deprivation"), dict):
+        actor["deprivation"] = {key: 0 for key in actor["deprivation"]}
+
+
+def resolve_player_death(sim: dict, actor: dict, nat: dict | None, cause: str) -> dict:
+    """Queda a 0 PV, privação letal ou morte narrada do jogador. A natureza decide antes do mundo.
+
+    Devolve o veredito de `nature.resolve_death` com `cause`, `notes` (para o jogador),
+    `permadeath` e `consumed` (o item gasto saiu do inventário do actor).
+    """
+    from app.sim import nature as nature_mod
     from app.sim import story
-    rules = death_rules(sim)
-    if rules["permadeath"]:
-        actor["dead"] = True
-        story.queue(sim, PERMADEATH_LINE)
-        note = finish(sim, "lose", "O personagem morreu.")
-        return [note] if note else []
-    story.queue(sim, f"[Queda] {rules['instructions']}")
-    return []
+    verdict = {**nature_mod.resolve_death(nat or {}, cause), "cause": cause, "notes": [],
+               "permadeath": False, "consumed": False}
+    result = verdict["result"]
+    label = str((nat or {}).get("label") or "")
+    if label and _same(label, verdict["reason"]):
+        verdict["reason"] = label  # "ficha: vampiro" vira "Vampiro"
+    if result == "survives":
+        story.queue(sim, f"[Morte evitada] O personagem do jogador não pode morrer: {verdict['reason']}. "
+                         "Narre como ele resiste ao que o mataria.")
+        _stand(actor, cause, revived=False)
+    elif result == "revives":
+        rows = consume(actor.get("inventory"), verdict["used"])
+        if rows is not None:
+            actor["inventory"] = rows
+            verdict["consumed"] = True
+        story.queue(sim, f"[Volta à vida] O personagem do jogador morreu e voltou à vida: {verdict['used']}. "
+                         "Narre a morte e a volta, com 1 de vida.")
+        _stand(actor, cause, revived=True)
+    else:
+        rules = death_rules(sim)
+        if rules["permadeath"]:
+            actor["dead"] = True
+            verdict["permadeath"] = True
+            story.queue(sim, PERMADEATH_LINE)
+            note = finish(sim, "lose", "O personagem morreu.")
+            if note:
+                verdict["notes"].append(note)
+        else:
+            story.queue(sim, f"[Queda] {rules['instructions']}")
+            if cause in _DEPRIVED:
+                _refill(actor)
+    return verdict
 
 
 def refusal(sim: dict | None) -> str:

@@ -42,6 +42,8 @@ const TYPE_LABELS = {
   scene_clip: jobTypeLabel('scene_clip'),
   turnaround_clip: jobTypeLabel('turnaround_clip'),
   npc_day_tick: 'Simulação do dia',
+  npc_profile: 'Perfil dos personagens',
+  world_chronicle: 'Crônica do dia',
   card_assets: 'Assets do card',
 }
 

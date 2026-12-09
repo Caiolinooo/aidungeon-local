@@ -23,6 +23,7 @@
     ]
   },
   "world": {
+    "climate": "nenhum",
     "rules": "d20",
     "narrator": "MÃE observa tudo e responde a perguntas diretas com meias-verdades. Nada na Hélio-9 é seguro por padrão.",
     "summary_focus": "Quem é humano, quem é sintético, quanto oxigênio resta e o que MÃE já admitiu.",

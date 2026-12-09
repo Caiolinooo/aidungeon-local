@@ -83,11 +83,11 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         return {"refusal": closed}
     # Encerrada e ainda não narrada: um último turno, sem mecânica, para fechar a história.
     closing = ending.ended(peek) is not None
-    life_on = isinstance(peek.get("life"), dict) and peek["life"].get("enabled")
     pack_id = peek.get("pack") or ""
-    # Sem pack e sem Modo Vida, o turno só passa pelo motor se o mundo tem
-    # gatilhos, eventos, arcos ou facções — e aí não há chamada ao modelo.
-    mechanics = bool(pack_id or life_on) and not closing
+    # Sem pack, o turno só passa pelo motor se o mundo tem gatilhos, eventos,
+    # arcos, facções ou fila do narrador — e aí não há chamada ao modelo. O corpo
+    # e a vida dos NPCs andam no gancho do relógio (game_engine).
+    mechanics = bool(pack_id) and not closing
     if not mechanics and not closing and not story.has_world(peek):
         return None
     pack = packs.load_pack(pack_id) if pack_id else None
@@ -149,9 +149,11 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         if closed:
             return {"refusal": closed}
         cards = db.list_cards(conn, adventure_id)
+        world_live = mechanics and life.world_on(loaded)
         payload, before, cards_before, time_info = _resolve_turn(
             conn, adventure_id, loaded, pack, pack_id, classified, plans, user, key, name,
-            stats_raw, sheet, cards, recent, mechanics, life_on, settings,
+            stats_raw, sheet, cards, recent, mechanics, world_live, settings,
+            adventure=fresh, scene_text=recent + "\n" + text,
         )
         if payload.get("refusal"):
             return {"refusal": payload["refusal"]}
@@ -163,6 +165,7 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
                     payload["notes"].append(note)
             if player_action.get("type") == "do":
                 learning.mark(loaded, actor, key, payload.get("outcome"), text, classified.get("skill") or "")
+        verdicts = payload.pop("_verdicts", [])
         for card_id, status in payload.pop("_card_status", {}).items():
             card = db.get_card(conn, adventure_id, card_id)
             if not card:
@@ -174,13 +177,11 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
             db.update_card(conn, adventure_id, card_id, {
                 "sheet": json.dumps(sheet_now, ensure_ascii=False),
             })
-        if time_info and time_info.get("crossed_midnight"):
-            from app import jobs
-            jobs.enqueue_day_tick(conn, adventure_id, reason="clock")
         payload["turn"] = int(loaded.get("turn") or 0)
         try:  # os efeitos só descrevem o turno: um estado estranho não pode derrubá-lo
             payload["outcome"] = effects.decorate_outcome(payload.get("outcome"))
-            payload["effects"] = effects.compute(before, loaded, key, loaded)
+            payload["effects"] = effects.merge(effects.compute(before, loaded, key, loaded),
+                                               effects.from_verdicts(verdicts))
         except Exception:
             log.warning("efeitos do turno falharam", exc_info=True)
             payload["effects"] = []
@@ -195,17 +196,48 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
     return {"resolution": payload}
 
 
+_BODY = ("needs", "deprivation", "nature", "dead")
+
+
+def _full_actor(loaded: dict, pack, user: str, name: str, stats_raw) -> dict:
+    """`rules.ensure_actor`, trocando o actor mínimo (só corpo, sem regras) por um completo."""
+    key = state.actor_key(user)
+    old = (loaded.get("actors") or {}).get(key)
+    if pack and isinstance(old, dict) and "abilities" not in old:
+        del loaded["actors"][key]
+        actor = rules.ensure_actor(loaded, pack, user, name, stats_raw)
+        actor.update({field: old[field] for field in _BODY if field in old})
+        return actor
+    return rules.ensure_actor(loaded, pack, user, name, stats_raw)
+
+
 def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, classified: dict,
                   plans, user: str, key: str, name: str, stats_raw, sheet: dict, cards: list,
-                  recent: str, mechanics: bool, life_on: bool, settings: dict):
-    """Tudo que muda o estado num turno. Sem chamada ao modelo."""
+                  recent: str, mechanics: bool, life_on: bool, settings: dict, *,
+                  adventure: dict | None = None, scene_text: str = ""):
+    """Tudo que muda o estado num turno. Sem chamada ao modelo.
+
+    `life_on`: a vida do mundo está ligada (`life.world_on`); o corpo do jogador e os
+    NPCs andam com o tempo do turno, e a morte passa pela natureza do personagem.
+    """
     sim_rng.ensure(loaded)
     before = state.snapshot(loaded)
     loaded["turn"] = int(loaded.get("turn") or 0) + 1
-    actor = rules.ensure_actor(loaded, pack, user, name, stats_raw) if mechanics else {}
+    actor = _full_actor(loaded, pack, user, name, stats_raw) if mechanics else {}
     if actor:
         progress.seed_from_sheet(loaded, actor, pack, sheet)
-    penalty = life.penalty(actor, pack) if life_on and mechanics else 0
+    world_live = bool(life_on and mechanics and actor)
+    scene = None
+    if actor:
+        # A natureza (imortal, pena de fênix) vale para a queda mesmo sem o relógio do mundo.
+        if world_live:
+            life.migrate(loaded)
+        scene = life.scene_of(conn, adventure or {"id": adventure_id, "sim_state": loaded}, loaded, cards,
+                              user=user, text=scene_text or recent, actor=actor)
+        actor["nature"] = scene["nature"]
+    nat = scene["nature"] if scene else None
+    verdicts: list[dict] = []
+    penalty = life.penalty(actor, pack) if world_live else 0
     rng = sim_rng.gameplay_rng(loaded)
     pre_notes: list[str] = []
     if pack and mechanics:
@@ -224,7 +256,13 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
     pre_notes.extend(resolution.notes)
     if actor:
         gear.tick(loaded, actor)
-        pre_notes.extend(ending.on_down(loaded, actor, was_down))
+        if actor.get("down") and not was_down:
+            # Caiu a 0 PV: a natureza decide antes do mundo; o item gasto sai da ficha também.
+            verdict = life.settle_player_death(conn, adventure_id, loaded, actor,
+                                               scene["card"] if scene else None, nat, "queda")
+            verdicts.append(verdict)
+            pre_notes.extend(verdict["notes"])
+            nat = actor.get("nature") or nat
     extra: list[str] = []
     outcome = None
     if resolution.outcome:
@@ -241,13 +279,26 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
             pre_notes.extend(progress.gain(loaded, actor, pack, char_xp, resolution))
     pre_notes.extend(society.on_kills(loaded, before))
     time_info = None
-    if life_on and mechanics:
+    if world_live:
         for hit in triggers.refresh(conn, adventure_id, loaded, user=user or "", cards=cards):
             pre_notes.extend(hit.get("notes") or [])
-        time_info = life.advance(
-            loaded, int(classified.get("minutes") or 30), classified.get("activity") or "other",
-            key, cards, rng, settings["npc_colocation_chance"],
+        activity = life.feasible(loaded, classified.get("activity") or "other", actor, scene)
+        jumped = life.advance(
+            loaded, int(classified.get("minutes") or 30), activity, key, cards, rng,
+            settings["npc_colocation_chance"], locations=scene["locations"], pinned=scene["pinned"],
+            player_nature=nat,
         )
+        life.pin_to_scene(loaded, scene["pinned"], scene["place"], jumped["now"])
+        cards[:] = life.write_out(conn, adventure_id, jumped, cards=cards, state=loaded)
+        if jumped["lethal"] and not actor.get("dead"):
+            verdict = life.settle_player_death(conn, adventure_id, loaded, actor, scene["card"], nat,
+                                               jumped["lethal"])
+            verdicts.append(verdict)
+            pre_notes.extend(verdict["notes"])
+        if jumped["warnings"]:
+            extra.append("[Corpo do jogador] " + " ".join(jumped["warnings"]))
+        time_info = {field: jumped[field] for field in (
+            "minutes", "from", "to", "day", "crossed_midnight", "reactions", "warnings")}
     world_lines, notes = triggers.advance_world(conn, adventure_id, loaded, user=user or "", cards=cards)
     extra.extend(world_lines)
     notes.extend(progress.on_quests(loaded, before, pack))
@@ -266,6 +317,7 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
         "time": time_info,
         "block": block,
         "_card_status": dict(resolution.card_status),
+        "_verdicts": verdicts,
     }
     return payload, before, {}, time_info
 

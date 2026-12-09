@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends
@@ -17,11 +18,12 @@ from app.schemas import (
     QuestTriggerCreate,
 )
 from app.sim import (
-    dice, ending, gear, intent, life, packs, progress, quests, rng as sim_rng, rules, runtime, society,
-    state, story, traits, triggers, world,
+    clock as sim_clock, dice, ending, environment, gear, intent, life, nature, news, packs, progress, quests,
+    rng as sim_rng, rules, runtime, society, state, story, survival, traits, triggers, world,
 )
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 class PackBody(BaseModel):
@@ -122,6 +124,85 @@ def _legacy_inventory(ui_state: dict) -> list | None:
     return None
 
 
+def _world_on(sim: dict) -> bool:
+    """Vida do mundo ligada: o relógio já nasceu e o mundo não a desligou.
+
+    `life.enabled` (o Modo Vida antigo) não decide mais nada; ele só vale para
+    a aventura que ainda não passou pela migração (sem `world_on`).
+    """
+    life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
+    if not life_state:
+        return False
+    section = world.section(sim, "life")
+    if isinstance(section, dict) and section.get("enabled") is False:
+        return False
+    flag = life_state.get("world_on")
+    return flag is True or (flag is None and life_state.get("enabled") is True)
+
+
+def _number(value, default: float = 0.0) -> float:
+    if isinstance(value, bool):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _weather(sim: dict) -> tuple[str | None, str]:
+    weather = environment.weather_at(sim)
+    return weather, environment.WEATHER_LABEL.get(weather, "") if weather else ""
+
+
+# Acontecimentos por NPC na aba NPCs.
+_NPC_EVENTS = 3
+
+
+def _npc_events(life_state: dict) -> dict[str, list[str]]:
+    """Textos dos últimos acontecimentos de cada NPC, do mais novo ao mais velho."""
+    out: dict[str, list[str]] = {}
+    rows = life_state.get("events") if isinstance(life_state.get("events"), list) else []
+    for event in reversed(rows):
+        if not isinstance(event, dict):
+            continue
+        text = str(event.get("prose") or "").strip() or str(event.get("text") or "").strip()
+        actors = event.get("actors") if isinstance(event.get("actors"), list) else []
+        if not text:
+            continue
+        for card_id in dict.fromkeys(a for a in actors if isinstance(a, str)):
+            bucket = out.setdefault(card_id, [])
+            if len(bucket) < _NPC_EVENTS:
+                bucket.append(text)
+    return out
+
+
+def _npc_desires(npc: dict) -> list[dict]:
+    from app.sim import npc_sim
+    out = []
+    for wish in npc.get("desires") if isinstance(npc.get("desires"), list) else ():
+        if not isinstance(wish, dict) or not wish.get("kind"):
+            continue
+        kind = str(wish["kind"])
+        label = npc_sim.DESIRE_TEXT.get(kind, kind)
+        out.append({
+            "kind": kind,
+            "label": label[:1].upper() + label[1:],
+            "target_name": str(wish.get("target_name") or ""),
+            "progress": int(round(max(0.0, min(100.0, _number(wish.get("progress")))))),
+        })
+    return out[:3]
+
+
+def _npc_needs(raw) -> dict:
+    """As 7 necessidades, inteiras. O registro antigo não tem sede: nasce em 80, como na migração."""
+    from app.sim import npc_sim
+    raw = raw if isinstance(raw, dict) else {}
+    out = {key: int(round(_number(value))) for key, value in raw.items() if isinstance(key, str)}
+    for key in nature.NEED_KEYS:
+        out.setdefault(key, npc_sim.NEED_START)
+    return out
+
+
 def _clock_view(sim: dict, user: str, playback: dict | None = None) -> dict | None:
     life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
     if not life_state:
@@ -129,20 +210,29 @@ def _clock_view(sim: dict, user: str, playback: dict | None = None) -> dict | No
     day = max(1, int(life_state.get("day") or 1))
     minute = int(life_state.get("minute") or 0)
     week, season = life.weekday_season(day)
+    weather, weather_label = _weather(sim)
+    events_by_npc = _npc_events(life_state)
     npcs = []
     bucket = life_state.get("npcs") if isinstance(life_state.get("npcs"), dict) else {}
     for card_id, npc in bucket.items():
         if not isinstance(npc, dict):
             continue
-        needs = npc.get("needs") if isinstance(npc.get("needs"), dict) else {}
+        needs = _npc_needs(npc.get("needs"))
+        deprivation = npc.get("deprivation") if isinstance(npc.get("deprivation"), dict) else {}
+        place = npc.get("place") or ""
         npcs.append({
             "card_id": card_id,
             "name": npc.get("name") or "",
             "activity": npc.get("activity") or "",
-            "place": npc.get("place") or "",
+            "place": place,
+            # Registro novo: place é o id do card de local e o nome vem aqui.
+            "place_name": str((npc.get("place_name") if "place_name" in npc else place) or ""),
             "reason": npc.get("reason") or "",
             "agenda_next": npc.get("agenda_next") if isinstance(npc.get("agenda_next"), dict) else None,
             "needs": needs,
+            "deprivation": {key: _number(deprivation.get(key)) for key in survival.TRACKED},
+            "desires": _npc_desires(npc),
+            "events": events_by_npc.get(str(card_id), []),
             "mood": life.mood(needs),
         })
     relations = []
@@ -171,6 +261,10 @@ def _clock_view(sim: dict, user: str, playback: dict | None = None) -> dict | No
     playback = playback or {"running": False, "speed": 1}
     return {
         "enabled": bool(life_state.get("enabled")),
+        "world_on": _world_on(sim),
+        "weather": weather,
+        "weather_label": weather_label,
+        "news": news.known(life_state),
         "running": bool(playback.get("running")),
         "speed": int(playback.get("speed") or 1),
         "day": day,
@@ -274,9 +368,8 @@ def _mutate_actor(adventure_id: str, user: str, fn) -> dict:
         sim = state.load(adventure)
         pack_id = sim.get("pack") or ""
         pack = packs.load_pack(pack_id) if pack_id else None
-        life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
-        if not pack_id and not (life_state and life_state.get("enabled")):
-            raise GameError(409, "sim_off", "ligue um sistema de regras ou o Modo Vida")
+        if not pack_id and not _world_on(sim):
+            raise GameError(409, "sim_off", "ligue um sistema de regras")
         stats_raw, title = _sheet_stats(conn, adventure_id, user)
         actor = rules.ensure_actor(sim, pack, user, title, stats_raw)
         card = db.player_character(conn, adventure_id, user)
@@ -412,14 +505,60 @@ def get_sim(adventure_id: str, info: auth.AuthInfo = Depends(auth.require_auth))
         return _view(adventure, info.user, conn)
 
 
-def _hud_view(sim: dict, user: str) -> dict:
+def _player_nature(sim: dict, adventure: dict | None, card: dict | None, actor) -> dict:
+    """Natureza do personagem do jogador: `life_profile.nature` do card; sem
+    perfil ainda, as palavras-chave da ficha, o inventário e os efeitos."""
+    try:
+        if card:
+            sheet = npc_assets.parse_sheet(card.get("sheet") or "")
+            profile = sheet.get("life_profile")
+            if isinstance(profile, dict) and isinstance(profile.get("nature"), dict):
+                return nature.normalize(profile["nature"])
+            from app import npc_profile
+            items, effects, powers = npc_profile.gather_inputs(adventure or {"sim_state": sim}, card)
+            return nature.from_keywords({"entry": card.get("entry") or "", "sheet": sheet},
+                                        items, effects, powers)
+        inventory = actor.get("inventory") if isinstance(actor, dict) else None
+        return nature.from_keywords({}, items=inventory if isinstance(inventory, list) else [])
+    except Exception:
+        # A barra nunca cai por causa da natureza: fica a comum.
+        log.warning("hud: natureza do jogador ilegível", exc_info=True)
+        return nature.normalize(None)
+
+
+def _hud_clock(sim: dict) -> dict:
+    life_state = sim["life"]
+    day = max(1, int(_number(life_state.get("day"), 1)))
+    minute = int(_number(life_state.get("minute"))) % 1440
+    week, season = life.weekday_season(day)
+    weather, weather_label = _weather(sim)
+    return {"day": day, "clock": life.clock(minute), "hour": minute // 60, "weekday": week,
+            "season": season, "weather": weather, "weather_label": weather_label}
+
+
+def _hud_body(sim: dict, actor, nat: dict) -> dict:
+    """Necessidades fora do ok, avisos de privação e a natureza quando foge do comum."""
+    actor = actor if isinstance(actor, dict) else {}
+    needs = actor.get("needs") if isinstance(actor.get("needs"), dict) else {}
+    deprivation = actor.get("deprivation") if isinstance(actor.get("deprivation"), dict) else {}
+    cfg = survival.settings(sim)
+    return {
+        "stages": survival.stage_labels(needs, nat) if cfg["enabled"] else [],
+        "warnings": survival.warnings(needs, deprivation, cfg, nat),
+        "nature": nature.describe(nat),
+    }
+
+
+def _hud_view(sim: dict, user: str, *, adventure: dict | None = None, card: dict | None = None) -> dict:
     """Barra da cena: o estado persistente que o jogador vê a cada turno.
 
     Só dados públicos: missões visíveis ao jogador, inimigos engajados, grupo.
+    `card` é o personagem do jogador (natureza do corpo).
     """
     from app.sim import combat, effects, party as party_mod
     life_on = isinstance(sim.get("life"), dict) and bool(sim["life"].get("enabled"))
-    engine_on = bool(sim.get("pack") or life_on or story.has_world(sim))
+    world_on = _world_on(sim)
+    engine_on = bool(sim.get("pack") or life_on or world_on or story.has_world(sim))
     actor = (sim.get("actors") or {}).get(state.actor_key(user))
     actor_view = None
     if isinstance(actor, dict):
@@ -474,6 +613,8 @@ def _hud_view(sim: dict, user: str) -> dict:
         ],
         "ended": ({key: ended_row.get(key) for key in ("result", "name", "turn")}
                   if (ended_row := ending.ended(sim)) else None),
+        "clock": _hud_clock(sim) if world_on else None,
+        "body": _hud_body(sim, actor, _player_nature(sim, adventure, card, actor)) if world_on else None,
     }
 
 
@@ -481,7 +622,8 @@ def _hud_view(sim: dict, user: str) -> dict:
 def get_hud(adventure_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
         adventure = _visible_adventure(conn, adventure_id, info.user)
-    return _hud_view(state.load(adventure), info.user)
+        card = db.player_character(conn, adventure_id, info.user)
+    return _hud_view(state.load(adventure), info.user, adventure=adventure, card=card)
 
 
 @router.post("/{adventure_id}/sim/items/enrich")
@@ -547,25 +689,55 @@ def put_pack(adventure_id: str, body: PackBody,
 @router.put("/{adventure_id}/sim/life")
 def put_life(adventure_id: str, body: LifeBody,
              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Modo Vida antigo: só grava `enabled`, que não controla mais nada.
+
+    A vida do mundo vale para todos; quem a desliga é o mundo (`life.enabled`).
+    """
     from app import game_engine
-    wage = max(0, min(100000, int(body.wage_per_hour)))
     with game_engine.appending(adventure_id) as conn:
         adventure = _managed_adventure(conn, adventure_id, info.user)
         sim = state.load(adventure)
-        if body.enabled:
-            if not isinstance(sim.get("life"), dict):
-                life.enable(sim, wage)
-            else:
-                sim["life"]["enabled"] = True
-                sim["life"]["wage_per_hour"] = wage
-        else:
-            life.disable(sim)
-            runtime.set_playback(conn, adventure_id, False)
+        sim_clock.ensure(sim)["enabled"] = bool(body.enabled)
         db.set_sim_state(conn, adventure_id, sim)
         saved = db.get_adventure(conn, adventure_id) or adventure
         payload = _view(saved, info.user, conn)
     _publish(adventure_id)
     return payload
+
+
+@router.post("/{adventure_id}/sim/news/seen")
+def post_news_seen(adventure_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """O jogador viu as notícias e boatos: nenhuma fica marcada como nova.
+
+    Não avisa a mesa (`sim_changed`): a tela que chamou continua mostrando o
+    "novo" até a próxima leitura.
+    """
+    from app import game_engine
+    with game_engine.appending(adventure_id) as conn:
+        adventure = _visible_adventure(conn, adventure_id, info.user)
+        sim = state.load(adventure)
+        life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
+        if not life_state:
+            return {"news": []}
+        if any(not (isinstance(item, dict) and item.get("seen")) for item in life_state.get("known") or ()):
+            news.mark_seen(life_state)
+            db.set_sim_state(conn, adventure_id, sim)
+        return {"news": news.known(life_state)}
+
+
+def _live(conn, adventure: dict, sim: dict, user: str, minutes: int, activity: str,
+          cards: list[dict], rng, scene: dict) -> dict:
+    """Tempo dos botões como no turno: o que o mundo viveu vai para as fichas e a
+    privação letal passa pela natureza do jogador antes do mundo."""
+    key = state.actor_key(user)
+    jumped = life.advance(sim, minutes, activity, key, cards, rng, 0.25,
+                          locations=scene["locations"], player_nature=scene["nature"])
+    cards[:] = life.write_out(conn, adventure["id"], jumped, cards=cards, state=sim)
+    actor = (sim.get("actors") or {}).get(key)
+    if jumped["lethal"] and isinstance(actor, dict) and not actor.get("dead"):
+        life.settle_player_death(conn, adventure["id"], sim, actor, scene["card"],
+                                 actor.get("nature") or scene["nature"], jumped["lethal"])
+    return jumped
 
 
 @router.post("/{adventure_id}/sim/life/advance")
@@ -577,17 +749,17 @@ def post_advance(adventure_id: str, body: AdvanceBody,
     with game_engine.appending(adventure_id) as conn:
         adventure = _visible_adventure(conn, adventure_id, info.user)
         sim = state.load(adventure)
-        life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
-        if not life_state or not life_state.get("enabled"):
-            raise GameError(409, "life_disabled", "life mode is off")
+        if not _world_on(sim):
+            raise GameError(409, "life_disabled", "world life is off")
+        life_state = sim["life"]
         cards = db.list_cards(conn, adventure_id)
         stats_raw, title = _sheet_stats(conn, adventure_id, info.user)
-        rules.ensure_actor(sim, packs.load_pack(sim.get("pack") or ""), info.user, title, stats_raw)
+        actor = rules.ensure_actor(sim, packs.load_pack(sim.get("pack") or ""), info.user, title, stats_raw)
         rng = sim_rng.gameplay_rng(sim)
-        jumped = life.advance(
-            sim, body.minutes, body.activity, state.actor_key(info.user),
-            cards, rng, 0.25,
-        )
+        scene = life.scene_of(conn, adventure, sim, cards, user=info.user, text="", actor=actor)
+        # Comer e beber pelo botão também pedem comida ou água ao alcance.
+        activity = life.feasible(sim, body.activity, actor, scene)
+        jumped = _live(conn, adventure, sim, info.user, body.minutes, activity, cards, rng, scene)
         triggers.refresh(conn, adventure_id, sim, user=info.user, cards=cards)
         if jumped.get("crossed_midnight"):
             from app import jobs
@@ -607,9 +779,8 @@ def put_playback(adventure_id: str, body: PlaybackBody,
     with game_engine.appending(adventure_id) as conn:
         adventure = _managed_adventure(conn, adventure_id, info.user)
         sim = state.load(adventure)
-        life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
-        if not life_state or not life_state.get("enabled"):
-            raise GameError(409, "life_disabled", "life mode is off")
+        if not _world_on(sim):
+            raise GameError(409, "life_disabled", "world life is off")
         runtime.set_playback(conn, adventure_id, body.running, body.speed)
         saved = db.get_adventure(conn, adventure_id) or adventure
         payload = _view(saved, info.user, conn)
@@ -780,10 +951,9 @@ def post_action(adventure_id: str, body: ActionBody,
         adventure = _visible_adventure(conn, adventure_id, info.user)
         sim = state.load(adventure)
         pack_id = sim.get("pack") or ""
-        life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
-        life_on = bool(life_state and life_state.get("enabled"))
+        life_on = _world_on(sim)
         if not pack_id and not life_on:
-            raise GameError(409, "sim_off", "rules and life mode are off")
+            raise GameError(409, "sim_off", "rules and world life are off")
         pack = packs.load_pack(pack_id)
         if ending.ended(sim):
             raise GameError(409, "adventure_ended", "A aventura terminou. O dono pode reabri-la.")
@@ -794,19 +964,20 @@ def post_action(adventure_id: str, body: ActionBody,
         key = state.actor_key(info.user)
         penalty = life.penalty(actor, pack) if life_on else 0
         rng = sim_rng.gameplay_rng(sim)
+        scene = life.scene_of(conn, adventure, sim, cards, user=info.user, text="", actor=actor)
         was_down = bool(actor.get("down"))
         resolution = rules.resolve(sim, pack, raw, key, cards, penalty, rng)
         if resolution.refusal:
             raise GameError(409, "rules_refused", resolution.refusal)
-        ending.on_down(sim, actor, was_down)
+        if actor.get("down") and not was_down:
+            # Caiu a 0 PV: a natureza decide antes do mundo, como no turno.
+            life.settle_player_death(conn, adventure_id, sim, actor, scene["card"], scene["nature"], "queda")
         progress.on_quests(sim, quests_before, pack)
         triggers.refresh(conn, adventure_id, sim, user=info.user, cards=cards)
         time_info = None
         if life_on:
-            time_info = life.advance(
-                sim, int(raw.get("minutes") or 5), raw.get("activity") or "other",
-                key, cards, rng, 0.25,
-            )
+            time_info = _live(conn, adventure, sim, info.user, int(raw.get("minutes") or 5),
+                              raw.get("activity") or "other", cards, rng, scene)
             triggers.refresh(conn, adventure_id, sim, user=info.user, cards=cards)
             if time_info.get("crossed_midnight"):
                 from app import jobs

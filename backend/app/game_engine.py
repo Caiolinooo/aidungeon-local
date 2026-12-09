@@ -328,26 +328,10 @@ def _chronicle_with_retry(adventure_id: str, transport: Any, cancel: threading.E
     npc_chronicle.update_from_turn(adventure_id, transport)
 
 
-def _maybe_auto_tick(adventure_id: str) -> None:
-    from app import jobs
-    life = settings_store.load_file_settings().get("life") or {}
-    if not life.get("auto_tick", True):
-        return
-    every = int(life.get("tick_every_turns", 5) or 5)
-    with db.session() as conn:
-        adventure = db.get_adventure(conn, adventure_id) or {}
-        actions = db.list_actions(conn, adventure_id)
-        seq = max((int(action["seq"]) for action in actions), default=0)
-        last = int(adventure.get("life_tick_seq") or 0)
-        life_clock = ((adventure.get("sim_state") or {}).get("life") or {})
-        if every > 0 and seq - last >= every and not life_clock.get("enabled"):
-            jobs.enqueue_day_tick(conn, adventure_id, reason="auto")
-
-
 def _spawn_post_turn(adventure_id: str, transport: Any = None, user: str = "") -> None:
     """Fora dos testes, roda em background, depois do done e com o lock da
     aventura já solto: choices pré-geradas, o vetor da cena das memórias e,
-    em série, chronicle, consequências, XP, mente e tick, depois o summarizer.
+    em série, chronicle, consequências, XP e mente, depois o summarizer.
     Retry não chama esta função."""
     if os.environ.get("AIDUNGEON_CHRONICLE", "1") == "0":
         # Modo de teste determinístico: summarizer roda síncrono e chronicle fica desligado
@@ -373,7 +357,6 @@ def _spawn_post_turn(adventure_id: str, transport: Any = None, user: str = "") -
                     ("consequences", lambda: _evaluate_consequences(adventure_id, transport, stop)),
                     ("progression", lambda: _apply_progression(adventure_id, user)),
                     ("mind", lambda: npc_life.run_mind(adventure_id, transport, stop)),
-                    ("tick", lambda: _maybe_auto_tick(adventure_id)),
                 )
                 for label, step in steps:
                     if stop.is_set():
@@ -465,16 +448,20 @@ def _advance_committed_turn(conn: sqlite3.Connection, adventure_id: str,
 
 def _advance_world_clock(conn: sqlite3.Connection, adventure_id: str,
                          player_action: dict | None, narration: str, *,
-                         engine_advanced: bool | None = None) -> dict | None:
-    """Relógio e clima andam no mesmo commit da narração, então desfazer e
-    repetir continuam certos. Retry não chama. Falha não derruba o turno.
+                         engine_advanced: bool | None = None, user: str = "",
+                         resolution: dict | None = None) -> dict | None:
+    """Relógio, clima, corpo do jogador e vida dos NPCs andam no mesmo commit da
+    narração, então desfazer e repetir continuam certos. Retry não chama. Falha
+    não derruba o turno.
 
-    `engine_advanced`: o motor de regras já passou o tempo deste turno. None
-    deduz pelo Modo Vida; quem tem o payload de resolução passa o valor real.
+    `engine_advanced`: o motor de regras já passou o tempo deste turno (o payload
+    de resolução trouxe `time`). Aí só o salto da prosa ("na manhã seguinte") passa
+    aqui. None lê o mesmo de `resolution`.
     """
     try:
+        import copy
         from app import npc_feelings
-        from app.sim import clock, environment, state as sim_state
+        from app.sim import clock, environment, life as sim_life, state as sim_state
         adventure = db.get_adventure(conn, adventure_id)
         if not adventure:
             return None
@@ -482,8 +469,7 @@ def _advance_world_clock(conn: sqlite3.Connection, adventure_id: str,
         action = player_action or {}
         kind = action.get("type")
         if engine_advanced is None:
-            old = sim.get("life") if isinstance(sim.get("life"), dict) else {}
-            engine_advanced = bool(old.get("enabled")) and kind in ("do", "say")
+            engine_advanced = bool((resolution or {}).get("time"))
         if not isinstance(sim.get("life"), dict):
             # Relógio novo: a hora inicial sai das 3 actions antes da narração
             # nova (que já está gravada).
@@ -491,21 +477,111 @@ def _advance_world_clock(conn: sqlite3.Connection, adventure_id: str,
             if prior and prior[-1].get("type") == "continue" and prior[-1].get("text") == narration:
                 prior = prior[:-1]
             clock.ensure(sim, "\n".join(row.get("text") or "" for row in prior[-3:]))
-        info = clock.after_narration(sim, kind, action.get("text") or "", narration,
+        # O quanto o relógio anda neste turno, numa cópia: a vida anda o mesmo tanto.
+        probe = {"life": copy.deepcopy(sim["life"])}
+        info = clock.after_narration(probe, kind, action.get("text") or "", narration,
                                      engine_advanced=engine_advanced)
+        minutes = info["now"] - clock.now(sim)
+        lived = None
+        if minutes > 0 and sim_life.world_on(sim):
+            work = copy.deepcopy(sim)
+            conn.execute("SAVEPOINT world_life")
+            try:
+                lived = _live_world(conn, adventure, work, minutes, player_action, narration,
+                                    user, resolution)
+                conn.execute("RELEASE SAVEPOINT world_life")
+                sim = work
+            except Exception:
+                log.warning("vida do mundo não andou (adventure=%s)", adventure_id, exc_info=True)
+                conn.execute("ROLLBACK TO SAVEPOINT world_life")
+                conn.execute("RELEASE SAVEPOINT world_life")
+                lived = None
+        if lived is None:
+            clock.after_narration(sim, kind, action.get("text") or "", narration,
+                                  engine_advanced=engine_advanced)
         environment.note_prose_weather(sim, narration)
         db.set_sim_state(conn, adventure_id, sim)
         if player_action is not None:
             # Com motor, o desfazer junta antes/depois do turno com o estado
-            # atual: o relógio da narração entra no "depois" para voltar junto.
+            # atual: o que o gancho mudou entra no "depois" para voltar junto.
             from app.sim import engine as sim_engine
-            sim_engine.touch_after(conn, adventure_id, sim, ("life",))
-        if info.get("crossed_midnight"):
+            sim_engine.touch_after(conn, adventure_id, sim, ("life", "actors", "ended", "story_queue"))
+        engine_time = (resolution or {}).get("time") if isinstance((resolution or {}).get("time"), dict) else {}
+        if info.get("crossed_midnight") or engine_time.get("crossed_midnight"):
             npc_feelings.refresh_all(conn, adventure_id, info["now"])
+            if sim_life.world_on(sim):
+                from app import world_chronicle
+                world_chronicle.enqueue_if_due(conn, adventure_id, state=sim)
+        if sim_life.world_on(sim):
+            from app import npc_profile
+            npc_profile.enqueue_missing(conn, adventure_id)
         return info
     except Exception:
         log.warning("relógio do mundo não avançou (adventure=%s)", adventure_id, exc_info=True)
         return None
+
+
+def _live_world(conn: sqlite3.Connection, adventure: dict, sim: dict, minutes: int,
+                player_action: dict | None, narration: str, user: str,
+                resolution: dict | None) -> dict:
+    """Corpo do jogador e vida dos NPCs por `minutes`, gravando fichas, mortes e efeitos.
+
+    Sem IA: a atividade sai das palavras do jogador (ou da narração em segunda pessoa).
+    """
+    import copy
+    import random
+    from app.sim import clock, effects as sim_effects, environment, life as sim_life, news
+    from app.sim import state as sim_state
+    adventure_id = adventure["id"]
+    if player_action is None and not user:
+        # Continue não diz quem joga: o corpo que anda é o do dono.
+        user = adventure.get("owner") or ""
+    key = sim_state.actor_key(user)
+    sim_life.migrate(sim)
+    cards = db.list_cards(conn, adventure_id)
+    actors = sim.get("actors") if isinstance(sim.get("actors"), dict) else {}
+    actor = actors.get(key)
+    if not isinstance(actor, dict):
+        card = db.player_character(conn, adventure_id, user) if user else None
+        actor = sim_life.ensure_player(sim, key, (card or {}).get("title") or user)
+    before = copy.deepcopy(actor)
+    text = (player_action or {}).get("text") or ""
+    scene = sim_life.scene_of(conn, adventure, sim, cards, user=user, text=text + "\n" + narration,
+                              actor=actor)
+    activity = sim_life.feasible(sim, sim_life.activity_of(text, narration), actor, scene, narration)
+    seed = (sim.get("rng") or {}).get("seed") if isinstance(sim.get("rng"), dict) else None
+    seed = seed if seed is not None else adventure_id
+    rng = random.Random(f"{seed}:{clock.now(sim)}:life")
+    jumped = sim_life.advance(sim, minutes, activity, key, cards, rng, 0.25,
+                              locations=scene["locations"], pinned=scene["pinned"],
+                              player_nature=scene["nature"])
+    sim_life.pin_to_scene(sim, scene["pinned"], scene["place"], jumped["now"])
+    sim_life.write_out(conn, adventure_id, jumped, cards=cards, state=sim)
+    verdicts = []
+    if jumped["lethal"] and not actor.get("dead"):
+        verdicts.append(sim_life.settle_player_death(conn, adventure_id, sim, actor, scene["card"],
+                                                     scene["nature"], jumped["lethal"]))
+    place = scene["place"] or {}
+    place_id = str(place.get("id") or "")
+    npcs = sim["life"].get("npcs") if isinstance(sim["life"].get("npcs"), dict) else {}
+    present = set(scene["pinned"]) | {cid for cid, rec in npcs.items()
+                                      if place_id and isinstance(rec, dict) and rec.get("place") == place_id}
+    news.player_learns(sim["life"], place_id=place_id, present_ids=sorted(present),
+                       place_kind=environment.place_kind_of(place)[0] if place else "outro", seed=seed)
+    rows = sim_effects.merge(sim_effects.body(before, actor, sim), sim_effects.from_verdicts(verdicts))
+    if jumped["warnings"] and not (resolution or {}).get("time"):
+        # Sem motor de regras neste turno: o narrador sabe do corpo no turno seguinte.
+        from app.sim import story
+        story.queue(sim, "[Corpo do jogador] " + " ".join(jumped["warnings"]))
+    if rows and player_action is not None and player_action.get("id") is not None:
+        stored = db.get_action_rules(conn, int(player_action["id"])) or {}
+        kept = stored.get("resolution") if isinstance(stored.get("resolution"), dict) else {}
+        merged = {**kept, "effects": sim_effects.merge(kept.get("effects") or [], rows)}
+        db.merge_action_rules(conn, int(player_action["id"]), {"resolution": merged})
+        player_action["rules"] = {k: v for k, v in merged.items() if k != "block"}
+        if isinstance(resolution, dict):
+            resolution["effects"] = merged["effects"]
+    return jumped
 
 
 def _prepare_action_check(player_action: dict | None, raw_text: str,
@@ -1204,7 +1280,10 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
                 else:
                     action = append_action(conn, adventure_id, "continue", text)
                     canon.attach(conn, adventure_id, generation_id, action["id"])
-                    _advance_world_clock(conn, adventure_id, player_action, text)
+                    _advance_world_clock(
+                        conn, adventure_id, player_action, text,
+                        engine_advanced=bool((resolution or {}).get("time")),
+                        user=user, resolution=resolution)
                 if quality:
                     db.merge_action_rules(conn, action["id"], {"quality_flags": quality})
                     action["quality_flags"] = quality

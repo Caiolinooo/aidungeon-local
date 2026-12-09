@@ -216,6 +216,9 @@ export const api = {
     request(`/adventures/${id}/sim/life/step`, { method: 'POST', body: { minutes } }),
   simCatchup: (id, minutes = 1440) =>
     request(`/adventures/${id}/sim/life/catchup`, { method: 'POST', body: { minutes, key: 'manual' } }),
+  // O jogador viu "Notícias e boatos": nenhuma fica marcada como nova.
+  simNewsSeen: (id) =>
+    request(`/adventures/${id}/sim/news/seen`, { method: 'POST', body: {} }),
   simPutActor: (id, body) =>
     request(`/adventures/${id}/sim/actor`, { method: 'PUT', body }),
   simEnrichItems: (id) =>

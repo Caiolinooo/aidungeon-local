@@ -127,6 +127,33 @@ def test_tts_neutral_last_npc_does_not_inherit_another_npcs_joy(client):
     assert resp.headers["x-voice-emotion"] == "neutral"
 
 
+def test_tts_line_passes_the_game_minute_to_the_npc_emotion(client, monkeypatch):
+    from app import npc_bonds
+    from app.sim import state
+
+    adv = make_adventure(title="TTS com relógio")
+    with db.session() as conn:
+        db.insert_card(conn, adv["id"], title="Elara", type="character", sheet="{}")
+        sim = state.empty()
+        sim["life"] = {"world_on": True, "day": 2, "minute": 600}
+        db.set_sim_state(conn, adv["id"], sim)
+    seen: list = []
+
+    def fake(cards, text, *, now=None):
+        seen.append(now)
+        return {}
+
+    monkeypatch.setattr(npc_bonds, "emotions_for_cards", fake)
+    capture: list = []
+    override_transport(client, _transport(capture))
+    try:
+        resp = client.post("/api/tts", json={"text": "Elara waits.", "adventure_id": adv["id"]})
+    finally:
+        client.app.dependency_overrides.clear()
+    assert resp.status_code == 200
+    assert seen == [1440 + 600]
+
+
 def _transport(capture: list, *, reject_drama: bool = False,
                fail_auth_on_drama: bool = False) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:

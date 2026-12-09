@@ -94,8 +94,8 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
             raise GameError(404, "not_found", "adventure not found")
         sim = state.load(adventure)
         life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
-        if not life_state or not life_state.get("enabled"):
-            raise GameError(409, "life_disabled", "life mode is off")
+        if not life_state or not life.world_on(sim):
+            raise GameError(409, "life_disabled", "world life is off")
         playback = get_playback(conn, adventure_id)
         if require_running and not playback["running"]:
             return {"skipped": "paused", "replayed": False}
@@ -148,8 +148,8 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
             adventure = db.get_adventure(conn, adventure_id)
             sim = state.load(adventure)
             life_state = sim.get("life") if isinstance(sim.get("life"), dict) else None
-            if not life_state or not life_state.get("enabled"):
-                raise GameError(409, "life_disabled", "life mode is off")
+            if not life_state or not life.world_on(sim):
+                raise GameError(409, "life_disabled", "world life is off")
             day = max(1, int(life_state.get("day") or 1))
             minute = int(life_state.get("minute") or 0)
             claimed = conn.execute(
@@ -166,7 +166,15 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
             jumped = life.advance(
                 sim, selected_minutes, "other", actor_key, cards,
                 random.Random(int.from_bytes(digest[:8], "big")), 0.25,
+                locations=life.locations_of(cards),
             )
+            life.write_out(conn, adventure_id, jumped, cards=cards, state=sim)
+            actor = (sim.get("actors") or {}).get(actor_key)
+            if jumped["lethal"] and isinstance(actor, dict) and not actor.get("dead"):
+                # O relógio rodando sozinho também mata de sede; a natureza decide antes.
+                owner_card = db.player_character(conn, adventure_id, adventure.get("owner") or "")
+                life.settle_player_death(conn, adventure_id, sim, actor, owner_card,
+                                         actor.get("nature"), jumped["lethal"])
             triggers.refresh(
                 conn, adventure_id, sim, user=(adventure.get("owner") or ""), cards=cards,
             )
@@ -177,7 +185,7 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
                     "card_id": card_id,
                     "name": npc.get("name") or "NPC",
                     "activity": npc.get("activity") or "",
-                    "place": npc.get("place") or "",
+                    "place": npc.get("place_name") or npc.get("place") or "",
                     "reason": npc.get("reason") or "",
                     "agenda_next": npc.get("agenda_next") if isinstance(npc.get("agenda_next"), dict) else None,
                 }
@@ -185,7 +193,9 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
                 if isinstance(npc, dict)
             ]
             payload = {
-                **jumped,
+                **{field: jumped[field] for field in (
+                    "minutes", "from", "to", "day", "crossed_midnight", "reactions", "warnings")},
+                "events": len(jumped["events"]),
                 "tick_id": tick_id,
                 "minute": int(saved_life["minute"]),
                 "clock": life.clock(saved_life["minute"]),

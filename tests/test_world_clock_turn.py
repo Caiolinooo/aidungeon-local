@@ -136,12 +136,13 @@ def test_engine_advanced_turn_only_follows_prose(tmp_db):
     _set_sim(adv["id"], sim)
     action = {"type": "do", "text": "\n> You Espero no cais\n"}
     with db.session() as conn:
-        # Modo Vida ligado e ação: o motor já passou o tempo (deduzido).
-        info = game_engine._advance_world_clock(conn, adv["id"], action, "A maré sobe.")
+        # O payload do motor trouxe tempo: o turno já passou, só a prosa anda.
+        info = game_engine._advance_world_clock(conn, adv["id"], action, "A maré sobe.",
+                                                resolution={"time": {"minutes": 30}})
     assert info["jumped"] is False
     assert _sim(adv["id"])["life"]["minute"] == 600
     with db.session() as conn:
-        # Quem sabe o que o motor fez diz explicitamente.
+        # Sem tempo no payload (ou sem motor), o turno gasta os minutos dele.
         game_engine._advance_world_clock(conn, adv["id"], action, "A maré sobe.",
                                          engine_advanced=False)
     assert _sim(adv["id"])["life"]["minute"] == 660
@@ -173,3 +174,57 @@ def test_clock_failure_does_not_break_the_turn(tmp_db, monkeypatch):
     data = _turn(adv["id"], "do", "Espero no cais", "Ao anoitecer, o cais esvazia.")
     assert data["action"]["text"] == "Ao anoitecer, o cais esvazia."
     assert not _sim(adv["id"]).get("life")
+
+
+# --- mundo vivo (onda 3): o corpo do jogador anda com o gancho --------------------
+
+def _thirsty(sheet: dict, sede: int = 20) -> dict:
+    adv = _adventure(owner="hero")
+    sim = state.empty()
+    life.enable(sim, 5)  # já migrado: guarda a sede preparada
+    sim["life"]["minute"] = 600
+    sim["actors"]["hero"] = {"name": "Nara", "needs": {**{key: 80 for key in life.NEEDS}, "sede": sede},
+                             "deprivation": {"fome": 0, "sede": 0, "energia": 0}}
+    _set_sim(adv["id"], sim)
+    with db.session() as conn:
+        db.insert_card(conn, adv["id"], type="character", title="Nara", sheet=json.dumps(sheet),
+                       player_username="hero")
+        db.insert_card(conn, adv["id"], type="location", title="Deserto Vermelho",
+                       entry="Areia e pedra até o horizonte.", sheet=json.dumps({"place_kind": "ermo"}))
+    return adv
+
+
+def test_drinking_needs_something_to_drink(tmp_db):
+    full = _thirsty({"inventory": ["Cantil de água"]})
+    _turn(full["id"], "do", "Bebo água do cantil", "A areia brilha no Deserto Vermelho.", user="hero")
+    assert _sim(full["id"])["actors"]["hero"]["needs"]["sede"] > 80
+    empty = _thirsty({})
+    _turn(empty["id"], "do", "Bebo água do cantil", "A areia brilha no Deserto Vermelho.", user="hero")
+    assert _sim(empty["id"])["actors"]["hero"]["needs"]["sede"] < 20
+
+
+def test_body_effects_reach_the_turn_card_without_rules(tmp_db):
+    adv = _thirsty({}, sede=12)
+    data = _turn(adv["id"], "do", "Espero 12 horas", "O sol se arrasta.", user="hero")
+    labels = [row["label"] for row in data["player_action"]["rules"]["effects"]]
+    assert "Desidratando" in labels
+    with db.session() as conn:
+        said = [row for row in db.list_actions(conn, adv["id"]) if row["type"] == "do"][-1]
+    assert said["rules"]["effects"] == data["player_action"]["rules"]["effects"]
+
+
+def test_rules_pack_turn_moves_the_body_once(tmp_db):
+    adv = _adventure(owner="hero")
+    sim = state.empty()
+    sim["pack"] = "d20"
+    clock.ensure(sim)
+    sim["life"]["minute"] = 600
+    rules.ensure_actor(sim, packs.load_pack("d20"), "hero", "Aldric",
+                       {"str": 12, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10})
+    _set_sim(adv["id"], sim)
+    _turn(adv["id"], "say", "Olá, marinheiro", "O marinheiro acena.", user="hero")
+    got = _sim(adv["id"])
+    # say: 5 minutos do motor; o gancho não anda de novo.
+    assert got["life"]["minute"] == 605
+    assert got["actors"]["hero"]["needs"]["sede"] == 80  # migrado em 80, 5 min não chegam a 1 ponto
+    assert got["actors"]["hero"]["nature"]["death"] == "mortal"

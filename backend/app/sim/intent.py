@@ -16,14 +16,14 @@ log = logging.getLogger("aidungeon.sim.intent")
 INTENT_KINDS = ("attack", "skill", "save", "use_item", "equip", "buy", "sell", "take", "rest", "accept_quest", "deliver", "none")
 TOUGHNESS = ("weak", "normal", "tough", "boss")
 DIFFICULTY = ("trivial", "easy", "medium", "hard", "very_hard")
-ACTIVITIES = ("eat", "sleep", "rest", "wash", "social", "fun", "work", "bladder", "other")
+ACTIVITIES = ("eat", "drink", "feed", "sleep", "rest", "wash", "social", "fun", "work", "bladder", "other")
 SHOCKS = ("none", "minor", "major", "severe")
 _ABILITIES = ("str", "dex", "con", "int", "wis", "cha")
 _ADV = ("adv", "dis", "")
 
 _SYSTEM = """Classifique a ação do jogador em JSON estrito, sem markdown e sem texto fora do objeto.
 Chaves obrigatórias:
-{"kind":"attack|skill|save|use_item|equip|buy|sell|take|rest|accept_quest|deliver|none","ability":"str|dex|con|int|wis|cha|","skill":"","target":"","toughness":"weak|normal|tough|boss","hostile":false,"weapon":"","item":"","gold":0,"difficulty":"trivial|easy|medium|hard|very_hard","advantage":"adv|dis|","minutes":30,"activity":"eat|sleep|rest|wash|social|fun|work|bladder|other","shock":"none|minor|major|severe","heal":false,"power":"","creature":""}
+{"kind":"attack|skill|save|use_item|equip|buy|sell|take|rest|accept_quest|deliver|none","ability":"str|dex|con|int|wis|cha|","skill":"","target":"","toughness":"weak|normal|tough|boss","hostile":false,"weapon":"","item":"","gold":0,"difficulty":"trivial|easy|medium|hard|very_hard","advantage":"adv|dis|","minutes":30,"activity":"eat|drink|feed|sleep|rest|wash|social|fun|work|bladder|other","shock":"none|minor|major|severe","heal":false,"power":"","creature":""}
 Regras:
 - kind "none" para fala, exploração sem risco ou ação sem resultado incerto.
 - minutes é o tempo realista da ação, inteiro de 1 a 720.
@@ -33,6 +33,7 @@ Regras:
 - Em buy/sell, target é o nome do comerciante mencionado. Use deliver para entregar um item de missão e accept_quest para aceitar uma missão; target é o NPC destinatário.
 - gold é o preço plausível em moedas quando kind é buy; 0 nos outros casos.
 - shock só para horror cósmico ou trauma; nos outros casos "none".
+- activity "drink" é beber; "feed" só quando o personagem se alimenta do que a natureza dele pede (sangue, almas).
 - heal true só se a ação é claramente de curar.
 - advantage "adv" ou "dis" só se a própria ação descreve vantagem ou desvantagem; senão "".
 - ability é a habilidade d20 mais próxima (força, destreza, constituição, inteligência, sabedoria, carisma). Vazio se não couber. Se vier nomes_dos_atributos, o mundo chama a habilidade pelo nome dado; responda com a chave.

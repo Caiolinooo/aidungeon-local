@@ -81,3 +81,10 @@ def test_mode_can_turn_on_permadeath():
     assert ending.death_rules(sim)["permadeath"] is False
     world.set_mode(sim, "cabra-macho")
     assert ending.death_rules(sim)["permadeath"] is True
+
+
+def test_station_without_climate_reaches_the_world_state():
+    station = next(w for w in WORLDS if w["scenario"]["title"].startswith("Estação Hélio"))
+    sim = state.empty()
+    world.install(sim, station["world"])
+    assert world.section(sim, "climate") == "nenhum"

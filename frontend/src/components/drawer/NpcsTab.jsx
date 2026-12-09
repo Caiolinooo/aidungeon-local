@@ -10,6 +10,7 @@ import { useConfirm } from '../../confirm.jsx'
 import { CORE_STATS, roll4d6DropLowest } from '../../utils.js'
 import { formatDelta, targetLabel } from '../adjudicationView.js'
 import { bondGlance, lifeGlance, STANCE_LABEL } from './npcBondView.js'
+import { RELATION_LEAD, npcEvents, relationWords } from './worldLifeView.js'
 import { feelingsGlance } from '../sceneEnvView.js'
 
 const EMPTY_CARD = {
@@ -469,14 +470,26 @@ const FEELING_TONE = {
   leve: 'text-secondary',
 }
 
+// Cor da relação em palavras (worldLifeView.relationWords).
+const RELATION_TONE = {
+  ama: 'text-accent-gld',
+  confia: 'text-info',
+  teme: 'text-warn-200',
+  odeia: 'text-danger-300',
+  rival: 'text-danger-300',
+}
+
 // Vida do NPC no topo da caixa Estado: onde está e o que faz, o que sente,
-// o que quer (o desejo principal com barra) e a natureza quando foge do comum.
+// o que quer (o desejo principal com barra), a natureza quando foge do comum
+// e os últimos acontecimentos da simulação.
 function LifeGlance({ sheet, peers, lifeNpc }) {
   const names = {}
   for (const peer of peers || []) names[peer.id] = peer.title || 'NPC'
   const feelings = feelingsGlance(sheet, names)
   const living = lifeGlance(lifeNpc, sheet)
-  if (!living.now && feelings.length === 0 && living.desires.length === 0 && !living.nature) return null
+  const happened = npcEvents(lifeNpc)
+  if (!living.now && feelings.length === 0 && living.desires.length === 0 && !living.nature
+    && happened.length === 0) return null
   return (
     <div className="mb-1 space-y-0.5">
       {living.now && (
@@ -514,6 +527,16 @@ function LifeGlance({ sheet, peers, lifeNpc }) {
         </div>
       )}
       {living.nature && <p className="text-info">{living.nature}</p>}
+      {happened.length > 0 && (
+        <div>
+          <span className="text-muted">Aconteceu:</span>
+          <ul className="space-y-0.5 pl-3">
+            {happened.map((text, index) => (
+              <li key={`${index}-${text}`} className={index === 0 ? 'text-primary' : 'text-secondary'}>{text}</li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   )
 }
@@ -523,6 +546,7 @@ function BondGlance({ sheet, peers }) {
   const names = {}
   for (const peer of peers || []) names[peer.id] = peer.title || 'NPC'
   const glance = bondGlance(sheet, names)
+  const relations = relationWords(sheet, names)
   return (
     <div className="mt-2 min-w-0 break-words rounded-lg border border-subtle bg-elevated/40 p-2 text-xs text-secondary">
       <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Vínculo</p>
@@ -552,15 +576,13 @@ function BondGlance({ sheet, peers }) {
           ))}
         </ul>
       )}
-      {glance.relations.length > 0 && (
+      {relations.length > 0 && (
         <ul className="mt-1 space-y-0.5 border-t border-subtle/70 pt-1">
-          {glance.relations.map((relation) => (
+          {relations.map((relation) => (
             <li key={relation.id} className="text-[11px] leading-snug">
+              <span className={RELATION_TONE[relation.word] || 'text-secondary'}>{RELATION_LEAD[relation.word]}</span>{' '}
               <span className="font-medium text-primary">{relation.name}</span>
-              <span className="tabular-nums text-muted">
-                {' '}conf. {relation.trust ?? '—'} · medo {relation.fear ?? '—'} · afin. {relation.affinity ?? '—'}
-              </span>
-              {relation.reason ? <span> — {relation.reason}</span> : null}
+              {relation.reason ? <span className="text-muted"> — {relation.reason}</span> : null}
             </li>
           ))}
         </ul>

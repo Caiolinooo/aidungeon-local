@@ -156,3 +156,39 @@ def test_dead_and_missing_npcs_have_no_minds_or_reflections(tmp_db, monkeypatch)
 
 def test_boredom_label_is_portuguese():
     assert life.NEED_BANDS["diversao"][2] == "entediado"
+
+
+# --- mundo vivo (onda 3) ------------------------------------------------------
+
+def test_tick_follows_the_world_switch_not_the_old_mode(tmp_db):
+    from app.errors import GameError
+    from app.sim import clock
+    adventure = make_adventure(owner=TEST_AUTH_USER)
+    sim = state.empty()
+    clock.ensure(sim)  # relógio do mundo, Modo Vida antigo desligado
+    with db.session() as conn:
+        db.set_sim_state(conn, adventure["id"], sim)
+    result = runtime.run_tick(adventure["id"], 60, tick_id="world-on")
+    assert result["minutes"] == 60 and "events" in result
+    sim = _sim(adventure["id"])
+    sim["world"] = {"life": {"enabled": False}}
+    with db.session() as conn:
+        db.set_sim_state(conn, adventure["id"], sim)
+    with pytest.raises(GameError) as exc:
+        runtime.run_tick(adventure["id"], 60, tick_id="world-off")
+    assert exc.value.code == "life_disabled"
+
+
+def test_idle_ticks_can_kill_the_owner_of_thirst(tmp_db):
+    adventure = _life_adventure()
+    sim = _sim(adventure["id"])
+    sim["actors"][state.actor_key(TEST_AUTH_USER)] = {
+        "name": "Nara", "needs": {**{key: 80 for key in life.NEEDS}, "sede": 0},
+        "deprivation": {"fome": 0, "sede": 71, "energia": 0},
+    }
+    with db.session() as conn:
+        db.set_sim_state(conn, adventure["id"], sim)
+    runtime.run_tick(adventure["id"], 120, tick_id="sede")
+    sim = _sim(adventure["id"])
+    assert sim["ended"]["result"] == "lose"
+    assert sim["actors"][state.actor_key(TEST_AUTH_USER)]["dead"] is True

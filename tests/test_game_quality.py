@@ -80,7 +80,9 @@ def test_image_relevance_adds_labelled_background_only():
 
 def test_each_function_can_have_its_own_model(admin):
     listed = admin.get("/api/settings/llm/roles").json()
-    assert set(listed["groups"]) == {"story", "character", "state", "memory", "vision", "image_prompt"}
+    assert set(listed["groups"]) == {"story", "character", "state", "memory", "vision", "image_prompt",
+                                     "world"}
+    assert listed["groups"]["world"]["roles"] == ["life"]
     assert listed["groups"]["vision"]["roles"] == ["assets"]
     assert listed["groups"]["image_prompt"]["roles"] == ["image_prompt"]
     assert listed["groups"]["state"] == {

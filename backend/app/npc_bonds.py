@@ -823,9 +823,9 @@ def emotions_for_cards(cards: list[dict], text: str, *, now: int | None = None) 
     return resolved
 
 
-def npc_emotion_for_line(cards: list[dict], text: str) -> str | None:
-    """Emoção resolvida do NPC citado por último, inclusive neutral."""
-    emotions = emotions_for_cards(cards, text)
+def npc_emotion_for_line(cards: list[dict], text: str, *, now: int | None = None) -> str | None:
+    """Emoção resolvida do NPC citado por último, inclusive neutral. `now` como em `emotions_for_cards`."""
+    emotions = emotions_for_cards(cards, text, now=now)
     best_at = -1
     best: str | None = None
     npc_cards = [card for card in cards if not card.get("player_username")]

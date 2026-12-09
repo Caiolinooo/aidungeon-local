@@ -95,7 +95,8 @@ def build_facts(sim: dict, *, user: str = "", cards: list | None = None,
     places = []
     for card_id, npc in npcs.items():
         if isinstance(npc, dict):
-            places.append({"card_id": str(card_id), "place": npc.get("place") or ""})
+            # A vida dos NPCs grava o id do lugar em `place` e o nome em `place_name`.
+            places.append({"card_id": str(card_id), "place": npc.get("place_name") or npc.get("place") or ""})
     relations = life.get("relations") if isinstance(life.get("relations"), dict) else {}
     card_facts: dict[str, dict] = {}
     for card in cards or []:
@@ -185,6 +186,16 @@ def _card(facts: dict, ident: str) -> dict | None:
 def _relation_value(facts: dict, clause: dict):
     if clause.get("a") and clause.get("b"):
         left, right = clause["a"], clause["b"]
+        # As fichas mandam: média da afinidade dos lados que têm relação, de −100 a 100.
+        first, second = _card(facts, left), _card(facts, right)
+        if first and second:
+            values = []
+            for card, other in ((first, second), (second, first)):
+                rel = (card.get("relations") or {}).get(other["id"]) or {}
+                if isinstance(rel.get("affinity"), int):
+                    values.append(rel["affinity"])
+            if values:
+                return round(sum(values) / len(values) * 2 - 100)
         raw = facts.get("life_relations") or {}
         for key in (f"{left}|{right}", f"{right}|{left}"):
             if key in raw:

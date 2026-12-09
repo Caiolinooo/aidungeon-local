@@ -79,6 +79,8 @@ _TABLE_KEYS = (
     "trait_categories", "location_settings", "encounters", "death", "end_game",
     "premade_characters", "character_creation", "power_learning", "npc_types", "regions", "realms",
     "attribute_names", "shops", "image_loras",
+    # Mundo vivo: clima, corpo (sede e fome), vida dos NPCs e fartura de comida.
+    "climate", "survival", "life", "scarcity",
 )
 # Seções de personagem e viagem: (forma, normalizador de cada linha, limite).
 _LIST_SECTIONS = {
@@ -95,7 +97,9 @@ _LIST_SECTIONS = {
     "realms": ("realms", "normalize_realm", 20),
 }
 _DICT_SECTIONS = ("level_progression", "item_settings", "location_settings", "death", "end_game",
-                  "character_creation", "power_learning", "attribute_names")
+                  "character_creation", "power_learning", "attribute_names", "survival", "life")
+_CLIMATES = ("temperado", "tropical", "arido", "frio", "nenhum")
+_SCARCITY = ("fartura", "normal", "escassez", "fome")
 _CONTENT_KEYS = ("factions", "arcs", "events", "quests", "triggers", "flags")
 # Só na criação da aventura (routes/adventures._install_world): não viram tabela.
 _SETUP_KEYS = ("rules", "map", "mods")
@@ -515,6 +519,14 @@ def _check_sections(config: dict, clean: dict, errors: list[str]) -> None:
                 clean[key] = config[key]
             else:
                 errors.append(f"{key}: precisa ser objeto")
+    for key, allowed in (("climate", _CLIMATES), ("scarcity", _SCARCITY)):
+        if key not in config:
+            continue
+        value = config[key].strip().casefold() if isinstance(config[key], str) else None
+        if value in allowed:
+            clean[key] = value
+        else:
+            errors.append(f"{key}: use {', '.join(allowed)}")
     death = config.get("death")
     if isinstance(death, dict) and "permadeath" in death and not isinstance(death["permadeath"], bool):
         errors.append("death.permadeath: true ou false")

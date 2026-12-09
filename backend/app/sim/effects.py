@@ -19,6 +19,7 @@ KINDS = (
     "quest_started", "quest_progress", "quest_done", "quest_failed",
     "faction", "foe_engaged", "foe_defeated", "foe_fled", "foe_surrendered",
     "party_join", "party_leave", "location", "event_started", "arc_revealed",
+    "need", "revive", "immortal", "death",
 )
 _LIMIT = 24
 _PLAYER_STATUSES = ("available", "accepted", "completed", "failed")
@@ -284,6 +285,63 @@ def _ending(before: dict, after: dict) -> list:
                     now.get("name") or _END_NAMES[now["result"]])]
 
 
+_STAGE_RANK = {"ok": 0, "leve": 1, "forte": 2, "critico": 3}
+
+
+def body(old: dict, new: dict, config: dict | None = None) -> list:
+    """Corpo do jogador: necessidade que piorou para forte ou crítico, condição nova, morte."""
+    from app.sim import survival
+    old, new = _dict(old), _dict(new)
+    rows: list = []
+    if new.get("dead") and not old.get("dead"):
+        rows.append(_effect("death", "bad", "Morreu"))
+    needs_new = _dict(new.get("needs"))
+    if not needs_new:
+        return rows
+    nature = _dict(new.get("nature"))
+    settings = survival.settings(config) if isinstance(config, dict) else {}
+    was = {row["need"]: row["stage"] for row in survival.stage_labels(_dict(old.get("needs")), nature)}
+    for row in survival.stage_labels(needs_new, nature):
+        rank = _STAGE_RANK.get(row["stage"], 0)
+        if rank >= 2 and rank > _STAGE_RANK.get(was.get(row["need"], "ok"), 0):
+            # Em zero, o aviso com o tempo ("Você está desidratando: 1 dia sem beber").
+            warned = survival.warnings({row["need"]: needs_new.get(row["need"])}, new.get("deprivation"),
+                                       settings, nature) if row["need"] in survival.TRACKED else []
+            rows.append(_effect("need", "bad", row["label"], detail=warned[0] if warned else None))
+    had = {row["kind"] for row in survival.conditions(old.get("deprivation"), settings)}
+    for row in survival.conditions(new.get("deprivation"), settings):
+        if row["kind"] not in had:
+            rows.append(_effect("need", "bad", row["label"], detail=f"-{row['penalty']} nos testes"))
+    return rows
+
+
+def from_verdicts(verdicts) -> list:
+    """Vereditos de `ending.resolve_player_death`: escapou, voltou ou morreu."""
+    rows: list = []
+    for verdict in verdicts or ():
+        if not isinstance(verdict, dict):
+            continue
+        result = verdict.get("result")
+        if result == "survives":
+            rows.append(_effect("immortal", "info", "Não pode morrer", detail=verdict.get("reason") or ""))
+        elif result == "revives":
+            rows.append(_effect("revive", "info", "Voltou à vida", detail=verdict.get("used") or ""))
+        elif result == "dies" and verdict.get("permadeath"):
+            rows.append(_effect("death", "bad", "Morreu", detail=verdict.get("cause") or ""))
+    return [row for row in rows if row]
+
+
+def merge(rows: list, extra: list) -> list:
+    """Soma efeitos sem repetir (mesmo kind e rótulo)."""
+    seen = {(row.get("kind"), row.get("label")) for row in rows if isinstance(row, dict)}
+    out = list(rows)
+    for row in extra or ():
+        if isinstance(row, dict) and (row.get("kind"), row.get("label")) not in seen:
+            seen.add((row.get("kind"), row.get("label")))
+            out.append(row)
+    return out[:_LIMIT]
+
+
 def compute(before: dict | None, after: dict | None, actor_key: str,
             config: dict | None = None) -> list[dict]:
     """Lista pública do que o turno mudou. `config` dá nomes de estágios (o mundo)."""
@@ -295,6 +353,8 @@ def compute(before: dict | None, after: dict | None, actor_key: str,
     rows = _ending(before, after)
     if new_actor:
         rows += _actor_effects(old_actor, new_actor, currency(after))
+        if old_actor:
+            rows += body(old_actor, new_actor, config)
     rows += _quests(before, after)
     rows += _factions(before, after, config)
     rows += _foes(before, after)

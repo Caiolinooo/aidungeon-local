@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import logging
 import sqlite3
 import uuid
@@ -227,6 +228,19 @@ async def _retry_if_clone_missing(request: Request, cfg: dict, voice: str,
 
 
 # ----------------------------------------------------------------------- /tts
+def _game_now(adventure: dict) -> int | None:
+    """Minuto absoluto do jogo para o decaimento dos sentimentos. Só lê: o
+    relógio nasce numa cópia do estado."""
+    from app.sim import clock, state as sim_state
+    try:
+        sim = copy.deepcopy(sim_state.load(adventure))
+        clock.ensure(sim)
+        return clock.now(sim)
+    except Exception:
+        log.warning("tts: minuto do jogo ilegível", exc_info=True)
+        return None
+
+
 @router.post("/tts/plan")
 def post_tts_plan(body: TtsPlanRequest,
                   info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
@@ -238,10 +252,12 @@ def post_tts_plan(body: TtsPlanRequest,
     with db.session() as conn:
         narrator = settings_store.effective_voice_settings(conn)["narrator_voice"] or ""
         cards: list[dict] = []
+        now: int | None = None
         if adventure_id:
             adventure = db.get_adventure(conn, adventure_id)
             if adventure and db.can_access_adventure(conn, adventure, info.user):
                 cards = db.list_cards(conn, adventure_id)
+                now = _game_now(adventure)
 
         def usable(voice: str) -> bool:
             if not _known_voice(conn, voice):
@@ -253,7 +269,7 @@ def post_tts_plan(body: TtsPlanRequest,
                 conn, info.user, cloned, adventure_id, narrator)
 
         segments = voice_plan.plan(body.text, cards, usable)
-    emotions = npc_bonds.emotions_for_cards(cards, body.text) if cards else {}
+    emotions = npc_bonds.emotions_for_cards(cards, body.text, now=now) if cards else {}
     for segment in segments:
         card_id = segment.get("card_id")
         segment["emotion"] = emotions.get(str(card_id)) if card_id else None
@@ -289,9 +305,10 @@ async def _prepare_tts(request: Request, body: TtsRequest,
     npc_emotion = None
     if adventure_id:
         with db.session() as conn:
-            if db.get_adventure(conn, adventure_id):
+            adventure = db.get_adventure(conn, adventure_id)
+            if adventure:
                 cards = db.list_cards(conn, adventure_id)
-                npc_emotion = npc_bonds.npc_emotion_for_line(cards, text)
+                npc_emotion = npc_bonds.npc_emotion_for_line(cards, text, now=_game_now(adventure))
     emotion = voice_emotion.choose_emotion(
         text, npc_emotion=npc_emotion, hint=body.emotion,
         prefer_npc=npc_emotion is not None)

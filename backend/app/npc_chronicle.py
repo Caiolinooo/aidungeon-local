@@ -618,6 +618,10 @@ def apply_chronicle(conn, adventure_id: str, payload: dict, plot: str, *,
     created = updated = 0
 
     characters = [card for card in all_cards if card.get("type") == "character"]
+    # Personagem de jogador que a crônica marcar como morto passa pela natureza dele
+    # (`settle_player_deaths`), depois desta sessão.
+    alive_players = {str(card.get("id")): _status_of(card) for card in characters
+                     if card.get("player_username") and _status_of(card) != "dead"}
     items = payload.get("characters")
     party_moves: list[dict] = []
     if isinstance(items, list):
@@ -658,7 +662,59 @@ def apply_chronicle(conn, adventure_id: str, payload: dict, plot: str, *,
     result = {"created": created, "updated": updated, "bodies": body_count}
     if party_moves:
         result["party"] = party_moves
+    deaths = []
+    for card_id, previous in alive_players.items():
+        card = db.get_card(conn, adventure_id, card_id)
+        if card and _status_of(card) == "dead":
+            item = next((row for row in items or () if isinstance(row, dict)
+                         and _match_card([card], row) is not None), {})
+            cause = " ".join(str(part) for part in (item.get("summary"), *(_facts(item) if item else ()))
+                             if part).strip()
+            deaths.append({"card_id": card_id, "previous": previous, "cause": cause[:300]})
+    if deaths:
+        result["player_deaths"] = deaths
     return result
+
+
+def _status_of(card: dict) -> str:
+    return str(npc_assets.parse_sheet(card.get("sheet") or "").get("status") or "").strip().lower()
+
+
+def settle_player_deaths(adventure_id: str, deaths: list[dict], source_action_id) -> None:
+    """Morte narrada do personagem do jogador: a natureza decide (imortal escapa, a pena de
+    fênix traz de volta) e só a morte de verdade com `permadeath` encerra a aventura."""
+    from app import game_engine
+    from app.sim import engine as sim_engine
+    from app.sim import life as sim_life
+    from app.sim import state as sim_state
+    with game_engine.appending(adventure_id) as conn:
+        if source_action_id and db.get_action(conn, int(source_action_id)) is None:
+            return  # o turno foi desfeito
+        adventure = db.get_adventure(conn, adventure_id)
+        if not adventure:
+            return
+        sim = sim_state.load(adventure)
+        cards = db.list_cards(conn, adventure_id)
+        changed = False
+        for row in deaths:
+            card = db.get_card(conn, adventure_id, str(row.get("card_id") or ""))
+            user = (card or {}).get("player_username") or ""
+            if not user or _status_of(card) != "dead":
+                continue
+            key = sim_state.actor_key(user)
+            actor = (sim.get("actors") or {}).get(key)
+            if not isinstance(actor, dict):
+                actor = sim_life.ensure_player(sim, key, card.get("title") or user)
+            if actor.get("dead"):
+                continue
+            scene = sim_life.scene_of(conn, adventure, sim, cards, user=user, text="", actor=actor)
+            cause = "morte narrada" + (f": {row['cause']}" if row.get("cause") else "")
+            sim_life.settle_player_death(conn, adventure_id, sim, actor, card, scene["nature"], cause,
+                                         marked_dead=True)
+            changed = True
+        if changed:
+            db.set_sim_state(conn, adventure_id, sim)
+            sim_engine.touch_after(conn, adventure_id, sim, ("actors", "ended", "story_queue"))
 
 
 def _party_move(cards: list[dict], item: dict) -> dict | None:
@@ -868,6 +924,11 @@ def update_from_turn(adventure_id: str, transport: Any = None) -> dict:
             sim_party.apply_moves(adventure_id, result["party"], source_action_id)
         except Exception:
             log.warning("npc_chronicle: grupo não atualizado", exc_info=True)
+    if result.get("player_deaths"):
+        try:
+            settle_player_deaths(adventure_id, result["player_deaths"], source_action_id)
+        except Exception:
+            log.warning("npc_chronicle: morte do jogador não resolvida", exc_info=True)
     log.info("npc_chronicle: aventura %s → %s", adventure_id, result)
     return result
 

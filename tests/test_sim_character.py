@@ -248,10 +248,21 @@ def test_permadeath_ends_the_game_and_refuses_turns():
 
 def test_knockout_without_permadeath_queues_instructions():
     sim, _pack, _key = _actor()
+    # A morte é permanente por padrão; só o mundo que diz false tem a volta própria.
+    sim["world"] = {"death": {"permadeath": False}}
     actor = _hero(sim)
     actor["down"] = True
     assert ending.on_down(sim, actor, was_down=False) == []
     assert sim["story_queue"][0].startswith("[Queda]")
+    assert not ending.ended(sim)
+
+
+def test_knockout_in_a_world_that_says_nothing_is_permanent_death():
+    sim, _pack, _key = _actor()
+    actor = _hero(sim)
+    actor["down"] = True
+    assert ending.on_down(sim, actor, was_down=False) == ["Fim de jogo: Derrota."]
+    assert ending.ended(sim)["result"] == "lose"
 
 
 def test_trigger_effects_reach_the_actor_and_end_the_game():
