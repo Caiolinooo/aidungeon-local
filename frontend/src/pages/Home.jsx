@@ -7,6 +7,9 @@ import { clearToken } from '../auth.js'
 import { useToast } from '../components/Toast.jsx'
 import Modal from '../components/Modal.jsx'
 import GenerateAdventureModal from '../components/GenerateAdventureModal.jsx'
+import PublicationPlayModal from '../components/PublicationPlayModal.jsx'
+import { getPublication, listPublications } from '../api/publications.js'
+import { adventuresByRecent, canManage, fallbackArt, initialOf, worldsForHome } from './homeEntry.js'
 import ReaderPreferencesModal from '../components/ReaderPreferencesModal.jsx'
 import { fmtDate } from '../utils.js'
 import { useConfirm } from '../confirm.jsx'
@@ -24,10 +27,14 @@ import {
   RefreshCw,
   Users as UsersIcon,
   ShieldCheck,
+  Play,
+  Feather,
 } from 'lucide-react'
 
-// Tela 1 — Home (PLANO.md §4.5): grid "Suas aventuras" + "Nova aventura"
-// (escolher scenario existente ou em branco) + "Importar backup do AI Dungeon".
+// Tela 1 — Home: entrada do jogo. Primeiro a tarefa do jogador — continuar a
+// campanha mais recente ou escolher um mundo (personagem, modo e começo) —,
+// depois biblioteca/backups. Os dados vêm de /api/adventures, /api/scenarios e
+// /api/publications; nada é inventado para preencher os cards.
 
 // Slug seguro p/ nome de arquivo: "My Story!" → "my-story".
 function slugify(title) {
@@ -47,13 +54,21 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url)
 }
 
+const iconBtn =
+  'flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary transition hover:bg-elevated hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-pri'
+const focusRing =
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-pri'
+
 export default function Home() {
   const toast = useToast()
   const navigate = useNavigate()
   const [adventures, setAdventures] = useState(null)
   const [error, setError] = useState(null) // backend fora do ar / erro de API
+  const [scenarios, setScenarios] = useState(null)
+  const [publications, setPublications] = useState([])
+  const [worldsError, setWorldsError] = useState(null)
   const [params, setParams] = useSearchParams()
-  const scenarioId = params.get("scenario")
+  const scenarioId = params.get('scenario')
   const [showNew, setShowNew] = useState(false)
   const [showImport, setShowImport] = useState(false)
   const [showGenerate, setShowGenerate] = useState(false)
@@ -63,6 +78,10 @@ export default function Home() {
   const [deleting, setDeleting] = useState(null) // aventura alvo do Delete modal
   const [backingUp, setBackingUp] = useState(false)
   const [session, setSession] = useState(null)
+  const [worldTarget, setWorldTarget] = useState(null) // cenário local escolhido
+  const [pubTarget, setPubTarget] = useState(null) // publicação (detalhe com snapshot)
+  const [openingPub, setOpeningPub] = useState(null)
+  const [startingBlank, setStartingBlank] = useState(false)
 
   // Atualiza/remove uma aventura na lista local após PATCH/DELETE.
   const patchLocal = (updated) =>
@@ -91,234 +110,604 @@ export default function Home() {
     }
   }, [])
 
+  const loadWorlds = useCallback(async () => {
+    setWorldsError(null)
+    const [scenarioRes, pubRes] = await Promise.allSettled([api.listScenarios(), listPublications({ limit: 200 })])
+    if (scenarioRes.status === 'fulfilled') setScenarios(scenarioRes.value || [])
+    else {
+      setWorldsError(scenarioRes.reason)
+      setScenarios([])
+    }
+    // Catálogo fora do ar não esconde a biblioteca local.
+    setPublications(pubRes.status === 'fulfilled' ? pubRes.value || [] : [])
+  }, [])
+
   useEffect(() => {
     load()
+    loadWorlds()
     api.checkAuth().then(setSession).catch(() => setSession(null))
-  }, [load])
+  }, [load, loadWorlds])
+
+  // ?scenario=<id> (vindo do estúdio Voyage, por exemplo) abre direto o começo daquele mundo.
+  useEffect(() => {
+    if (!scenarioId || scenarios === null) return
+    const found = scenarios.find((s) => s.id === scenarioId)
+    if (found) setWorldTarget(found)
+    else toast('Cenário indisponível nesta biblioteca.')
+    setParams((prev) => { prev.delete('scenario'); return prev }, { replace: true })
+  }, [scenarioId, scenarios, setParams, toast])
 
   const logout = () => {
     clearToken()
     navigate('/login', { replace: true })
   }
 
-  return (
-    <div className="mx-auto flex h-full max-w-6xl flex-col overflow-y-auto px-4 py-8 bg-canvas text-primary">
-      <header className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-center sm:justify-between">
+  const openWorld = async (world) => {
+    if (world.kind === 'scenario') {
+      setWorldTarget(world.scenario)
+      return
+    }
+    setOpeningPub(world.id)
+    try {
+      setPubTarget(await getPublication(world.id))
+    } catch (e) {
+      toast(e.message)
+    } finally {
+      setOpeningPub(null)
+    }
+  }
+
+  const startBlank = async () => {
+    setStartingBlank(true)
+    try {
+      const adv = await api.createAdventure({})
+      navigate(`/play/${adv.id}`)
+    } catch (e) {
+      toast(e.message)
+      setStartingBlank(false)
+    }
+  }
+
+  const ordered = adventures ? adventuresByRecent(adventures) : null
+  const featured = ordered?.[0] || null
+  const others = ordered ? ordered.slice(1) : []
+  const worlds = scenarios === null ? null : worldsForHome({ scenarios, publications, session })
+
+  const cardMenu = (a) => (
+    <AdventureMenu
+      adventure={a}
+      open={menuOpenId === a.id}
+      onToggle={() => setMenuOpenId(menuOpenId === a.id ? null : a.id)}
+      onClose={() => setMenuOpenId(null)}
+      onRename={() => setRenaming(a)}
+      onDelete={() => setDeleting(a)}
+      toast={toast}
+    />
+  )
+
+  const createTiles = (
+    <CreateTiles
+      onBlank={startBlank}
+      blankBusy={startingBlank}
+      onGenerate={() => setShowGenerate(true)}
+    />
+  )
+
+  const continueSection = featured ? (
+    <section aria-labelledby="home-continue" className="flex flex-col gap-4">
+      <div className="flex items-end justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-primary flex items-center gap-2">
-            AI Dungeon <span className="text-accent-pri">Local</span>
-          </h1>
-          <p className="mt-1 text-xs text-muted">Contos interativos no seu servidor — 100% privado, modelo local.</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent-pri">Retomar</p>
+          <h2 id="home-continue" className="font-prose text-2xl font-semibold text-primary sm:text-3xl">
+            Continue sua campanha
+          </h2>
         </div>
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 items-center">
-          <Link to="/catalog" className="flex h-10 shrink-0 items-center rounded-full border border-subtle bg-surface px-4 text-sm font-medium text-secondary hover:bg-elevated hover:text-primary">
-            Catálogo
-          </Link>
-          <button
-            onClick={() => setShowReaderModal(true)}
-            title="Tema e tipografia da leitura"
-            aria-label="Tema e tipografia da leitura"
-            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated transition"
-          >
-            <BookOpen className="w-4 h-4 text-accent-pri" />
-          </button>
-          <Link
-            to="/users"
-            title="Contas e senha"
-            aria-label="Contas e senha"
-            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated transition"
-          >
-            <UsersIcon className="w-4 h-4 text-secondary" />
-          </Link>
-          {session?.admin && (
-            <Link
-              to="/rulesets"
-              title="Rulesets de personagem"
-              aria-label="Rulesets de personagem"
-              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated transition"
-            >
-              <ShieldCheck className="w-4 h-4 text-secondary" />
-            </Link>
-          )}
-          <Link
-            to="/settings"
-            title="Configurações (modelo, imagem, voz, memória)"
-            aria-label="Configurações (modelo, imagem, voz, memória)"
-            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated transition"
-          >
-            <SettingsIcon className="w-4 h-4 text-secondary" />
-          </Link>
-          <button
-            onClick={() => setShowImport(true)}
-            title="Importar backup do AI Dungeon (.zip)"
-            aria-label="Importar backup do AI Dungeon"
-            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated transition"
-          >
-            <Upload className="w-4 h-4 text-muted" />
-          </button>
-          <button
-            onClick={backupAll}
-            disabled={backingUp}
-            title={backingUp ? 'Exportando…' : 'Baixar um .zip com todas as aventuras'}
-            aria-label="Baixar um .zip com todas as aventuras"
-            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated transition disabled:opacity-50"
-          >
-            <Download className="w-4 h-4 text-muted" />
-          </button>
-          <button
-            onClick={() => setShowGenerate(true)}
-            title="Descreva uma ideia e deixe a IA rascunhar o cenário"
-            className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-accent-pri/50 bg-elevated px-4 text-xs font-semibold text-accent-pri hover:bg-accent-pri/20 transition"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>Gerar com IA</span>
-          </button>
-          <button
-            onClick={() => setShowNew(true)}
-            className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-accent-pri px-4 text-xs font-semibold text-canvas hover:bg-accent-hov shadow transition"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Nova aventura</span>
-          </button>
-          <button
-            onClick={logout}
-            title="Sair e voltar para o login"
-            aria-label="Sair"
-            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-muted hover:text-danger-400 hover:bg-elevated transition"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+        <span className="hidden text-xs text-muted sm:inline">{ordered.length} {ordered.length === 1 ? 'aventura' : 'aventuras'}</span>
+        <a
+          href="#home-worlds"
+          onClick={(e) => {
+            e.preventDefault()
+            document.getElementById('home-worlds')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }}
+          className={`inline-flex min-h-11 shrink-0 items-center rounded-full border border-subtle bg-surface px-3 text-xs font-semibold text-accent-gld sm:hidden ${focusRing}`}
+        >
+          Novo mundo ↓
+        </a>
+      </div>
+
+      <FeaturedAdventure adventure={featured} session={session} menu={cardMenu(featured)} />
+
+      {others.length > 0 && (
+        <div>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Outras aventuras</h3>
+          <ul className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-3">
+            {others.map((a) => (
+              <li key={a.id} className="w-[78%] shrink-0 snap-start sm:w-auto">
+                <AdventureCard adventure={a} session={session} menu={cardMenu(a)} />
+              </li>
+            ))}
+          </ul>
         </div>
-      </header>
+      )}
+    </section>
+  ) : null
 
-      <ReaderPreferencesModal
-        isOpen={showReaderModal}
-        onClose={() => setShowReaderModal(false)}
-      />
+  const worldsSection = (
+    <section aria-labelledby="home-worlds" className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="max-w-2xl">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent-gld">Nova jornada</p>
+          <h2 id="home-worlds" className="scroll-mt-4 font-prose text-2xl font-semibold text-primary sm:text-3xl">
+            Escolha um mundo
+          </h2>
+          <p className="mt-1 text-sm text-secondary">
+            Escolha o mundo, monte seu personagem e o começo da história — depois é só jogar o primeiro turno.
+          </p>
+        </div>
+        <Link to="/catalog" className={`rounded-full text-sm font-medium text-accent-pri hover:underline ${focusRing}`}>
+          Ver catálogo completo →
+        </Link>
+      </div>
 
-
-      {error && (
-        <div className="mb-6 flex items-center justify-between rounded-lg border border-danger-900 bg-danger-950/60 px-4 py-3 text-sm text-danger-200">
-          <span>
-            {error.status === 0
-              ? 'Não foi possível falar com o servidor (http://127.0.0.1:8000). Ele está no ar?'
-              : error.message}
-          </span>
-          <button
-            onClick={load}
-            className="rounded-md border border-danger-800 px-3 py-1 text-xs font-semibold hover:bg-danger-900"
-          >
+      {worldsError && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-danger-900 bg-danger-950/60 px-4 py-3 text-sm text-danger-200">
+          <span>Não foi possível carregar os mundos: {worldsError.message}</span>
+          <button onClick={loadWorlds} className="rounded-md border border-danger-800 px-3 py-1 text-xs font-semibold hover:bg-danger-900">
             ↻ Tentar de novo
           </button>
         </div>
       )}
 
-      {adventures === null ? (
-        <p className="text-muted">Carregando…</p>
-      ) : adventures.length === 0 && !error ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-subtle p-16 text-center">
-          <p className="text-lg text-secondary">Nenhuma aventura ainda.</p>
-          <p className="max-w-md text-sm text-muted">
-            Comece uma aventura nova a partir de um cenário, ou importe o backup do
-            AI Dungeon (.zip) para continuar uma história exatamente de onde parou.
-          </p>
+      {worlds === null ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-64 animate-pulse rounded-2xl border border-subtle bg-surface" />
+          ))}
+          <span className="sr-only">Carregando mundos…</span>
+        </div>
+      ) : worlds.length === 0 && !worldsError ? (
+        <div className="flex flex-col gap-4 rounded-2xl border border-dashed border-subtle bg-surface/60 p-6 sm:p-8">
+          <div>
+            <p className="font-prose text-lg text-primary">Ainda não há mundos na sua biblioteca.</p>
+            <p className="mt-1 max-w-xl text-sm text-muted">
+              Crie um mundo do zero, peça para a IA rascunhar um a partir de uma ideia, ou comece uma
+              aventura em branco e defina a cena você mesmo.
+            </p>
+          </div>
+          {createTiles}
         </div>
       ) : (
-        <section>
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted">Suas aventuras</h2>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {adventures.map((a) => (
-              <Link
-                key={a.id}
-                to={`/play/${a.id}`}
-                className="group flex h-full flex-col rounded-2xl border border-subtle bg-elevated p-5 transition-all hover:-translate-y-0.5 hover:border-accent-pri/60 hover:shadow-lg hover:shadow-canvas/40"
-              >
-                <div className="mb-2 flex items-start justify-between gap-2">
-                  <h3 className="font-prose text-lg font-semibold leading-snug text-primary group-hover:text-accent-pri transition-colors">
-                    {a.title}
-                    {session?.admin && a.owner ? (
-                      <span className="ml-2 text-[10px] font-normal uppercase text-muted">{a.owner}</span>
-                    ) : null}
-                  </h3>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {a.source === 'import' && (
-                      <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] uppercase text-secondary">
-                        imported
-                      </span>
-                    )}
-                    <AdventureMenu
-                      adventure={a}
-                      open={menuOpenId === a.id}
-                      onToggle={() => setMenuOpenId(menuOpenId === a.id ? null : a.id)}
-                      onClose={() => setMenuOpenId(null)}
-                      onRename={() => setRenaming(a)}
-                      onDelete={() => setDeleting(a)}
-                      toast={toast}
-                    />
-                  </div>
-                </div>
-                {(a.shared_by || (a.turn_mode && session?.user && a.turn_user === session.user)) && (
-                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                    {a.shared_by ? (
-                      <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] text-secondary">
-                        👥 de {a.shared_by}
-                      </span>
-                    ) : null}
-                    {a.turn_mode && session?.user && a.turn_user === session.user ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-accent-pri/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent-pri">
-                        <span className="h-1.5 w-1.5 rounded-full bg-accent-pri" aria-hidden="true" />
-                        🎲 sua vez
-                      </span>
-                    ) : null}
-                  </div>
-                )}
-                <p className="mb-3 line-clamp-4 flex-1 whitespace-pre-wrap font-prose text-sm text-secondary">
-                  {a.last_excerpt || a.excerpt || a.description || '…'}
-                </p>
-                <div className="flex items-center justify-between text-xs text-muted">
-                  <span>{a.action_count ?? 0} actions</span>
-                  <span>{fmtDate(a.updated_at)}</span>
-                </div>
-              </Link>
+        <>
+          <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {worlds.map((w) => (
+              <li key={w.key}>
+                <WorldCard world={w} busy={openingPub === w.id} onPlay={() => openWorld(w)} />
+              </li>
             ))}
+          </ul>
+          <div>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Ou crie o seu</h3>
+            {createTiles}
+          </div>
+        </>
+      )}
+    </section>
+  )
+
+  return (
+    <div className="h-full overflow-y-auto bg-canvas text-primary">
+      <div className="mx-auto flex max-w-6xl flex-col gap-10 px-4 pb-12 pt-6 sm:pt-8">
+        <header className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight text-primary sm:text-3xl">
+              AI Dungeon <span className="text-accent-pri">Local</span>
+            </h1>
+            <p className="mt-0.5 hidden text-xs text-muted sm:block">Contos interativos no seu servidor — 100% privado, modelo local.</p>
+          </div>
+          <nav aria-label="Conta e preferências" className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              onClick={() => setShowReaderModal(true)}
+              title="Tema e tipografia da leitura"
+              aria-label="Tema e tipografia da leitura"
+              className={iconBtn}
+            >
+              <BookOpen className="h-4 w-4 text-accent-pri" />
+            </button>
+            <Link to="/users" title="Contas e senha" aria-label="Contas e senha" className={`${iconBtn} hidden sm:flex`}>
+              <UsersIcon className="h-4 w-4" />
+            </Link>
+            {session?.admin && (
+              <Link to="/rulesets" title="Rulesets de personagem" aria-label="Rulesets de personagem" className={`${iconBtn} hidden sm:flex`}>
+                <ShieldCheck className="h-4 w-4" />
+              </Link>
+            )}
+            <Link
+              to="/settings"
+              title="Configurações (modelo, imagem, voz, memória)"
+              aria-label="Configurações (modelo, imagem, voz, memória)"
+              className={iconBtn}
+            >
+              <SettingsIcon className="h-4 w-4" />
+            </Link>
+            <button onClick={logout} title="Sair e voltar para o login" aria-label="Sair" className={`${iconBtn} text-muted hover:text-danger-400`}>
+              <LogOut className="h-4 w-4" />
+            </button>
+          </nav>
+        </header>
+
+        <ReaderPreferencesModal isOpen={showReaderModal} onClose={() => setShowReaderModal(false)} />
+
+        {error && (
+          <div className="flex items-center justify-between rounded-lg border border-danger-900 bg-danger-950/60 px-4 py-3 text-sm text-danger-200">
+            <span>
+              {error.status === 0
+                ? 'Não foi possível falar com o servidor (http://127.0.0.1:8000). Ele está no ar?'
+                : error.message}
+            </span>
+            <button onClick={load} className="rounded-md border border-danger-800 px-3 py-1 text-xs font-semibold hover:bg-danger-900">
+              ↻ Tentar de novo
+            </button>
+          </div>
+        )}
+
+        {adventures === null ? (
+          <div className="h-56 animate-pulse rounded-3xl border border-subtle bg-surface" aria-busy="true">
+            <span className="sr-only">Carregando aventuras…</span>
+          </div>
+        ) : (
+          <>
+            {continueSection}
+            {worldsSection}
+          </>
+        )}
+
+        <section aria-labelledby="home-tools" className="border-t border-subtle pt-6">
+          <h2 id="home-tools" className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
+            Biblioteca e backups
+          </h2>
+          <div className="flex flex-wrap gap-2">
+            <ToolButton onClick={() => setShowNew(true)} icon={<Plus className="h-4 w-4" />}>
+              Nova aventura (lista completa)
+            </ToolButton>
+            <ToolButton onClick={() => setShowImport(true)} icon={<Upload className="h-4 w-4" />}>
+              Importar backup do AI Dungeon
+            </ToolButton>
+            <ToolButton
+              onClick={backupAll}
+              disabled={backingUp}
+              icon={<Download className="h-4 w-4" />}
+              title="Baixar um .zip com todas as aventuras"
+            >
+              {backingUp ? 'Exportando…' : 'Baixar backup (.zip)'}
+            </ToolButton>
+            <ToolLink to="/catalog" icon={<BookOpen className="h-4 w-4" />}>Catálogo</ToolLink>
+            <ToolLink to="/users" icon={<UsersIcon className="h-4 w-4" />} className="sm:hidden">Contas e senha</ToolLink>
+            {session?.admin && (
+              <ToolLink to="/rulesets" icon={<ShieldCheck className="h-4 w-4" />} className="sm:hidden">Rulesets</ToolLink>
+            )}
           </div>
         </section>
-      )}
+      </div>
 
-      {(showNew || scenarioId) && (
+      {showNew && (
         <NewAdventureModal
-          initialId={scenarioId}
-          onClose={() => {
-            setShowNew(false)
-            if (scenarioId) setParams(prev => { prev.delete('scenario'); return prev }, {replace: true})
-          }}
+          session={session}
+          onClose={() => setShowNew(false)}
           onDeleted={(id) => removeLocal(id)}
+          onScenariosChanged={loadWorlds}
         />
       )}
+      {worldTarget && <WorldStartModal scenario={worldTarget} onClose={() => setWorldTarget(null)} />}
+      {pubTarget && <PublicationPlayModal publication={pubTarget} onClose={() => setPubTarget(null)} />}
       {showImport && <ImportModal onClose={() => setShowImport(false)} onImported={load} />}
       {showGenerate && <GenerateAdventureModal onClose={() => setShowGenerate(false)} />}
       {renaming && (
-        <RenameModal
-          adventure={renaming}
-          onClose={() => setRenaming(null)}
-          onRenamed={patchLocal}
-        />
+        <RenameModal adventure={renaming} onClose={() => setRenaming(null)} onRenamed={patchLocal} />
       )}
       {deleting && (
-        <DeleteModal
-          adventure={deleting}
-          onClose={() => setDeleting(null)}
-          onDeleted={() => removeLocal(deleting.id)}
-        />
+        <DeleteModal adventure={deleting} onClose={() => setDeleting(null)} onDeleted={() => removeLocal(deleting.id)} />
       )}
     </div>
+  )
+}
+
+function ToolButton({ icon, children, className = '', ...props }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={`flex min-h-11 items-center gap-2 rounded-full border border-subtle bg-surface px-4 text-sm text-secondary transition hover:bg-elevated hover:text-primary disabled:opacity-50 ${focusRing} ${className}`}
+    >
+      <span className="text-muted">{icon}</span>
+      {children}
+    </button>
+  )
+}
+
+function ToolLink({ icon, children, className = '', ...props }) {
+  return (
+    <Link
+      {...props}
+      className={`flex min-h-11 items-center gap-2 rounded-full border border-subtle bg-surface px-4 text-sm text-secondary transition hover:bg-elevated hover:text-primary ${focusRing} ${className}`}
+    >
+      <span className="text-muted">{icon}</span>
+      {children}
+    </Link>
+  )
+}
+
+// Arte da capa: a imagem publicada, se houver e carregar; senão um gradiente
+// próprio derivado do título (sem imagem externa).
+function CoverArt({ src, seed, className = '' }) {
+  const [broken, setBroken] = useState(false)
+  return (
+    <div className={`relative overflow-hidden ${className}`} style={{ background: fallbackArt(seed) }} aria-hidden="true">
+      {src && !broken ? (
+        <img src={src} alt="" loading="lazy" onError={() => setBroken(true)} className="absolute inset-0 h-full w-full object-cover" />
+      ) : (
+        <span className="absolute inset-0 flex items-center justify-center font-prose text-6xl font-semibold text-white/25 select-none">
+          {initialOf(seed)}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function AdventureBadges({ adventure: a, session }) {
+  const myTurn = a.turn_mode && session?.user && a.turn_user === session.user
+  if (!a.shared_by && !myTurn && a.source !== 'import') return null
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {a.source === 'import' && (
+        <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] uppercase text-secondary">importada</span>
+      )}
+      {a.shared_by ? (
+        <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] text-secondary">👥 de {a.shared_by}</span>
+      ) : null}
+      {myTurn ? (
+        <span className="inline-flex items-center gap-1 rounded bg-accent-pri/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent-pri">
+          <span className="h-1.5 w-1.5 rounded-full bg-accent-pri" aria-hidden="true" />
+          🎲 sua vez
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+function FeaturedAdventure({ adventure: a, session, menu }) {
+  return (
+    <Link
+      to={`/play/${a.id}`}
+      className={`group relative grid overflow-hidden rounded-3xl border border-subtle bg-elevated shadow-lg shadow-canvas/40 transition hover:border-accent-pri/60 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] ${focusRing}`}
+    >
+      <CoverArt seed={a.title} className="h-20 sm:h-full sm:min-h-56" />
+      <div className="flex min-w-0 flex-col gap-3 p-5 sm:p-7">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Última jogada · {fmtDate(a.updated_at)}</p>
+            <h3 className="mt-1 font-prose text-2xl font-semibold leading-tight text-primary group-hover:text-accent-pri sm:text-3xl">
+              {a.title}
+              {session?.admin && a.owner ? (
+                <span className="ml-2 align-middle text-[10px] font-normal uppercase text-muted">{a.owner}</span>
+              ) : null}
+            </h3>
+          </div>
+          {menu}
+        </div>
+        <AdventureBadges adventure={a} session={session} />
+        <p className="line-clamp-4 whitespace-pre-wrap font-prose text-sm leading-relaxed text-secondary sm:text-base">
+          {a.last_excerpt || a.description || 'Nenhum turno ainda — a história começa quando você entrar.'}
+        </p>
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-1">
+          <span className="text-xs text-muted">{a.action_count ?? 0} ações</span>
+          <span className="inline-flex min-h-11 items-center gap-2 rounded-full bg-accent-pri px-5 text-sm font-semibold text-canvas shadow transition group-hover:bg-accent-hov">
+            <Play className="h-4 w-4" aria-hidden="true" />
+            Continuar
+          </span>
+        </div>
+      </div>
+    </Link>
+  )
+}
+
+function AdventureCard({ adventure: a, session, menu }) {
+  return (
+    <Link
+      to={`/play/${a.id}`}
+      className={`group flex h-full flex-col gap-2 rounded-2xl border border-subtle bg-elevated p-4 transition hover:-translate-y-0.5 hover:border-accent-pri/60 ${focusRing}`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <h4 className="font-prose text-base font-semibold leading-snug text-primary group-hover:text-accent-pri">
+          {a.title}
+          {session?.admin && a.owner ? (
+            <span className="ml-2 text-[10px] font-normal uppercase text-muted">{a.owner}</span>
+          ) : null}
+        </h4>
+        {menu}
+      </div>
+      <AdventureBadges adventure={a} session={session} />
+      <p className="line-clamp-3 flex-1 whitespace-pre-wrap font-prose text-sm text-secondary">
+        {a.last_excerpt || a.excerpt || a.description || 'Nenhum turno ainda.'}
+      </p>
+      <div className="flex items-center justify-between text-xs text-muted">
+        <span>{a.action_count ?? 0} ações</span>
+        <span>{fmtDate(a.updated_at)}</span>
+      </div>
+    </Link>
+  )
+}
+
+function WorldCard({ world: w, busy, onPlay }) {
+  const facts = [
+    w.starts ? `${w.starts} ${w.starts === 1 ? 'começo' : 'começos'}` : '',
+    w.premade ? `${w.premade} ${w.premade === 1 ? 'personagem pronto' : 'personagens prontos'}` : '',
+    w.modes ? `${w.modes} ${w.modes === 1 ? 'modo' : 'modos'}` : '',
+  ].filter(Boolean)
+  return (
+    <article className="group flex h-full flex-col overflow-hidden rounded-2xl border border-subtle bg-elevated transition hover:-translate-y-0.5 hover:border-accent-pri/60 hover:shadow-lg hover:shadow-canvas/40">
+      <button type="button" onClick={onPlay} disabled={busy} className={`flex flex-1 flex-col text-left disabled:opacity-60 ${focusRing}`}>
+        <div className="relative">
+          <CoverArt src={w.cover} seed={w.title} className="aspect-[16/9] w-full" />
+          <div className="absolute left-3 top-3 flex flex-wrap gap-1.5">
+            {w.hasWorld && (
+              <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+                Mundo jogável
+              </span>
+            )}
+            {w.kind === 'publication' && (
+              <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+                Publicado
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-1 flex-col gap-2 p-4">
+          <h3 className="font-prose text-lg font-semibold leading-snug text-primary group-hover:text-accent-pri">{w.title}</h3>
+          {w.description && <p className="line-clamp-3 text-sm text-secondary">{w.description}</p>}
+          {w.tags.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {w.tags.slice(0, 4).map((t) => (
+                <span key={t} className="rounded-full bg-surface px-2 py-0.5 text-[10px] text-secondary">{t}</span>
+              ))}
+            </div>
+          )}
+          <div className="mt-auto flex items-center justify-between gap-2 pt-2">
+            <span className="text-xs text-muted">
+              {w.kind === 'publication'
+                ? [w.owner && `por ${w.owner}`, w.likes ? `♥ ${w.likes}` : ''].filter(Boolean).join(' · ')
+                : facts.join(' · ')}
+            </span>
+            <span className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-accent-pri/50 px-3 text-xs font-semibold text-accent-pri transition group-hover:bg-accent-pri group-hover:text-canvas">
+              {busy ? 'Abrindo…' : 'Jogar'}
+            </span>
+          </div>
+        </div>
+      </button>
+      {w.canManage && (
+        <div className="flex justify-end border-t border-subtle px-3 py-1.5">
+          <Link
+            to={`/scenarios/${w.id}/edit`}
+            aria-label={`Editar o mundo “${w.title}”`}
+            className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs text-muted hover:bg-surface hover:text-primary ${focusRing}`}
+          >
+            <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Editar mundo
+          </Link>
+        </div>
+      )}
+    </article>
+  )
+}
+
+function CreateTiles({ onBlank, blankBusy, onGenerate }) {
+  const tile = `flex min-h-20 items-start gap-3 rounded-2xl border border-dashed border-subtle bg-surface/60 p-4 text-left transition hover:border-accent-pri/60 hover:bg-elevated ${focusRing}`
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <Link to="/scenarios/new" className={tile}>
+        <Plus className="mt-0.5 h-5 w-5 shrink-0 text-accent-pri" aria-hidden="true" />
+        <span>
+          <span className="block text-sm font-semibold text-primary">Criar um mundo</span>
+          <span className="block text-xs text-muted">Escreva cenário, começos e regras no editor.</span>
+        </span>
+      </Link>
+      <button type="button" onClick={onGenerate} className={tile}>
+        <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-accent-pri" aria-hidden="true" />
+        <span>
+          <span className="block text-sm font-semibold text-primary">Gerar com IA</span>
+          <span className="block text-xs text-muted">Descreva uma ideia e a IA rascunha o cenário.</span>
+        </span>
+      </button>
+      <button type="button" onClick={onBlank} disabled={blankBusy} className={`${tile} disabled:opacity-50`}>
+        <Feather className="mt-0.5 h-5 w-5 shrink-0 text-accent-pri" aria-hidden="true" />
+        <span>
+          <span className="block text-sm font-semibold text-primary">{blankBusy ? 'Criando…' : 'Aventura em branco'}</span>
+          <span className="block text-xs text-muted">Sem cenário — você define a cena no primeiro turno.</span>
+        </span>
+      </button>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Começar a partir de um mundo da biblioteca: personagem/modo (StartingCharacter)
+// + começo da história → POST /api/adventures → /play/:id.
+function WorldStartModal({ scenario, onClose }) {
+  const toast = useToast()
+  const navigate = useNavigate()
+  const starts = storyStartsFromScenario(scenario)
+  const [hero, setHero] = useState({})
+  const [startId, setStartId] = useState(starts[0]?.id || '')
+  const [creating, setCreating] = useState(false)
+
+  const start = async () => {
+    setCreating(true)
+    try {
+      const adv = await api.createAdventure({
+        scenario_id: scenario.id,
+        ...hero,
+        ...(startId ? { start_id: startId } : {}),
+      })
+      navigate(`/play/${adv.id}`)
+    } catch (e) {
+      toast(e.message)
+      setCreating(false)
+    }
+  }
+
+  return (
+    <Modal title={scenario.title} onClose={onClose}>
+      <div className="flex flex-col gap-4">
+        {scenario.description && <p className="whitespace-pre-wrap text-sm text-secondary">{scenario.description}</p>}
+        <StartingCharacter summary={scenario.world_summary} value={hero} onChange={setHero} />
+        {starts.length > 0 && (
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-2 text-sm font-semibold text-primary">Começo da história</legend>
+            {starts.map((item, i) => (
+              <label
+                key={item.id}
+                className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
+                  startId === item.id ? 'border-accent-pri bg-accent-950/20' : 'border-subtle'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="world-start"
+                  checked={startId === item.id}
+                  onChange={() => setStartId(item.id)}
+                  className="mt-1 accent-accent-600"
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-primary">
+                    {item.title}
+                    {i === 0 ? ' · padrão' : ''}
+                  </span>
+                  <span className="line-clamp-3 text-xs text-muted">{item.text}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+        <div className="flex justify-end gap-2">
+          <button onClick={onClose} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-surface">
+            Cancelar
+          </button>
+          <button
+            onClick={start}
+            disabled={creating}
+            className="rounded-lg bg-accent-pri px-5 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50"
+          >
+            {creating ? 'Criando…' : 'Começar aventura'}
+          </button>
+        </div>
+      </div>
+    </Modal>
   )
 }
 
 // ---------------------------------------------------------------------------
 // Modal "Nova aventura": escolher um scenario existente (GET /api/scenarios)
 // ou começar em branco → POST /api/adventures → navega p/ /play/:id.
-function NewAdventureModal({ onClose, onDeleted, initialId }) {
+function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenariosChanged }) {
   const toast = useToast()
   const navigate = useNavigate()
   const { ask, bar } = useConfirm()
@@ -404,6 +793,7 @@ function NewAdventureModal({ onClose, onDeleted, initialId }) {
     try {
       await api.deleteScenario(s.id)
       setScenarios((list) => list.filter((x) => x.id !== s.id))
+      onScenariosChanged?.()
       if (selected === s.id) {
         setSelected('blank')
         setStartId('')
@@ -499,7 +889,7 @@ function NewAdventureModal({ onClose, onDeleted, initialId }) {
                   </div>
                 )}
               </div>
-              <div className="flex shrink-0 gap-1">
+              {canManage(session, s.owner) && <div className="flex shrink-0 gap-1">
                 <button
                   type="button"
                   title="Editar cenário"
@@ -518,7 +908,7 @@ function NewAdventureModal({ onClose, onDeleted, initialId }) {
                 >
                   🗑
                 </button>
-              </div>
+              </div>}
             </label>
             {selected === s.id && <StartingCharacter summary={s.world_summary} value={hero} onChange={setHero} />}
             {selected === s.id && starts.length > 0 && (
