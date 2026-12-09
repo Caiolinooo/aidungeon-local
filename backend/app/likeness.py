@@ -49,7 +49,7 @@ CAST_REFERENCE_LIMIT = 4
 PORTRAIT_WAIT = "Aguarde os retratos dos personagens para montar a cena"
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
-_USER_AGENT = "AIDungeonLocal/0.9 (local adventure; likeness reference)"
+_USER_AGENT = "AIDungeonLocal/1.0 (character reference research; https://github.com/Caiolinooo/aidungeon-local)"
 
 _PT_MARK = re.compile(r"[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]")
 _EXPLICIT_STRIP = re.compile(
@@ -1405,8 +1405,10 @@ def save_upload(conn, card: dict, content: bytes, *, filename: str = "",
     previous = sheet.get("reference") if isinstance(sheet.get("reference"), dict) else {}
     images = []
     seen_paths: set[str] = set()
-    candidates = [previous.get("image_path")]
-    for item in previous.get("images") or []:
+    # A primeira foto enviada substitui a foto automática da biblioteca.
+    manual = previous if previous.get("source") != "catalog_reference" else {}
+    candidates = [manual.get("image_path")]
+    for item in manual.get("images") or []:
         candidates.append(item.get("image_path") if isinstance(item, dict) else item)
     for value in candidates:
         if value and value not in seen_paths:

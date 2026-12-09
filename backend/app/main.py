@@ -36,6 +36,7 @@ from app.routes import (actions, adventure_scripts, adventures, assistant, cards
                         memory, scenarios, scene as scene_routes, settings, ui_profile,
                         voice, runtimes)
 from app.routes import auth as auth_routes
+from app.routes import character_catalog as character_catalog_routes
 from app.routes import events as events_routes
 from app.routes import likeness as likeness_routes
 from app.routes import models as models_routes
@@ -143,14 +144,27 @@ app.include_router(auth_routes.router, prefix="/api", tags=["auth"])
 async def own_stories(request: Request, call_next):
     """História de outra pessoa responde 404, o mesmo de um id que não existe."""
     user = access.user_from_request(request)
-    if user and access.hidden_path(request.url.path, user):
+    if user and access.hidden_path(request.url.path, user, request.method):
         return JSONResponse(
             status_code=404,
             content={"error": {"code": "not_found", "message": "not found"}},
         )
-    return await call_next(request)
+    # Consultas periódicas de status/saúde continuam mesmo sem ninguém jogando.
+    interactive = user and request.url.path.startswith("/api/") and (
+        request.method in ("POST", "PUT", "PATCH", "DELETE")
+        or request.url.path in ("/api/adventures", "/api/scenarios", "/api/publications")
+    ) and not request.url.path.startswith("/api/runtime/register")
+    if not interactive:
+        return await call_next(request)
+    events.interactive_request(True)
+    try:
+        return await call_next(request)
+    finally:
+        events.interactive_request(False)
 
 _protected = [Depends(require_auth)]
+app.include_router(character_catalog_routes.router, prefix="/api", tags=["character-catalog"],
+                   dependencies=_protected)
 app.include_router(users_routes.router, prefix="/api", tags=["users"],
                    dependencies=_protected)
 app.include_router(scenarios.router, prefix="/api/scenarios", tags=["scenarios"],

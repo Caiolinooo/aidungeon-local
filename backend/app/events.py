@@ -141,6 +141,8 @@ class _Channel:
 _lock = threading.Lock()
 _draining = False
 _channels: dict[str, _Channel] = {}
+_interactive_requests = 0
+_last_interaction = float("-inf")
 _ids = itertools.count(int(time.time() * 1000))
 _pending_lock = threading.Lock()
 _pending: dict[int, tuple[sqlite3.Connection, list[dict]]] = {}
@@ -455,10 +457,26 @@ def subscribe(adventure_id: str, last_event_id: int | None = None, *,
 
 
 def _unsubscribe(subscription: Subscription) -> None:
+    global _last_interaction
     with _lock:
         channel = _channels.get(subscription.adventure_id)
-        if channel is not None:
+        if channel is not None and subscription in channel.subscribers:
             channel.subscribers.discard(subscription)
+            _last_interaction = time.monotonic()
+
+
+def interactive_request(starting: bool) -> None:
+    """Presença durante e depois de um pedido iniciado por uma pessoa."""
+    global _interactive_requests, _last_interaction
+    with _lock:
+        _interactive_requests += 1 if starting else -1
+        _last_interaction = time.monotonic()
+
+
+def player_present(grace_seconds: float) -> bool:
+    with _lock:
+        return bool(_interactive_requests or time.monotonic() - _last_interaction < grace_seconds
+                    or any(c.subscribers for c in _channels.values()))
 
 
 def forget(adventure_id: str) -> None:
@@ -489,9 +507,11 @@ def drain() -> None:
 
 def reset() -> None:
     """Testes: descarta canais e inscritos, nunca o log durável."""
-    global _draining
+    global _draining, _interactive_requests, _last_interaction
     _draining = False
     with _lock:
+        _interactive_requests = 0
+        _last_interaction = float("-inf")
         channels = list(_channels.values())
         _channels.clear()
     for channel in channels:

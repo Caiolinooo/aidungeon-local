@@ -2321,6 +2321,8 @@ def world_loras(conn, cfg: dict, adventure_id: str) -> list[dict]:
     if (cfg.get("provider") or "") != "comfyui":
         return []
     adventure = db.get_adventure(conn, adventure_id)
+    if adventure and adventure.get("source") == "character_studio":
+        return []
     wanted = world.loras(sim_state.load(adventure)) if adventure else []
     if not wanted:
         if adventure:

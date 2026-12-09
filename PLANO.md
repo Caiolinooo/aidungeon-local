@@ -190,6 +190,8 @@ CREATE TABLE memories(
 CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);
 ```
 
+O catálogo pessoal guarda cada identidade em um card de um estúdio privado por conta (`adventures.source = 'character_studio'`). A tabela `character_catalog_instances` vincula a identidade às suas participações. Cada escalação cria um NPC da aventura com IDs locais para os recursos de mídia. As lembranças ficam em `npc_memories` e só entram em outra história por importação explícita. [Migração do catálogo](backend/migrations/044_character_catalog.sql)
+
 ### 4.2 Montador de contexto (componente crítico)
 Ordem **exata** de montagem e orçamento de tokens (contexto 8192):
 

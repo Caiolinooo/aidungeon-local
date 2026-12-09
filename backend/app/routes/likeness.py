@@ -83,6 +83,13 @@ def put_reference(adventure_id: str, card_id: str,
         updated = likeness.save_upload(
             conn, current, content, filename=file.filename or "", mode=mode,
         )
+        from app import catalog_preparation
+        if catalog_preparation.is_studio(conn, adventure_id):
+            # A leitura da foto pelo modelo também obedece à fila ociosa.
+            if likeness.sheet_of(updated).get("catalog_auto_prepare") is True:
+                catalog_preparation.disable(conn, adventure_id, card_id)
+                catalog_preparation.enqueue(conn, adventure_id, card_id)
+            return db.attach_portrait(conn, db.get_card(conn, adventure_id, card_id))
         updated = likeness.apply_visual_card(
             conn, updated, content, llm_cfg=llm_cfg, transport=transport,
         )

@@ -73,7 +73,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from app import (db, events, game_engine, image_client, image_english, likeness, llm_client,
+from app import (catalog_preparation, db, events, game_engine, image_client, image_english, likeness, llm_client,
                     look_lock, npc_assets, outfit_lock, post_turn_state, settings_store,
                     turnaround)
 from app.errors import GameError
@@ -290,15 +290,19 @@ def enqueue(conn, type_: str, adventure_id: str, ref_id: str | None = None,
             payload: dict | None = None, priority: int = PRIORITY_BACKDROP,
             supersede_key: str | None = None, *, status: str = "pending") -> dict:
     """Job novo (C5). Fila e eventos saem no commit de quem chamou."""
+    studio = catalog_preparation.is_studio(conn, adventure_id)
+    if studio:
+        payload = {**(payload or {}), "idle_only": True}
+        priority = catalog_preparation.PRIORITY
     job = db.insert_job(conn, adventure_id=adventure_id, type=type_, ref_id=ref_id or "",
                         payload=payload, priority=priority,
                         supersede_key=supersede_key or "", status=status)
     superseded = db.supersede_jobs(conn, supersede_key, job["id"]) if supersede_key else []
     # Backdrop refreshes frequently reuse cache. They must not cancel an
     # automatic clip before that lookup; explicit turn actions preempt separately.
-    if type_ in _IMAGE_JOB_TYPES and type_ != "scene_backdrop":
+    if not studio and type_ in _IMAGE_JOB_TYPES and type_ != "scene_backdrop":
         _cancel_running_automatic_clips(conn)
-    elif type_ in ("scene_clip", "scene_backdrop"):
+    elif not studio and type_ in ("scene_clip", "scene_backdrop"):
         # O fundo e o clipe da cena são o que o jogador está vendo; um giro
         # 360° em andamento (até 9 min, três sementes) cede a GPU e volta para
         # a fila. Clipe automático de cena não é interrompido por fundo novo.
@@ -424,7 +428,8 @@ def auto_retry_hold(conn, type_: str, ref_id: str, *,
 def _portrait_request_state(conn, adventure_id: str, card: dict,
                             *, force_reference: bool = False) -> str:
     adventure = db.get_adventure(conn, adventure_id) or {}
-    img_cfg = image_client.effective_settings(conn)
+    img_cfg = (catalog_preparation.media_settings(conn, adventure_id) if adventure.get("source") == "character_studio"
+               else image_client.effective_settings(conn))
     anchor_id = "" if force_reference else str(
         card.get("portrait_anchor_id") or card.get("portrait_image_id") or "")
     anchor_row = db.get_image(conn, anchor_id) if anchor_id else None
@@ -483,7 +488,7 @@ def enqueue_portrait(conn, adventure_id: str, card_id: str,
         payload["replace"] = True
         payload["state_key"] = variant_key
         anchor = ""
-        if card:
+        if card and not force_reference:
             anchor = card.get("portrait_anchor_id") or card.get("portrait_image_id") or ""
         if anchor:
             payload["init_image_id"] = anchor
@@ -497,7 +502,8 @@ def enqueue_portrait(conn, adventure_id: str, card_id: str,
     if force_reference:
         payload["force_reference"] = True
     status = "preparing" if _portrait_needs_prompt(card, payload) else "pending"
-    if status == "preparing" and not image_client.effective_settings(conn).get("enabled"):
+    if status == "preparing" and (catalog_preparation.is_studio(conn, adventure_id)
+                                  or not image_client.effective_settings(conn).get("enabled")):
         status = "pending"
     job = enqueue(conn, "character_portrait", adventure_id, card_id, payload,
                   priority=priority, status=status)
@@ -853,7 +859,7 @@ def _cancel_running_automatic_clips(conn) -> list[dict]:
     preview.
     """
     rows = conn.execute(
-        "SELECT id FROM jobs WHERE status='running' AND ("
+        "SELECT id FROM jobs WHERE status='running' AND COALESCE(json_extract(payload,'$.idle_only'),0)=0 AND ("
         "type='turnaround_clip' OR (type='scene_clip'"
         " AND COALESCE(json_extract(payload, '$.automatic'), 0) = 1))",
     ).fetchall()
@@ -891,7 +897,8 @@ def _requeue_turnaround_clip(conn, job: dict) -> dict | None:
 def _cancel_running_turnaround_clips(conn) -> list[dict]:
     """Giro 360° running cede a GPU a qualquer ação nova e volta para a fila."""
     rows = conn.execute(
-        "SELECT id FROM jobs WHERE type='turnaround_clip' AND status='running'",
+        "SELECT id FROM jobs WHERE type='turnaround_clip' AND status='running'"
+        " AND COALESCE(json_extract(payload,'$.idle_only'),0)=0",
     ).fetchall()
     canceled = []
     for row in rows:
@@ -919,7 +926,8 @@ def interrupt_image(job: dict, transport: Any = None) -> bool:
     completed = False
     try:
         with db.session() as conn:
-            cfg = image_client.effective_settings(conn)
+            cfg = (_job_image_settings(conn, job) if job.get("payload", {}).get("idle_only")
+                   else image_client.effective_settings(conn))
         if job["type"] in ("scene_clip", "character_turnaround", "turnaround_clip"):
             image_client.interrupt_comfy(cfg, transport)
         else:
@@ -998,8 +1006,17 @@ def _interrupt_clip_if_stopped(job: dict, transport: Any) -> None:
 
 
 def _generation_progress(job: dict, transport: Any, *, watch_cancel: bool):
+    last_catalog_check = 0.0
     def progress(*_args, **_kwargs) -> None:
+        nonlocal last_catalog_check
         _write_heartbeat(job["id"])
+        if (job.get("payload") or {}).get("idle_only") and time.monotonic() - last_catalog_check > 1:
+            last_catalog_check = time.monotonic()
+            try:
+                catalog_preparation.require_idle(job)
+            except (catalog_preparation.PlayerActive, db.JobCanceled):
+                interrupt_image(job, transport)
+                raise
         if watch_cancel:
             _interrupt_clip_if_stopped(job, transport)
     return progress
@@ -1339,6 +1356,18 @@ def _clip_reference_look(look: str) -> str:
     return " ".join(kept)
 
 
+def _job_image_settings(conn, job):
+    if (job.get("payload") or {}).get("idle_only"):
+        return catalog_preparation.media_settings(conn, job["adventure_id"])
+    return image_client.effective_settings(conn, job["adventure_id"])
+
+
+def _job_llm_settings(conn, job):
+    if (job.get("payload") or {}).get("idle_only"):
+        return catalog_preparation.language_settings(conn)
+    return settings_store.effective_llm_settings(conn)
+
+
 def _execute_portrait(job: dict, transport: Any) -> dict:
     """Pinta um character_portrait preparado; traduz o prompt final antes do provider."""
     payload = job.get("payload") or {}
@@ -1360,8 +1389,8 @@ def _execute_portrait(job: dict, transport: Any) -> dict:
                                 "portrait is already assigned but the image row is missing")
             return {"image": db.image_ref(existing), "card_id": card["id"],
                     "prompt": card.get("portrait_prompt") or "", "kept": True}
-        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
-        llm_cfg = settings_store.effective_llm_settings(conn)
+        img_cfg = _job_image_settings(conn, job)
+        llm_cfg = _job_llm_settings(conn, job)
         if not img_cfg["enabled"]:
             raise GameError(503, "image_generation_disabled",
                             "Image generation is disabled in settings")
@@ -1549,6 +1578,8 @@ def _execute_portrait(job: dict, transport: Any) -> dict:
                 (current or {}).get("sheet") or "").get("portrait_state_key") or "")
             stale = bool(state_key and desired and desired != state_key)
             if not stale:
+                if force_reference and payload.get("idle_only"):
+                    conn.execute("UPDATE story_cards SET portrait_anchor_id='' WHERE id=?", (card["id"],))
                 db.set_card_portrait(conn, card["id"], image["id"],
                                      anchor_id=anchor_id or image["id"],
                                      job_id=job["id"])
@@ -1574,6 +1605,8 @@ def _set_portrait_state(conn, adventure_id: str, card_id: str, state_key: str,
         sheet["portrait_state_key"] = state_key
     if "portrait_job_id" in sheet or job_id:
         sheet["portrait_job_id"] = job_id
+    if not job_id:
+        sheet.pop("catalog_portrait_dirty", None)
     db.update_card(conn, adventure_id, card_id, {
         "sheet": json.dumps(sheet, ensure_ascii=False),
     })
@@ -1594,7 +1627,7 @@ def _execute_card_assets(job: dict, transport: Any) -> dict:
             raise GameError(404, "not_found", f"adventure {adventure_id} not found")
         if not card:
             raise GameError(404, "not_found", f"card {card_id} not found")
-        llm_cfg = settings_store.effective_llm_settings(conn)
+        llm_cfg = _job_llm_settings(conn, job)
         sheet = npc_assets.parse_sheet(card.get("sheet"))
         title = card.get("title") or ""
         entry = card.get("entry") or ""
@@ -1754,8 +1787,8 @@ def _execute_backdrop(job: dict, transport: Any) -> dict:
         raise GameError(500, "generation_failed", "scene backdrop job has no prompt")
     payload = job.get("payload") or {}
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
-        llm_cfg = settings_store.effective_llm_settings(conn)
+        img_cfg = _job_image_settings(conn, job)
+        llm_cfg = _job_llm_settings(conn, job)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_generation_disabled",
                         "Image generation is disabled in settings")
@@ -2257,7 +2290,14 @@ def _schedule_turnaround_followup(job: dict) -> None:
     try:
         with db.session() as conn:
             cfg = image_client.effective_settings(conn)
-            if not image_client.video_settings(cfg).get("auto_turnaround"):
+            if (job.get("payload") or {}).get("idle_only"):
+                enabled = conn.execute(
+                    "UPDATE story_cards SET id=id WHERE id=? AND adventure_id=?"
+                    " AND json_extract(sheet,'$.catalog_auto_prepare')=1",
+                    (job["ref_id"], job["adventure_id"]))
+                if not enabled.rowcount:
+                    return
+            elif not image_client.video_settings(cfg).get("auto_turnaround"):
                 return
             card = db.get_card(conn, job["adventure_id"], job.get("ref_id") or "")
             if not card:
@@ -2295,8 +2335,8 @@ def _execute_see(job: dict, transport: Any) -> dict:
     if not prompt:
         raise GameError(500, "generation_failed", "see job has no prompt")
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
-        llm_cfg = settings_store.effective_llm_settings(conn)
+        img_cfg = _job_image_settings(conn, job)
+        llm_cfg = _job_llm_settings(conn, job)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
                         "image generation is disabled (settings.image.enabled)")
@@ -2364,8 +2404,8 @@ def _execute_location_image(job: dict, transport: Any) -> dict:
     if not prompt:
         raise GameError(500, "generation_failed", "location image job has no prompt")
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
-        llm_cfg = settings_store.effective_llm_settings(conn)
+        img_cfg = _job_image_settings(conn, job)
+        llm_cfg = _job_llm_settings(conn, job)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_generation_disabled", "Image generation is disabled")
     prompt = image_english.render_english(
@@ -2404,8 +2444,8 @@ def _execute_item_image(job: dict, transport: Any) -> dict:
     if not prompt or not name:
         raise GameError(500, "generation_failed", "item image job has no prompt")
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
-        llm_cfg = settings_store.effective_llm_settings(conn)
+        img_cfg = _job_image_settings(conn, job)
+        llm_cfg = _job_llm_settings(conn, job)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_generation_disabled", "Image generation is disabled")
     prompt = image_english.render_english(prompt, transport=transport, llm_cfg=llm_cfg)
@@ -2486,8 +2526,8 @@ def _execute_scene_clip(job: dict, transport: Any) -> dict:
     if not prompt:
         raise GameError(500, "generation_failed", "scene clip job has no prompt")
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
-        llm_cfg = settings_store.effective_llm_settings(conn)
+        img_cfg = _job_image_settings(conn, job)
+        llm_cfg = _job_llm_settings(conn, job)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
                         "image generation is disabled (settings.image.enabled)")
@@ -2603,8 +2643,8 @@ def _execute_turnaround(job: dict, transport: Any) -> dict:
     → ficha e folha 2×2 montadas em grade fixa → quadro do Wan e giro de
     reserva. Publica tudo ou não publica nada."""
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
-        llm_cfg = settings_store.effective_llm_settings(conn)
+        img_cfg = _job_image_settings(conn, job)
+        llm_cfg = _job_llm_settings(conn, job)
         card_id = str(job.get("ref_id") or "")
         card = db.get_card(conn, job["adventure_id"], card_id)
         if card is None:
@@ -2618,6 +2658,7 @@ def _execute_turnaround(job: dict, transport: Any) -> dict:
     # traduzida uma vez e as frases do look e da roupa entram literais.
     with db.session() as conn:
         look_lock.ensure(conn, card, transport=transport, llm_cfg=llm_cfg)
+    with db.session() as conn:
         card = db.get_card(conn, job["adventure_id"], card_id) or card
         lock = outfit_lock.ensure(conn, card, transport=transport, llm_cfg=llm_cfg)
         card = db.get_card(conn, job["adventure_id"], card_id) or card
@@ -2672,6 +2713,8 @@ def _execute_turnaround(job: dict, transport: Any) -> dict:
                 cfg, prompts[kind], adventure_id=job["adventure_id"],
                 image_id=image_id, transport=transport, width=size[0], height=size[1],
                 reference_images=references,
+                **({"progress": _generation_progress(job, transport, watch_cancel=False)}
+                   if (job.get("payload") or {}).get("idle_only") else {}),
             )
             created_paths.append(str(meta["file_path"]))
             content = likeness.read_stored_image_bytes(meta)
@@ -2850,6 +2893,10 @@ def _schedule_clip_round(job: dict, payload: dict) -> dict | None:
     retry["round"] = current_round + 1
     retry["not_before"] = not_before.isoformat(timespec="milliseconds").replace("+00:00", "Z")
     with db.session() as conn:
+        if payload.get("idle_only"):
+            active = conn.execute("UPDATE jobs SET id=id WHERE id=? AND status='running'", (job["id"],))
+            if not active.rowcount:
+                return None
         return enqueue(conn, "turnaround_clip", job["adventure_id"], job.get("ref_id") or "",
                        retry, priority=PRIORITY_PORTRAIT_CLIP,
                        supersede_key=job.get("supersede_key") or None)
@@ -2877,7 +2924,7 @@ def _execute_turnaround_clip(job: dict, transport: Any) -> dict:
     if card is None or str(saved.get("split_image_id") or "") != split_id:
         return {"card_id": card_id, "clip": None, "stale": True}
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn, job["adventure_id"])
+        img_cfg = _job_image_settings(conn, job)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
                         "image generation is disabled (settings.image.enabled)")
@@ -2966,6 +3013,7 @@ def _execute_turnaround_clip(job: dict, transport: Any) -> dict:
 
 
 _EXECUTORS: dict[str, Callable[[dict, Any], dict]] = {
+    "catalog_prepare": catalog_preparation.execute,
     "character_portrait": _execute_portrait,
     "card_assets": _execute_card_assets,
     "scene_backdrop": _execute_backdrop,
@@ -2994,7 +3042,17 @@ def _run_job(job: dict, transport: Any) -> None:
         executor = _EXECUTORS.get(job["type"])
         if executor is None:
             raise GameError(500, "generation_failed", f"unknown job type {job['type']}")
-        result = executor(job, transport)
+        if (job.get("payload") or {}).get("idle_only") and job["type"] != "catalog_prepare":
+            catalog_preparation.require_idle(job)
+            with catalog_preparation.guarded_transport(job, transport) as safe:
+                result = executor(job, safe)
+        else:
+            result = executor(job, transport)
+    except catalog_preparation.PlayerActive:
+        with db.session() as conn:
+            conn.execute("UPDATE jobs SET status='pending', started_at=NULL,"
+                         " payload=json_remove(payload,'$.heartbeat_at') WHERE id=? AND status='running'",
+                         (job["id"],))
     except db.JobCanceled:
         log.info("job %s (%s): cancelado antes da publicação", job["id"], job["type"])
     except AdventureGone:
@@ -3041,6 +3099,8 @@ def process_pending(transport: Any = None, *, should_pause=None,
     while True:
         paused = should_pause is not None and should_pause()
         with db.session() as conn:
+            if not paused:
+                catalog_preparation.enqueue_due(conn)
             job = db.claim_next_job(conn, max_priority=PRIORITY_SEE if paused else None,
                                     hold_adventures=post_turn_state.busy())
         if not job:
@@ -3118,9 +3178,9 @@ def _deadline_seconds(job_type: str, img_cfg: dict, llm_cfg: dict) -> float | No
         video = image_client.video_settings(img_cfg)
         timeout = _timeout_seconds(video.get("timeout_seconds"), 1800.0)
         return max(1860.0, timeout + 60.0)
-    if job_type == "card_assets":
+    if job_type in ("card_assets", "catalog_prepare"):
         timeout = _timeout_seconds(llm_client.role_timeout(llm_cfg, "assets"), 120.0)
-        return max(180.0, timeout + 60.0)
+        return max(600.0 if job_type == "catalog_prepare" else 180.0, timeout + 60.0)
     if job_type == "npc_day_tick":
         return 900.0
     if job_type == "character_turnaround":

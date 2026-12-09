@@ -1335,6 +1335,8 @@ def chat_completion(cfg: dict, messages: list[dict], *, role: str = "assistant",
     """
     role = normalize_role(role)
     cfg = role_config(cfg, role)
+    if cancel is None:
+        cancel = getattr(transport, "llm_cancel", None)
     state = state if state is not None else StreamState()
     model = resolve_model(cfg, transport)
     if not model:

@@ -1245,6 +1245,105 @@ paths:
         '503':
           description: Geração de imagem/vídeo desativada (image_disabled).
 
+  /api/character-catalog:
+    get:
+      tags: [cards]
+      summary: Listar os personagens reutilizáveis da conta
+      operationId: listCharacterCatalog
+      responses:
+        '200':
+          description: Perfis com fontes, preparo e participações nas aventuras da conta.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/CatalogCharacter'}}
+    post:
+      tags: [cards]
+      summary: Criar uma identidade independente das memórias da história de origem
+      operationId: createCatalogCharacter
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 160}
+                brief: {type: string, maxLength: 4000, description: 'Perfil independente, obrigatório ao salvar um NPC existente.'}
+                references: {type: array, maxItems: 12, items: {type: string, format: uri}}
+                public_figure: {type: boolean, default: false}
+                voice: {type: string, nullable: true}
+                prepare: {type: boolean, default: true}
+                source_adventure_id: {type: string}
+                source_card_id: {type: string}
+      responses:
+        '201':
+          description: Identidade cadastrada.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CatalogCharacter'}
+
+  /api/character-catalog/{entryId}:
+    patch:
+      tags: [cards]
+      operationId: updateCatalogCharacter
+      summary: Editar perfil, referências, voz ou preparação em segundo plano
+      parameters:
+        - $ref: '#/components/parameters/CatalogEntryId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                brief: {type: string, maxLength: 4000}
+                references: {type: array, maxItems: 12, items: {type: string, format: uri}}
+                voice: {type: string}
+                auto_prepare: {type: boolean}
+      responses:
+        '200':
+          description: Perfil atualizado.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CatalogCharacter'}
+
+  /api/character-catalog/{entryId}/prepare:
+    post:
+      tags: [cards]
+      operationId: prepareCatalogCharacter
+      summary: Solicitar preparação de ficha e mídia durante a ociosidade
+      parameters:
+        - $ref: '#/components/parameters/CatalogEntryId'
+      responses:
+        '200':
+          description: Ficha e estado da preparação.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CatalogCharacter'}
+
+  /api/adventures/{adventureId}/character-catalog/{entryId}/cast:
+    post:
+      tags: [cards]
+      operationId: castCatalogCharacter
+      summary: Escalar uma cópia independente do NPC na aventura
+      parameters:
+        - $ref: '#/components/parameters/AdventureId'
+        - $ref: '#/components/parameters/CatalogEntryId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                memory_from_card_id: {type: string, nullable: true, description: 'Copia lembranças de uma participação anterior deste personagem. Omitir para começar sem lembranças.'}
+      responses:
+        '200':
+          description: NPC da aventura. Repetir a escalação devolve a mesma ficha.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StoryCard'}
+
   /api/adventures/{adventureId}/cards/{cardId}/enrich:
     post:
       tags: [assets]
@@ -4823,6 +4922,11 @@ components:
       required: true
       schema:
         type: string
+    CatalogEntryId:
+      name: entryId
+      in: path
+      required: true
+      schema: {type: string}
     AdventureId:
       name: adventureId
       in: path
@@ -5294,6 +5398,46 @@ components:
         action_count:
           type: integer
 
+    CatalogCharacter:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        brief: {type: string}
+        profile: {type: string}
+        voice: {type: string}
+        public_figure: {type: boolean}
+        auto_prepare: {type: boolean}
+        studio_adventure_id: {type: string}
+        studio_card_id: {type: string}
+        references: {type: array, items: {type: string, format: uri}}
+        preparation:
+          type: object
+          properties:
+            status: {type: string}
+            error: {type: string, nullable: true}
+        instances:
+          type: array
+          items:
+            type: object
+            properties:
+              adventure_id: {type: string}
+              card_id: {type: string}
+              title: {type: string}
+        sources:
+          type: array
+          items:
+            type: object
+            properties:
+              title: {type: string}
+              url: {type: string, format: uri}
+              status: {type: string}
+        career: {type: array, items: {type: object}}
+        researched_at: {type: string, nullable: true}
+        photo_status: {type: string, nullable: true}
+        portrait: {type: object, nullable: true}
+        turnaround: {type: object}
+
     StoryCard:
       type: object
       required: [id, adventure_id]
@@ -5450,7 +5594,7 @@ components:
           type: string
         type:
           type: string
-          enum: [character_portrait, scene_backdrop, see_image, npc_day_tick, card_assets, scene_clip, character_turnaround]
+          enum: [character_portrait, scene_backdrop, see_image, npc_day_tick, card_assets, location_image, item_image, scene_clip, character_turnaround, turnaround_clip, catalog_prepare]
         status:
           type: string
           enum: [preparing, pending, running, done, error, canceled]

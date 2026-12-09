@@ -315,6 +315,17 @@ export const api = {
   bulkCards: (advId, payload) =>
     request(`/adventures/${advId}/cards/bulk`, { method: 'POST', body: payload }),
 
+  listCharacterCatalog: ({ signal } = {}) => request('/character-catalog', { signal }),
+  createCatalogCharacter: (payload) => request('/character-catalog', { method: 'POST', body: payload }),
+  updateCatalogCharacter: (id, payload) =>
+    request(`/character-catalog/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
+  prepareCatalogCharacter: (id) =>
+    request(`/character-catalog/${encodeURIComponent(id)}/prepare`, { method: 'POST' }),
+  castCatalogCharacter: (advId, id, memoryFromCardId) =>
+    request(`/adventures/${encodeURIComponent(advId)}/character-catalog/${encodeURIComponent(id)}/cast`, {
+      method: 'POST', body: memoryFromCardId ? { memory_from_card_id: memoryFromCardId } : {},
+    }),
+
   // ----------------------------------------------------- assets / jobs (v0.3.0)
   // Fila assíncrona de assets (retratos de NPC etc.) — ver docs do pipeline.
   listJobs: (advId, status) => request(`/adventures/${advId}/jobs${qs({ status })}`),

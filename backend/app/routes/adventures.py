@@ -48,6 +48,8 @@ def _visible_adventure(conn, adventure_id: str, username: str) -> dict:
 
 def _managed_adventure(conn, adventure_id: str, username: str) -> dict:
     adv = _visible_adventure(conn, adventure_id, username)
+    if adv.get("source") == "character_studio":
+        raise GameError.not_found(f"adventure {adventure_id} not found")
     if not _may_manage(adv, username):
         raise GameError(403, "forbidden", "only the owner can change this adventure")
     return adv

@@ -825,6 +825,8 @@ def is_adventure_owner(adv: dict | None, username: str) -> bool:
     """Dono, admin, ou aventura legada sem dono. Share não entra."""
     if not adv or not username:
         return False
+    if adv.get("source") == "character_studio":
+        return username == adv.get("owner")
     from app.users import is_admin
     if is_admin(username):
         return True
@@ -836,6 +838,8 @@ def can_access_adventure(conn: sqlite3.Connection, adv: dict | None, username: s
     """Admin, dono (ou legado sem dono), ou alguém na lista de shares."""
     if not adv or not username:
         return False
+    if adv.get("source") == "character_studio":
+        return username == adv.get("owner")
     from app.users import is_admin
     if is_admin(username):
         return True
@@ -1020,7 +1024,9 @@ def update_adventure_ui_state(conn: sqlite3.Connection, adventure_id: str,
 
 
 def list_adventure_summaries(conn: sqlite3.Connection) -> list[dict]:
-    rows = conn.execute("SELECT * FROM adventures ORDER BY updated_at DESC").fetchall()
+    rows = conn.execute(
+        "SELECT * FROM adventures WHERE source IS NOT 'character_studio' ORDER BY updated_at DESC"
+    ).fetchall()
     out = []
     for r in rows:
         adv = adventure_to_dict(r)
@@ -1737,7 +1743,7 @@ class JobCanceled(Exception):
 # -------------------------------------------------------------------- jobs
 JOB_TYPES = ("character_portrait", "scene_backdrop", "see_image", "npc_day_tick",
              "card_assets", "location_image", "scene_clip", "character_turnaround",
-             "turnaround_clip", "item_image")
+             "turnaround_clip", "item_image", "catalog_prepare")
 JOB_ACTIVE = ("preparing", "pending", "running")
 
 
@@ -1869,6 +1875,23 @@ def _utc_offset(seconds: float) -> str:
 HOLD_FROM_PRIORITY = 4
 
 
+def catalog_idle(conn: sqlite3.Connection) -> bool:
+    """Catálogo cede a uma pessoa conectada, à narrativa e à fila do jogo."""
+    from app import events, game_engine, post_turn_state
+    seconds = turnaround_idle_s()
+    if events.player_present(seconds) or game_engine.is_any_generation_active() or post_turn_state.busy():
+        return False
+    since = _utc_offset(-seconds)
+    return conn.execute(
+        "SELECT 1 WHERE EXISTS (SELECT 1 FROM actions WHERE created_at > ?)"
+        " OR EXISTS (SELECT 1 FROM jobs WHERE COALESCE(json_extract(payload,'$.idle_only'),0)=0"
+        " AND ((status IN ('pending','preparing','running')"
+        " AND COALESCE(json_extract(payload,'$.not_before'),'') <= ?)"
+        " OR (created_at > ? AND type IN ('see_image','location_image','scene_backdrop','scene_clip'))))",
+        (since, utcnow(), since),
+    ).fetchone() is None
+
+
 def claim_next_job(conn: sqlite3.Connection, *,
                    max_priority: int | None = None,
                    hold_adventures: list[str] | tuple[str, ...] = ()) -> dict | None:
@@ -1885,7 +1908,8 @@ def claim_next_job(conn: sqlite3.Connection, *,
     menos urgente que o fundo; See, fundo e retrato pedido passam.
     """
     sql = (
-        "SELECT id FROM jobs WHERE status='pending'"
+        "SELECT id, COALESCE(json_extract(payload,'$.idle_only'),0) AS idle_only"
+        " FROM jobs WHERE status='pending'"
         # `payload.not_before`: rodada adiada (giro 360° recusado); só depois.
         " AND COALESCE(json_extract(payload, '$.not_before'), '') <= ?"
         # O giro 360° ocupa a placa por minutos e derruba o narrador de 60
@@ -1906,6 +1930,7 @@ def claim_next_job(conn: sqlite3.Connection, *,
         # 10 a 30 min (rodadas adiadas): não segura o clipe da cena. Em
         # produção um clipe automático esperou 15 min atrás de dois giros.
         " AND other.type != 'turnaround_clip'"
+        " AND COALESCE(json_extract(other.payload,'$.idle_only'),0)=0"
         " AND NOT (other.type='scene_clip'"
         " AND COALESCE(json_extract(other.payload, '$.automatic'), 0) = 1)"
         " )"
@@ -1927,10 +1952,10 @@ def claim_next_job(conn: sqlite3.Connection, *,
         sql += " AND priority<=?"
         params.append(int(max_priority))
     row = conn.execute(
-        sql + " ORDER BY priority ASC, created_at ASC, rowid ASC LIMIT 1",
+        sql + " ORDER BY idle_only ASC, priority ASC, created_at ASC, rowid ASC LIMIT 1",
         params,
     ).fetchone()
-    if not row:
+    if not row or (row["idle_only"] and not catalog_idle(conn)):
         return None
     cur = conn.execute(
         "UPDATE jobs SET status='running', started_at=? WHERE id=? AND status='pending'",

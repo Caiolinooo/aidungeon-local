@@ -850,7 +850,7 @@ def cancel_image_job(job_id: str,
     with db.session() as conn:
         job = db.get_job(conn, job_id)
         adventure = db.get_adventure(conn, job["adventure_id"]) if job else None
-        if not job or not adventure or not access.can_see(info.user, adventure.get("owner")):
+        if not job or not db.is_adventure_owner(adventure, info.user):
             raise GameError.not_found(f"job {job_id} not found")
         if job["status"] in ("preparing", "pending", "running"):
             running = job["status"] == "running"

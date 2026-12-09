@@ -392,7 +392,7 @@ def _load_source(conn, kind: str, source_id: str) -> tuple[dict, dict]:
             raise GameError.not_found(f"scenario {source_id} not found")
         return source, _snapshot_scenario(source)
     source = db.get_adventure(conn, source_id)
-    if not source:
+    if not source or source.get("source") == "character_studio":
         raise GameError.not_found(f"adventure {source_id} not found")
     return source, _snapshot_adventure(conn, source)
 

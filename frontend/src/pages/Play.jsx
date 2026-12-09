@@ -2179,6 +2179,7 @@ export default function Play() {
         <div className="hidden h-full min-h-0 w-[min(22rem,32%)] max-w-[22rem] shrink-0 overflow-hidden border-l border-subtle bg-surface lg:flex">
           <InspectorPane
             adventure={adventure}
+            currentUser={currentUser}
             onAdventureChange={setAdventure}
             tab={inspectorTab}
             setTab={setInspectorTab}
@@ -2198,6 +2199,7 @@ export default function Play() {
           setDockRefresh((k) => k + 1)
         }}
         adventure={adventure}
+        currentUser={currentUser}
         onAdventureChange={setAdventure}
         tab={inspectorTab}
         setTab={setInspectorTab}

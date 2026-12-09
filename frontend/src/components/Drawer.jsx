@@ -38,6 +38,7 @@ export const INSPECTOR_TABS = [
 
 export function InspectorPane({
   adventure,
+  currentUser,
   onAdventureChange,
   tab,
   setTab,
@@ -91,7 +92,7 @@ export function InspectorPane({
       {/* Tab Content Body */}
       <div className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-3 text-primary sm:p-4">
         {tab === 'cards' && <CardsTab adventure={adventure} />}
-        {tab === 'npcs' && <NpcsTab adventure={adventure} />}
+        {tab === 'npcs' && <NpcsTab key={`${adventure.id}:${currentUser}`} adventure={adventure} currentUser={currentUser} />}
         {tab === 'memory' && <MemoryTab adventure={adventure} />}
         {tab === 'controls' && (
           <div>
@@ -125,6 +126,7 @@ export default function Drawer({
   open,
   onClose,
   adventure,
+  currentUser,
   onAdventureChange,
   tab,
   setTab,
@@ -149,6 +151,7 @@ export default function Drawer({
     >
       <InspectorPane
         adventure={adventure}
+        currentUser={currentUser}
         onAdventureChange={onAdventureChange}
         tab={activeTab}
         setTab={handleTabChange}

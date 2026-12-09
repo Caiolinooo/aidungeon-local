@@ -1,0 +1,213 @@
+"""Referências públicas do catálogo. O conteúdo lido entra como material citado do NPC."""
+
+from __future__ import annotations
+
+import io
+import ipaddress
+import re
+import socket
+import time
+from datetime import datetime, timezone
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
+
+import httpx
+from bs4 import BeautifulSoup
+from PIL import Image, ImageOps
+
+from app import web_search
+
+
+_MAX_BYTES = 384 * 1024
+_MAX_SOURCES = 12
+_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+_IMAGE_BYTES = 8 * 1024 * 1024
+_AGENT = "AIDungeonLocal/1.0 (character reference research; https://github.com/Caiolinooo/aidungeon-local)"
+_SOCIAL = ("instagram.com", "pinterest.com", "pin.it", "pinterest.com.br")
+
+
+def public_url(value: str) -> str:
+    """Somente HTTPS público, sem credenciais. A conexão confere e fixa o IP depois."""
+    try:
+        raw = str(value).strip()
+        if len(raw) > 2048 or re.search(r"[\s\\\x00-\x1f]", raw):
+            return ""
+        url = urlsplit(raw)
+        host = (url.hostname or "").lower().rstrip(".").encode("idna").decode()
+        if (url.scheme != "https" or not host or url.username is not None
+                or url.password is not None or url.port not in (None, 443)):
+            return ""
+        try:
+            addr = ipaddress.ip_address(host)
+            if not addr.is_global or addr.is_multicast:
+                return ""
+            authority = f"[{addr}]" if addr.version == 6 else str(addr)
+        except ValueError:
+            if "." not in host or not re.fullmatch(r"[a-z0-9.-]+", host):
+                return ""
+            if host.endswith((".local", ".localhost", ".internal", ".test", ".onion")):
+                return ""
+            authority = host
+        return urlunsplit(("https", authority, url.path or "/", url.query, ""))
+    except (ValueError, UnicodeError):
+        return ""
+
+
+def _public_addresses(host: str) -> list[str]:
+    found = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    addresses = list(dict.fromkeys(rec[4][0] for rec in found))
+    if any(not ipaddress.ip_address(ip).is_global or ipaddress.ip_address(ip).is_multicast
+           for ip in addresses):
+        return []
+    return sorted(addresses, key=lambda ip: ":" in ip)
+
+
+def _social(host: str) -> bool:
+    return any(host == site or host.endswith("." + site) for site in _SOCIAL)
+
+
+def _short(value: str, size: int) -> str:
+    return " ".join(value.split())[:size]
+
+
+def _article(content: bytes) -> tuple[str, str]:
+    soup = BeautifulSoup(content, "html.parser")
+    metadata = soup.find("meta", property="og:title")
+    title = str(metadata.get("content") or "") if metadata else ""
+    if not title and soup.title:
+        title = soup.title.get_text(" ", strip=True)
+    article = soup.find("article") or soup.find("main")
+    paragraphs = article.find_all("p", limit=16) if article else []
+    snippet = " ".join(p.get_text(" ", strip=True) for p in paragraphs)
+    if not snippet:
+        desc = soup.find("meta", property="og:description") or soup.find("meta", attrs={"name": "description"})
+        snippet = str(desc.get("content") or "") if desc else ""
+    return _short(title, 160), _short(snippet, 1000)
+
+
+def _fetch(url: str, *, image: bool, transport=None) -> tuple[str, bytes] | None:
+    """Lê HTML ou uma foto explicitamente indicada, mantendo cada redirecionamento público."""
+    deadline = time.monotonic() + 12
+    try:
+        for _ in range(4):
+            host = urlsplit(url).hostname
+            if _social(host):
+                return None
+            addresses = _public_addresses(host)
+            if not addresses:
+                break
+            # Fixar o destino evita uma segunda resolução entre validação e conexão.
+            # Um cliente por hop mantém Host, certificado TLS e pool vinculados ao domínio certo.
+            endpoint = httpx.URL(url).copy_with(host=addresses[0])
+            headers = {"Host": host, "User-Agent": _AGENT, "Accept": "text/html,image/jpeg,image/png,image/webp", "Accept-Encoding": "identity"}
+            with httpx.Client(trust_env=False, timeout=6, transport=transport) as client:
+                with client.stream("GET", endpoint, headers=headers, extensions={"sni_hostname": host}) as response:
+                    if response.is_redirect:
+                        url = public_url(urljoin(url, response.headers.get("location", "")))
+                        if not url:
+                            break
+                        continue
+                    if not response.is_success or response.headers.get("content-encoding", "identity").lower() != "identity":
+                        break
+                    mime = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+                    if mime in _IMAGE_TYPES:
+                        if not image:
+                            return mime, b""
+                        limit = _IMAGE_BYTES
+                    elif mime in ("text/html", "application/xhtml+xml") and not image:
+                        limit = _MAX_BYTES
+                    else:
+                        break
+                    buf = bytearray()
+                    for block in response.iter_bytes():
+                        buf.extend(block[:limit + 1 - len(buf)])
+                        if len(buf) > limit or time.monotonic() >= deadline:
+                            if image:
+                                return None
+                            break
+                    return mime, bytes(buf)
+    except (OSError, httpx.HTTPError, ValueError):
+        return None
+    return None
+
+
+def _reference(value: str, transport=None) -> dict | None:
+    original = public_url(value)
+    if not original:
+        return None
+    host = urlsplit(original).hostname
+    result = {"url": original, "title": host, "snippet": "", "source": "user",
+              "status": "link_only", "checked_at": datetime.now(timezone.utc).isoformat()}
+    if _social(host):
+        return result
+    fetched = _fetch(original, image=False, transport=transport)
+    result["status"] = "unavailable"
+    if fetched:
+        mime, content = fetched
+        if mime in _IMAGE_TYPES:
+            result["status"] = "image_link"
+        else:
+            title, snippet = _article(content)
+            if snippet:
+                result.update(title=title or host, snippet=snippet, status="read")
+    return result
+
+
+def reference_photo(url: str, transport=None) -> tuple[bytes, str] | None:
+    """Decodifica uma foto de referência pública e descarta os metadados do arquivo."""
+    clean = public_url(url)
+    fetched = _fetch(clean, image=True, transport=transport) if clean else None
+    if not fetched:
+        return None
+    try:
+        with Image.open(io.BytesIO(fetched[1]), formats=("JPEG", "PNG", "WEBP")) as source:
+            if source.width * source.height > 16_000_000:
+                return None
+            source.thumbnail((2048, 2048))
+            photo = ImageOps.exif_transpose(source).convert("RGB")
+            out = io.BytesIO()
+            photo.save(out, format="JPEG", quality=90)
+            return out.getvalue(), ".jpg"
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+
+
+def collect(name: str, references: list[str], *, public_figure: bool, transport=None) -> list[dict]:
+    sources = []
+    seen = set()
+    for link in references:
+        url = public_url(link)
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        ref = _reference(url, transport)
+        if ref:
+            sources.append(ref)
+        if len(sources) >= _MAX_SOURCES:
+            break
+    if not public_figure:
+        return sources
+    # O título exato em português ajuda quando a busca devolve homônimos ou
+    # fica indisponível. Desambiguações nunca entram como evidência.
+    try:
+        with httpx.Client(transport=transport, trust_env=False, timeout=6,
+                          headers={"User-Agent": _AGENT, "Accept": "application/json"}) as client:
+            resp = client.get("https://pt.wikipedia.org/api/rest_v1/page/summary/" + quote(name.replace(" ", "_"), safe=""))
+            if resp.is_success:
+                page = resp.json()
+                url = public_url(page.get("content_urls", {}).get("desktop", {}).get("page", ""))
+                if (page.get("type") == "standard" and url and url not in seen and page.get("extract")
+                        and urlsplit(url).hostname == "pt.wikipedia.org"):
+                    sources.append({"title": _short(str(page["title"]), 160), "url": url,
+                                    "snippet": _short(str(page["extract"]), 1000),
+                                    "source": "wikipedia", "status": "read"})
+                    seen.add(url)
+    except (ValueError, KeyError, TypeError, AttributeError, httpx.HTTPError):
+        pass
+    for hit in web_search.search_web(name, language="pt", max_results=4, transport=transport):
+        url = public_url(hit.get("url", ""))
+        if url and url not in seen and hit.get("snippet") and not _social(urlsplit(url).hostname):
+            sources.append({"title": _short(str(hit.get("title") or urlsplit(url).hostname), 160),
+                            "url": url, "snippet": _short(str(hit["snippet"]), 1000),
+                            "source": hit.get("source") or "web", "status": "search_excerpt"})
+            seen.add(url)
+    return sources

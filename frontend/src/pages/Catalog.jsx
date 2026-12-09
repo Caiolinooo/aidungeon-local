@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { api } from '../api.js'
+import { useNpcVoices } from '../hooks/useNpcVoices.js'
+import CharacterCatalog from '../components/drawer/CharacterCatalog.jsx'
 import {
   deletePublication,
   getPublication,
@@ -92,6 +94,7 @@ export default function Catalog({ onPlay, onRemix }) {
     if (typeof toast === 'function') toast(message)
   }
   const [me, setMe] = useState(null)
+  const { options: voiceOptions } = useNpcVoices(me?.user)
   const [draftQ, setDraftQ] = useState('')
   const [draftTag, setDraftTag] = useState('')
   const [q, setQ] = useState('')
@@ -267,10 +270,11 @@ export default function Catalog({ onPlay, onRemix }) {
         <Link to="/" className="text-sm text-emerald-400 hover:underline">← Aventuras</Link>
         <h1 className="mt-2 text-2xl font-bold">Catálogo</h1>
         <p className="text-sm text-zinc-500">
-          Cenários e aventuras publicados. Cada versão fica congelada.
+          Seus personagens e as versões publicadas de cenários e aventuras.
         </p>
       </div>
 
+      {me?.user && <CharacterCatalog key={me.user} voiceOptions={voiceOptions} />}
       <Link
         to="/catalog/voyage"
         data-testid="catalog-voyage-link"

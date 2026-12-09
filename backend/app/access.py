@@ -60,7 +60,7 @@ def adventure_visible(conn, username: str, adventure_id: str) -> bool:
     return db.can_access_adventure(conn, db.adventure_to_dict(row), username)
 
 
-def hidden_path(path: str, username: str) -> bool:
+def hidden_path(path: str, username: str, method: str = "GET") -> bool:
     """True quando a URL aponta para história de outra pessoa."""
     adventure_id = None
     match = _ADVENTURE.match(path)
@@ -90,4 +90,10 @@ def hidden_path(path: str, username: str) -> bool:
     if not adventure_id:
         return False
     with db.session() as conn:
-        return not adventure_visible(conn, username, adventure_id)
+        adv = db.get_adventure(conn, adventure_id)
+        if adv and adv.get("source") == "character_studio" and _ADVENTURE.match(path):
+            # A edição do estúdio passa pelo catálogo. Somente o upload/leitura da
+            # foto reutiliza a rota da ficha comum, sem expor o JSON interno ao editor.
+            reference = re.fullmatch(r"/api/adventures/[0-9a-f]{32}/cards/[0-9a-f]{32}/reference/?", path)
+            return username != adv["owner"] or not reference or method not in ("GET", "PUT")
+        return bool(adv and not db.can_access_adventure(conn, adv, username))

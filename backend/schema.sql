@@ -18,7 +18,7 @@ CREATE TABLE adventures(
   ai_instructions TEXT DEFAULT '', plot_essentials TEXT DEFAULT '',
   authors_note TEXT DEFAULT '', story_summary TEXT DEFAULT '',
   tags TEXT DEFAULT '[]', third_person INTEGER DEFAULT 0,
-  source TEXT DEFAULT 'new',            -- 'new' | 'import'
+  source TEXT DEFAULT 'new',            -- 'new' | 'import' | 'character_studio'
   ui_profile TEXT DEFAULT '',           -- v0.7.0: manifesto JSON de controles (IA)
   ui_state TEXT DEFAULT '',             -- v0.7.0: estado JSON dos widgets
   created_at TEXT, updated_at TEXT);
@@ -523,3 +523,21 @@ BEGIN
 END;
 
 ALTER TABLE scenarios ADD COLUMN world_config TEXT DEFAULT '{}';
+
+-- Um estúdio por jogador. Cada personagem do catálogo é um card desse estúdio.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_character_studio_owner
+    ON adventures(owner) WHERE source='character_studio';
+
+CREATE TABLE IF NOT EXISTS character_catalog (
+    card_id TEXT PRIMARY KEY REFERENCES story_cards(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS character_catalog_instances (
+    catalog_id TEXT NOT NULL REFERENCES character_catalog(card_id) ON DELETE CASCADE,
+    adventure_id TEXT NOT NULL REFERENCES adventures(id) ON DELETE CASCADE,
+    card_id TEXT NOT NULL UNIQUE REFERENCES story_cards(id) ON DELETE CASCADE,
+    PRIMARY KEY (catalog_id, adventure_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_catalog_prepare ON jobs(adventure_id,ref_id,created_at DESC)
+    WHERE type='catalog_prepare';

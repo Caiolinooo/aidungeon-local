@@ -1,7 +1,9 @@
 import NpcConversation from "./NpcConversation.jsx"
+import CharacterCatalog from './CharacterCatalog.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
-import { emotionForLine } from '../../ttsText.js'
+import { useNpcVoices } from '../../hooks/useNpcVoices.js'
+import NpcVoicePreview from './NpcVoicePreview.jsx'
 import { useToast } from '../Toast.jsx'
 import VoiceCloneModal from '../VoiceCloneModal.jsx'
 import { useConfirm } from '../../confirm.jsx'
@@ -26,18 +28,6 @@ function initials(title) {
 
 function isActiveJob(job) {
   return Boolean(job && ['preparing', 'pending', 'running'].includes(job.status))
-}
-
-// Frase curta p/ o preview de voz do NPC (v0.4.0): primeira sentença do
-// entry/description (cap 200 chars); fallback com o nome quando vazio.
-function previewText(form) {
-  const src = (form.entry || '').trim()
-  if (src) {
-    const m = src.match(/^[\s\S]{1,200}?[.!?](?:\s|$)/)
-    return (m ? m[0] : src.slice(0, 200)).trim()
-  }
-  const name = (form.title || '').trim()
-  return name ? `Greetings, traveler. I am ${name}.` : 'Greetings, traveler.'
 }
 
 // Miniatura do retrato. <img> não envia o header Bearer, então a imagem é
@@ -526,9 +516,8 @@ function NpcRow({
   card, job, adventureId, peers, onSave, onRegenerate, onEnrich, onDelete,
   onRegenerateField, onRegenerateAll, onUploadPhoto, onResolveLikeness, onDeleteReference,
   onDeletePortrait, onPortraitFromPhoto, onGenerateTurnaround, saving, enriching, resolving, regenerating,
-  clonedVoices, onVoiceSaved, onVoiceDeleted,
+  voiceOptions, onVoiceSaved, onVoiceDeleted,
 }) {
-  const toast = useToast()
   const [form, setForm] = useState({
     title: card.title ?? '',
     entry: card.entry ?? '',
@@ -538,10 +527,8 @@ function NpcRow({
   })
   const [sheetOpen, setSheetOpen] = useState(false)
   const [memories, setMemories] = useState([])
-  const [previewing, setPreviewing] = useState(false)
   const [cloneOpen, setCloneOpen] = useState(false)
   const [photoMode, setPhotoMode] = useState('reference')
-  const previewAudioRef = useRef(null)
   const fileRef = useRef(null)
   const uploadedRefPath = form.sheet?.reference?.image_path || ''
   const likenessInfo = form.sheet?.likeness || {}
@@ -561,42 +548,6 @@ function NpcRow({
       .catch(() => { if (!cancelled) setMemories([]) })
     return () => { cancelled = true }
   }, [adventureId, card.id, card.updated_at, card.sheet])
-
-  // Para o preview de voz pendurado se a linha desmontar no meio do play.
-  useEffect(() => {
-    return () => {
-      if (previewAudioRef.current) {
-        previewAudioRef.current.onended = null
-        previewAudioRef.current.pause()
-        URL.revokeObjectURL(previewAudioRef.current.src)
-      }
-    }
-  }, [])
-
-  // Preview TTS (v0.4.0): sintetiza uma frase curta do NPC com a voz do card.
-  const previewVoice = async () => {
-    if (previewing || form.voice === '') return
-    setPreviewing(true)
-    try {
-      const line = previewText(form)
-      const blob = await api.voice.tts(line, form.voice, {
-        emotion: emotionForLine(line),
-        adventureId,
-      })
-      const url = URL.createObjectURL(blob)
-      const audio = new Audio(url)
-      previewAudioRef.current = audio
-      audio.onended = () => {
-        URL.revokeObjectURL(url)
-        previewAudioRef.current = null
-      }
-      await audio.play()
-    } catch (e) {
-      toast(e.message)
-    } finally {
-      setPreviewing(false)
-    }
-  }
 
   // Recria o form quando o card muda no backend (ex.: após salvar/reload).
   useEffect(() => {
@@ -665,13 +616,10 @@ function NpcRow({
               className="min-w-0 flex-1 rounded-lg border border-subtle bg-surface px-2 py-1 text-sm outline-none focus:border-accent-pri"
             >
               <option value="">Sem voz</option>
-              {['M1', 'M2', 'M3', 'F1', 'F2', 'F3'].map((v) => (
-                <option key={v} value={v}>{v}</option>
-              ))}
-              {(clonedVoices || []).map((c) => (
+              {voiceOptions.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
-              {form.voice && form.voice.startsWith('cv_') && !(clonedVoices || []).some((c) => c.id === form.voice) && (
+              {form.voice && !voiceOptions.some((c) => c.id === form.voice) && (
                 <option value={form.voice}>{form.voice}</option>
               )}
             </select>
@@ -703,15 +651,7 @@ function NpcRow({
                 }}
               />
             )}
-            <button
-              onClick={previewVoice}
-              disabled={form.voice === '' || previewing}
-              title={form.voice === '' ? 'Escolha uma voz para ouvir' : 'Ouvir esta voz'}
-              aria-label={form.voice === '' ? 'Escolha uma voz para ouvir' : 'Ouvir esta voz'}
-              className="rounded-md border border-subtle px-2 py-1 text-xs text-secondary hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {previewing ? '⏳' : '▶'}
-            </button>
+            <NpcVoicePreview voice={form.voice} name={form.title} description={form.entry} adventureId={adventureId} />
           </label>
           <button
             onClick={() => setSheetOpen((o) => !o)}
@@ -878,7 +818,7 @@ function NpcRow({
 
 // Aba NPCs: roster dos cards type==='character' da aventura, com retratos
 // gerados pela fila assíncrona de jobs (v0.3.0).
-export default function NpcsTab({ adventure }) {
+export default function NpcsTab({ adventure, currentUser }) {
   const toast = useToast()
   const { ask, bar } = useConfirm()
   const [npcName, setNpcName] = useState('')
@@ -891,7 +831,7 @@ export default function NpcsTab({ adventure }) {
   const [webOn, setWebOn] = useState(false)
   const [webSources, setWebSources] = useState([])
   const [regeneratingId, setRegeneratingId] = useState(null)
-  const [clonedVoices, setClonedVoices] = useState([])
+  const { options: voiceOptions, addVoice, removeVoice } = useNpcVoices(currentUser)
   const [dismissed, setDismissed] = useState(() => new Set())
   const prevStatuses = useRef({})
 
@@ -906,10 +846,6 @@ export default function NpcsTab({ adventure }) {
   useEffect(() => {
     reload()
   }, [reload])
-
-  useEffect(() => {
-    api.voice.list().then((data) => setClonedVoices(data.cloned || [])).catch(() => setClonedVoices([]))
-  }, [])
 
   // Retrato, ficha e CRUD chegam pelo bus do Play. O poll abaixo fica de fallback.
   useEffect(() => {
@@ -1205,6 +1141,8 @@ export default function NpcsTab({ adventure }) {
   return (
     <div>
       {bar}
+      <CharacterCatalog adventure={adventure} canCast={Boolean(currentUser && currentUser === adventure.owner)}
+        cards={cards} voiceOptions={voiceOptions} />
       {namingNpc && (
         <div className="mb-2 flex flex-col gap-1">
           <input
@@ -1306,11 +1244,9 @@ export default function NpcsTab({ adventure }) {
                 onPortraitFromPhoto={portraitFromPhoto}
                 onGenerateTurnaround={generateTurnaround}
                 onDelete={remove}
-                clonedVoices={clonedVoices}
-                onVoiceSaved={(voice) => setClonedVoices((list) => (
-                  list.some((c) => c.id === voice.id) ? list : [...list, { id: voice.id, name: voice.name }]
-                ))}
-                onVoiceDeleted={(id) => setClonedVoices((list) => list.filter((c) => c.id !== id))}
+                voiceOptions={voiceOptions}
+                onVoiceSaved={addVoice}
+                onVoiceDeleted={removeVoice}
               />
               {showError && (
                 <div className="mt-1 flex items-start justify-between gap-2 rounded-lg border border-danger-900 bg-danger-950/60 px-3 py-2 text-xs text-danger-300">
