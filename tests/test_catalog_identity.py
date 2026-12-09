@@ -62,25 +62,29 @@ def servers(first, *, pages=None, search=None, verify=None):
     return httpx.MockTransport(respond)
 
 
-def test_vague_spelling_with_brazilian_singer_context():
+@pytest.mark.parametrize("prompt", ["crie a cantora Anita do Brasil", "Crie a cantora Anita do Brasil.",
+                                    "CRIE A CANTORA ANITA DO BRASIL!"])
+def test_vague_spelling_with_brazilian_singer_context(prompt):
     bio = "Larissa de Macedo Machado, conhecida como Anitta, é uma cantora brasileira."
-    other = "Anita Garibaldi foi uma revolucionária brasileira."
+    other = "Anita é uma cantora portuguesa."
     pages = {("pt", "Anitta"): article("Anitta", bio),
-             ("pt", "Anita Garibaldi"): article("Anita Garibaldi", other)}
+             ("pt", "Anita (cantora)"): article("Anita (cantora)", other)}
 
     def search(query):
         assert "Anita" in query and "cantora" in query
-        return ["Anita Garibaldi", "Anitta"]
+        return ["Anita (cantora)", "Anitta"]
 
-    def choose(prompt):
-        assert prompt["pedido"] == "crie a cantora Anita do Brasil"
-        options = {p["title"]: p["page"] for p in prompt["pages"]}
-        assert options.keys() == {"Anitta", "Anita Garibaldi"}
-        return {"page": options["Anitta"], "evidence": "é uma cantora brasileira"}
+    def choose(payload):
+        assert payload["pedido"] == prompt
+        options = {p["title"]: p["passages"] for p in payload["pages"]}
+        assert options.keys() == {"Anitta", "Anita (cantora)"}
+        assert options["Anita (cantora)"][0]["text"] == other
+        evidence = next(p for p in options["Anitta"] if p["text"] == bio)
+        return {"evidence_id": str(evidence["id"])}
 
     api = servers(proposal("Anita", "public", candidate="Anita", clue="cantora Anita do Brasil"),
                   pages=pages, search=search, verify=choose)
-    result = identity.resolve("", "crie a cantora Anita do Brasil", transport=api)
+    result = identity.resolve("", prompt, transport=api)
     assert result == {"name": "Anitta", "kind": "public", "description_supplied": False,
                       "wiki_title": "Anitta", "evidence_url": "https://pt.wikipedia.org/wiki/Anitta",
                       "evidence_excerpt": bio}
@@ -93,7 +97,7 @@ def test_vague_spelling_with_brazilian_singer_context():
 def test_various_public_figures_by_name_only(name, bio):
     page = article(name, bio)
     api = servers(proposal(name, "public", candidate=name), pages={("pt", name): page},
-                  verify={"page": 1, "evidence": bio})
+                  verify={"evidence_id": 1})
     result = identity.resolve(name, "", transport=api)
     assert (result["kind"], result["wiki_title"], result["description_supplied"]) == ("public", name, False)
     assert result["evidence_url"] == page["content_urls"]["desktop"]["page"]
@@ -122,7 +126,7 @@ def test_uncorrected_subject_is_preserved_on_ambiguity_or_wrong_context():
     bio = "João Silva é um economista português."
     page = article("João Silva", bio)
     api = servers(proposal("João Silva", "public", candidate="João Silva", clue="nadador"),
-                  pages={("pt", "João Silva"): page}, verify={"page": 0, "evidence": ""})
+                  pages={("pt", "João Silva"): page}, verify={"evidence_id": 0})
     result = identity.resolve("João Silva", "O nadador da seleção", hint="public", transport=api)
     assert result["kind"] == "unknown" and result["name"] == "João Silva" and not result["evidence_url"]
 
@@ -157,9 +161,10 @@ def test_unavailable_local_model_never_falls_back_to_search(bad):
     assert result["kind"] == "private" and not result["evidence_url"]
 
 
-def test_verifier_must_quote_the_actual_page():
+@pytest.mark.parametrize("index", [0, None, -1, 2, True, 1.1, "foi uma atriz francesa"])
+def test_verifier_must_reference_a_supplied_passage(index):
     api = servers(proposal("Anitta", "public"), pages={("pt", "Anitta"): article("Anitta", "Anitta é cantora.")},
-                  verify={"page": 1, "evidence": "foi uma atriz francesa"})
+                  verify={"evidence_id": index})
     result = identity.resolve("Anitta", "", transport=api)
     assert result["kind"] == "unknown" and not result["wiki_title"]
 
@@ -170,7 +175,7 @@ def test_minor_marker_is_available_before_preparation():
     text = f"Zora (born {date.today().year - 14}) is a British actress."
     page = article("Zora", text, lang="en")
     api = servers(proposal("Zora", "public", clue="atriz"),
-                  pages={("en", "Zora"): page}, verify={"page": 1, "evidence": text})
+                  pages={("en", "Zora"): page}, verify={"evidence_id": 1})
     result = identity.resolve("Zora", "A atriz", transport=api)
     assert result["kind"] == "public" and result["minor"] is True
 
@@ -179,6 +184,6 @@ def test_negated_relationship_allows_identification():
     text = "Anitta é uma cantora brasileira."
     api = servers(proposal("Anitta", "public", clue="cantora brasileira"),
                   pages={("pt", "Anitta"): article("Anitta", text)},
-                  verify={"page": 1, "evidence": text})
+                  verify={"evidence_id": 1})
     result = identity.resolve("Anitta", "Não é minha amiga, é a cantora brasileira.", transport=api)
     assert result["kind"] == "public"

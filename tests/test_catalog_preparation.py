@@ -312,3 +312,21 @@ def test_inherited_visual_identity_survives_profile_revisions(client, monkeypatc
         if not attempt:
             response = client.patch("/api/character-catalog/" + cid, json={"brief": "Mecânica"})
             assert response.status_code == 200
+
+
+def test_queued_studio_video_reuses_existing_view_cycle(tmp_db, tmp_path):
+    room, card_id, prep = studio()
+    path = tmp_path / "giro.mp4"
+    path.write_bytes(b"preview")
+    with db.session() as conn:
+        db.cancel_job(conn, prep)
+        clip = db.insert_image(conn, adventure_id=room, action_seq=-1, kind="turnaround_clip",
+                               file_path=str(path), ref_id=card_id, media_type="video/mp4")
+        card = db.get_card(conn, room, card_id)
+        sheet = likeness.sheet_of(card)
+        sheet["reference"] = {"turnaround": {"split_image_id": "frame", "clip_image_id": clip["id"]}}
+        db.update_card(conn, room, card_id, {"sheet": json.dumps(sheet)})
+        job = jobs.enqueue(conn, "turnaround_clip", room, card_id, {"source_image_id": "frame", "prompt": "rotating"})
+    jobs._run_job(claim(), OFFLINE)
+    result = get(job["id"])["result"]
+    assert result["kept"] and result["clip"]["id"] == clip["id"]

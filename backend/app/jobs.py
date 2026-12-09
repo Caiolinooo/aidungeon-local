@@ -2826,7 +2826,10 @@ def _execute_turnaround(job: dict, transport: Any) -> dict:
             }
             likeness.set_turnaround(conn, card, reference, job_id=job["id"])
             video = image_client.turnaround_video_settings(img_cfg)
-            if video["engine"] != "none":
+            # O catálogo já publica a rotação das vistas. Evita carregar o
+            # modelo de vídeo da aventura só para substituir uma prévia pronta.
+            catalog_preview = clip and (job.get("payload") or {}).get("idle_only")
+            if video["engine"] != "none" and not catalog_preview:
                 enqueue(
                     conn, "turnaround_clip", job["adventure_id"], card_id,
                     {
@@ -2923,6 +2926,13 @@ def _execute_turnaround_clip(job: dict, transport: Any) -> dict:
     card, saved = current_turnaround()
     if card is None or str(saved.get("split_image_id") or "") != split_id:
         return {"card_id": card_id, "clip": None, "stale": True}
+    # Também cobre jobs duráveis enfileirados por versões anteriores.
+    if payload.get("idle_only") and saved.get("clip_image_id"):
+        with db.session() as conn:
+            clip = db.get_image(conn, saved["clip_image_id"])
+        if (clip and clip["ref_id"] == card_id and clip["adventure_id"] == job["adventure_id"]
+                and likeness.stored_image_path(clip["file_path"]).is_file()):
+            return {"card_id": card_id, "clip": db.image_ref(clip), "kept": True}
     with db.session() as conn:
         img_cfg = _job_image_settings(conn, job)
     if not img_cfg["enabled"]:
