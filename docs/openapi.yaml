@@ -1304,6 +1304,7 @@ paths:
                 references: {type: array, maxItems: 12, items: {type: string, format: uri}}
                 voice: {type: string}
                 auto_prepare: {type: boolean}
+                reference_description: {type: string, maxLength: 2000, description: 'Referência de aparência ou personalidade fornecida pelo jogador.'}
                 identity_mode: {type: string, enum: [auto, public, private, fictional]}
       responses:
         '200':
@@ -5415,6 +5416,7 @@ components:
         identity_kind: {type: string, enum: [public, private, fictional, unknown]}
         identity_status: {type: string, enum: [ready, needs_references]}
         identity_url: {type: string, description: 'Página pública que confirmou a identidade, quando disponível.'}
+        reference_description: {type: string}
         auto_prepare: {type: boolean}
         studio_adventure_id: {type: string}
         studio_card_id: {type: string}

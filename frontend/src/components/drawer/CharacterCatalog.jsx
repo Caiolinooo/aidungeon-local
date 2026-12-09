@@ -50,6 +50,7 @@ function CatalogForm({ entry, adventureId, npcs = [], voiceOptions, onSaved, onC
   const [sourceId, setSourceId] = useState('')
   const [name, setName] = useState(entry?.name || '')
   const [brief, setBrief] = useState(entry?.brief || '')
+  const [description, setDescription] = useState(entry?.reference_description || '')
   const [voice, setVoice] = useState(entry?.voice || '')
   const [references, setReferences] = useState((entry?.references || []).join('\n'))
   const [identityMode, setIdentityMode] = useState(initialMode(entry))
@@ -84,6 +85,7 @@ function CatalogForm({ entry, adventureId, npcs = [], voiceOptions, onSaved, onC
       if (entry) {
         const patch = {}
         if (fields.brief !== original.brief) patch.brief = fields.brief
+        if (description.trim() !== (original.reference_description || '')) patch.reference_description = description.trim()
         if (voice !== original.voice) patch.voice = voice
         if (JSON.stringify(urls) !== JSON.stringify(original.references)) patch.references = urls
         if (identityMode !== initialMode(original)) patch.identity_mode = identityMode
@@ -128,6 +130,12 @@ function CatalogForm({ entry, adventureId, npcs = [], voiceOptions, onSaved, onC
             placeholder={sourceId ? 'Descreva o NPC fora da história de origem' : 'Descreva quem você quer criar, a aparência ou a personalidade'}
             value={brief} onChange={(e) => setBrief(e.target.value)} />
         </label>
+        {entry && (needsReferences || entry.identity_kind === 'private' || description || original.reference_description) &&
+          <label className={label}>Referência de aparência ou personalidade
+            <textarea className={field} rows={2} maxLength={2000} value={description}
+              placeholder="Ex.: tem cabelo cacheado e costuma fazer piadas quando fica nervosa."
+              onChange={(e) => setDescription(e.target.value)} />
+          </label>}
         <label className={label}>Tipo de personagem
           <select className={field} value={identityMode} onChange={(e) => setIdentityMode(e.target.value)}>
             <option value="auto">Identificar automaticamente</option>

@@ -125,6 +125,7 @@ def _entry(conn, owner, card):
         "identity_mode": sheet.get("catalog_identity_mode", "auto"),
         "identity_status": "needs_references" if catalog_preparation.needs_references(sheet) else "ready",
         "identity_url": public_url(sheet.get("catalog_identity_url")),
+        "reference_description": sheet.get("catalog_reference_description", ""),
         "auto_prepare": sheet.get("catalog_auto_prepare") is True,
         "references": [u for u in _list(sheet.get("catalog_references")) if public_url(u)],
         "voice": _voice(conn, owner, card["voice"]),
@@ -369,7 +370,7 @@ def update(conn, owner, entry_id, changes, *, identity=None, previous=None):
     automatic = sheet.get("catalog_auto_prepare") is True
     enabled = changes.get("auto_prepare", automatic)
     profile_changed = any(key in changes and changes[key] != sheet.get("catalog_" + key)
-                          for key in ("brief", "references"))
+                          for key in ("brief", "references", "reference_description"))
     voice_changed = "voice" in changes and changes["voice"] != card["voice"]
     if voice_changed and changes["voice"]:
         require_voice(conn, owner, changes["voice"])
@@ -412,10 +413,10 @@ def update(conn, owner, entry_id, changes, *, identity=None, previous=None):
         for key in (*_PREPARED_FIELDS, "catalog_sources", "catalog_career",
                     "catalog_researched_at", "catalog_profile_hash"):
             sheet.pop(key, None)
-        for key in ("brief", "references"):
+        for key in ("brief", "references", "reference_description"):
             if key in changes:
                 sheet["catalog_" + key] = changes[key]
-        updates["entry"] = sheet.get("catalog_brief", "")
+        updates["entry"] = "\n".join(filter(None, (sheet.get("catalog_brief"), sheet.get("catalog_reference_description"))))
     sheet["catalog_auto_prepare"] = enabled
     updates["sheet"] = json.dumps(sheet, ensure_ascii=False)
     if voice_changed:

@@ -28,7 +28,7 @@ _FIELDS = ("appearance", "body", "clothing", "class", "personality", "humor", "s
 def needs_references(sheet):
     if sheet.get("catalog_identity_kind") not in ("private", "unknown"):
         return False
-    if sheet.get("catalog_description_supplied"):
+    if sheet.get("catalog_description_supplied") or sheet.get("catalog_reference_description"):
         return False
     refs = sheet.get("catalog_references") or []
     photo = sheet.get("reference") or {}
@@ -486,6 +486,8 @@ def _profile(job, transport):
             "vozes_ficcionais_pt_BR": voices}
     if sheet.get("catalog_identity_kind"):
         data["tipo_identificado"] = sheet["catalog_identity_kind"]
+    if sheet.get("catalog_reference_description"):
+        data["descricao_fornecida_pelo_jogador"] = sheet["catalog_reference_description"]
     inherited = sheet.get("catalog_visual_identity") or {}
     if inherited:
         data["identidade_visual_herdada"] = inherited

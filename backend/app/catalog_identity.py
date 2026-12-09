@@ -97,6 +97,65 @@ def _biography_candidate(page):
             and unquote(url.path).replace("_", " ") == "/wiki/" + page.title)
 
 
+_ARTIST = r"cantor(?:a)?|atriz|ator|compositor(?:a)?|escritor(?:a)?|apresentador(?:a)?|atleta"
+_NATIONS = {"brasil": ("brasileira", "brasileiro"), "portugal": ("portuguesa", "portugues"),
+            "argentina": ("argentina", "argentino"), "mexico": ("mexicana", "mexicano"),
+            "franca": ("francesa", "frances"), "espanha": ("espanhola", "espanhol"),
+            "estados unidos": ("estadunidense", "norte-americana", "norte-americano")}
+_ARTIST_REQUEST = re.compile(
+    rf"(?:(?:crie|cadastre|adicione|quero) )?(?:a |o )?(?P<role>{_ARTIST}) "
+    rf"(?P<name>[^.,:;!?]+?) (?:do|de|da|dos) (?P<country>{'|'.join(_NATIONS)})[.!?]*", re.I)
+
+
+def _artist_request(name, brief):
+    # Só cobre um pedido inteiro de profissão pública, nome e país. Qualquer
+    # detalhe adicional, como uma relação pessoal ou uma obra, exige interpretação.
+    requests = [f"{name} {brief}", f"{brief} {name}"]
+    role_origin = re.fullmatch(rf"(?:a |o )?({_ARTIST}) ((?:do|de|da|dos) .+)", _normalized(brief))
+    if name and role_origin:
+        requests.append(f"{role_origin[1]} {name} {role_origin[2]}")
+    for request in requests:
+        match = _ARTIST_REQUEST.fullmatch(_normalized(request))
+        if match and len(match["name"].split()) <= 5:
+            return match
+    return None
+
+
+def _artist_biography(match, transport):
+    subject, role, country = match["name"], match["role"], match["country"]
+    name_key = re.sub(r"(.)\1+", r"\1", subject)
+    pages = {}
+    researched = False
+    with likeness._client(transport) as client:
+        titles = likeness._search_fulltext(client, "pt", f"{subject} {role} {country}", limit=6)
+        for title in dict.fromkeys([*titles, subject]):
+            base = _normalized(title.split(" (")[0])
+            if re.sub(r"(.)\1+", r"\1", base) != name_key:
+                continue
+            page = likeness._fetch_summary(client, "pt", title)
+            if not _biography_candidate(page):
+                continue
+            words = set(re.findall(r"[\w-]+", _normalized(page.description)))
+            researched = researched or bool(words)
+            if role in words and words.intersection(_NATIONS[country]):
+                pages[page.page_url] = page
+    if len(pages) == 1:
+        page = next(iter(pages.values()))
+        return page, page.description
+    return False if researched else None
+
+
+def _confirmed(result, page, passage):
+    excerpt = page.extract[:1000]
+    if passage not in excerpt:
+        excerpt = f"{passage}. {excerpt}"[:1000]
+    result.update(kind="public", name=page.title.split(" (")[0], wiki_title=page.title,
+                  evidence_url=page.page_url, evidence_excerpt=excerpt)
+    if page.minor:
+        result["minor"] = True
+    return result
+
+
 def _verify(cfg, request, pages, transport):
     candidates = []
     evidence = {}
@@ -164,22 +223,35 @@ def resolve(name: str, brief: str, *, hint: str = "auto", transport=None) -> dic
     name, brief = name.strip(), brief.strip()
     original = name + "\n" + brief
     forced = hint if hint in {"private", "fictional"} else ""
-    if not forced and any(not _NEGATED_RELATION.search(original[:m.start()])
-                          for m in _PERSONAL.finditer(original)):
+    relation = next((m for m in _PERSONAL.finditer(original) if not _NEGATED_RELATION.search(original[:m.start()])), None)
+    if not forced and relation:
         forced = "private"
-    result = {"kind": forced or "unknown", "name": name, "wiki_title": "", "evidence_url": "",
-              "description_supplied": False}
+    given = None
+    if forced == "private" and relation:
+        given = re.match(r"([A-ZÀ-Þ][\w'-]*(?: (?:d[ao]s? |de )?[A-ZÀ-Þ][\w'-]*)*)",
+                         original[relation.end():].lstrip(" ,:"))
+    explicit_look = bool(re.search(
+        r"(?:^|[.!]\s*)\s*(?:(?:ela|ele) )?(?:tem|possui) (?:sardas\b|(?:olhos|cabelos?|pele) [\w-]+)",
+        brief, re.I))
+    result = {"kind": forced or "unknown", "name": given[1] if given else name, "wiki_title": "", "evidence_url": "",
+              "description_supplied": explicit_look}
     request = {"nome": name, "pedido": brief}
     if not name and not brief:
         return result
     try:
+        if not forced and (artist := _artist_request(name, brief)):
+            match = _artist_biography(artist, transport)
+            if match is False:
+                return result
+            if match:
+                return _confirmed(result, *match)
         with db.session() as conn:
             cfg = catalog_preparation.language_settings(conn)
         proposal = _ask(cfg, _INTERPRET, {**request, "modo": forced or hint}, transport)
-        subject = _quote(proposal.get("name"), original) or name
+        subject = (given[1] if given else _quote(proposal.get("name"), original)) or name
         result["name"] = subject[:160]
         trait = _quote(proposal.get("trait"), original)
-        result["description_supplied"] = bool(trait and trait.casefold() != subject.casefold()
+        result["description_supplied"] = explicit_look or bool(trait and trait.casefold() != subject.casefold()
                                               and not _PERSONAL.fullmatch(trait))
         kind = proposal.get("kind")
         if kind == "fictional" and not forced:
@@ -204,15 +276,7 @@ def resolve(name: str, brief: str, *, hint: str = "auto", transport=None) -> dic
         if not clue and _normalized(candidate.split(" (")[0]) != _normalized(subject):
             return result
         if match := _public_page(cfg, request, subject, candidate, clue, transport):
-            page, passage = match
-            excerpt = page.extract[:1000]
-            if passage not in excerpt:
-                excerpt = f"{passage}. {excerpt}"[:1000]
-            result.update(kind="public", name=page.title.split(" (")[0],
-                          wiki_title=page.title, evidence_url=page.page_url,
-                          evidence_excerpt=excerpt)
-            if page.minor:
-                result["minor"] = True
+            return _confirmed(result, *match)
     except (GameError, llm_client.LlmError, ValueError, TypeError, httpx.HTTPError):
         # Falha na inferência ou na rede mantém o resultado sem fonte confirmada.
         pass

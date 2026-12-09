@@ -71,7 +71,7 @@ def test_vague_spelling_with_brazilian_singer_context(prompt):
              ("pt", "Anita (cantora)"): article("Anita (cantora)", other)}
 
     def search(query):
-        assert "Anita" in query and "cantora" in query
+        assert "anita" in query.casefold() and "cantora" in query
         return ["Anita (cantora)", "Anitta"]
 
     def choose(payload):
@@ -210,3 +210,22 @@ def test_negated_relationship_allows_identification():
                   verify={"evidence_id": 1})
     result = identity.resolve("Anitta", "Não é minha amiga, é a cantora brasileira.", transport=api)
     assert result["kind"] == "public"
+
+
+@pytest.mark.parametrize("nation,expected", [("austríaca","public"), ("brasileira","unknown")])
+def test_artist_biographies_compare_country_and_detect_multiple_matches(nation, expected):
+    pages = {("pt", "Anita (artista)"): {**article("Anita (artista)", "Anita é uma intérprete."),
+                                       "description": "cantora " + nation},
+             ("pt", "Anitta"): {**article("Anitta", "Anitta é uma intérprete."),
+                                "description": "cantora brasileira"}}
+    api = servers(AssertionError("Esse pedido pode ser verificado sem chamar o modelo."),
+                  pages=pages, search=lambda _: ["Anita (artista)", "Anitta"])
+    result = identity.resolve("", "Crie a cantora Anita do Brasil.", transport=api)
+    assert result["kind"] == expected
+    assert bool(result["evidence_url"]) == (expected == "public")
+
+
+def test_relation_and_literal_appearance_survive_bad_model_parsing():
+    api = servers("conteúdo inválido")
+    known = identity.resolve("Crie minha amiga Anitta", "Ela tem olhos verdes.", transport=api)
+    assert (known["name"], known["kind"], known["description_supplied"]) == ("Anitta", "private", True)

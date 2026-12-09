@@ -59,6 +59,7 @@ class UpdateEntry(BaseModel):
     voice: str | None = Field(default=None, max_length=160)
     auto_prepare: bool | None = None
     identity_mode: IdentityMode | None = None
+    reference_description: str | None = Field(default=None, max_length=2000)
 
 
 class CastEntry(BaseModel):

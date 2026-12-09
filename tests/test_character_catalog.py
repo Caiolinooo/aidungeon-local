@@ -314,3 +314,19 @@ def test_reference_upload_respects_draft_preparation_preference(client, monkeypa
         result = next(e for e in client.get(API).json() if e["id"] == draft["id"])
         assert result["identity_status"] == "ready" and result["photo_status"] == "upload"
         assert result["preparation"]["status"] == ("pending" if requested else "idle")
+
+
+def test_user_can_supply_an_explicit_personality_reference_without_model_or_internet(client, monkeypatch):
+    monkeypatch.setattr(catalog_identity, "resolve", lambda name, brief, **_: {
+        "kind": "private", "name": "Rui", "evidence_url": "", "wiki_title": "", "description_supplied": False})
+    draft = create(client, name="Meu amigo Rui")
+    path = API + "/" + draft["id"]
+    assert draft["identity_status"] == "needs_references"
+    monkeypatch.setattr(catalog_identity, "resolve", lambda *a, **kw: pytest.fail("Referência já fornecida"))
+    observation = "Responde às perguntas dos amigos com adivinhas."
+    e = client.patch(path, json={"reference_description": observation}).json()
+    assert e["identity_status"] == "ready" and observation in e["profile"]
+    card = client.post(cast_url(owned("Teste"), e)).json()
+    assert observation in card["entry"]
+    e = client.patch(path, json={"reference_description": ""}).json()
+    assert e["identity_status"] == "needs_references"
