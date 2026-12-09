@@ -11,6 +11,14 @@ do **ambiente** (lugar, hora, clima), das **pessoas ao redor** e da
 **história** já contada. Pedido literal: "Melhora tudo isso. Inclui mais
 sentimentos, mais desdobramentos, deixa mais dinâmico e mais flexível."
 
+Correções do dono sobre a primeira versão:
+- "Todos podem morrer, inclusive meu personagem (mas pode haver loopholes:
+  como por exemplo ser imortal, ter um anel de imortalidade, poção da
+  imortalidade, ser um deus e por aí vai)."
+- "Todos devem ser afetados, inclusive fome e sede pode matar. (Claro pode
+  haver loopholes, exemplo, vampiro só sente sede de sangue, um deus não
+  precisa necessariamente se alimentar.)"
+
 Ele escolheu a opção C (simulação total, estilo RimWorld) se der para rodar
 leve; senão, a B. Este design é a C feita leve: o núcleo da simulação é
 código comum, sem IA; a IA só entra nas bordas, em lote.
@@ -31,6 +39,11 @@ código comum, sem IA; a IA só entra nas bordas, em lote.
 - O narrador e o mestre (adjudicador) leem ambiente, sentimentos, desejos e
   o que cada NPC presente estava fazendo.
 - Custo de IA por turno igual ou menor que hoje.
+- Necessidades (incluindo sede, nova) valem para todos, jogador incluído, e
+  fome e sede podem matar.
+- Todos podem morrer, jogador incluído. As exceções vêm da natureza do
+  personagem, de itens, de efeitos e de poderes (imortal, anel, poção, deus,
+  vampiro que só tem sede de sangue).
 
 **Não-objetivos**
 - Não troca o narrador nem o adjudicador; eles ganham contexto.
@@ -46,6 +59,10 @@ código comum, sem IA; a IA só entra nas bordas, em lote.
 - O turno fica mais lento ou mais caro.
 - A interface vira uma parede de números.
 - Notícias triviais em excesso ("Fulano comeu pão").
+- Morte sem aviso: fome e sede só matam depois de avisos claros e tempo para
+  reagir.
+- Exceção ignorada: imortal morrendo à toa, deus com fome, vampiro saciado
+  com pão.
 - Os textos prontos da simulação descrevem sexo; romance fica em paixão e
   namoro, o resto é com o narrador e as regras de conteúdo que já existem.
 
@@ -122,14 +139,20 @@ prosa mata, fere ou prende alguém, a simulação obedece.
 ### 6.2 Onde fica cada dado
 
 - **Perfil** (muda pouco): na ficha do card, chave `life_profile`:
-  `traits`, `desires` iniciais, `home`, `work`, `source_hash` (hash dos campos
-  da ficha usados na extração, para saber quando refazer).
+  `traits`, `desires` iniciais, `home`, `work`, `nature` (6.9),
+  `source_hash` (hash da ficha, inventário, efeitos e poderes usados na
+  extração, para saber quando refazer). O personagem do jogador também tem
+  `life_profile` (sem `home`/`work` obrigatórios).
 - **Estado vivo** (muda o tempo todo): em `sim_state["life"]`.
-  - `world_on`: liga a vida dos NPCs (novo; padrão ligado).
-  - `enabled`: continua significando necessidades do **jogador** (opt-in).
-  - `npcs[card_id]`: `needs`, `place` (id do card de local ou `""`),
-    `activity`, `reason`, `feelings[]`, `desires[]`, `pinned_until`,
-    `asleep`.
+  - `world_on`: liga a vida do mundo (novo; padrão ligado; o JSON do mundo
+    pode desligar em `life.enabled: false`).
+  - `enabled`: deixa de ser um interruptor do jogador; necessidades valem para
+    todos (o mundo pode desligar em `survival.enabled: false`).
+  - `npcs[card_id]`: `needs`, `deprivation` (horas em zero por necessidade),
+    `place` (id do card de local ou `""`), `activity`, `reason`,
+    `feelings[]`, `desires[]`, `pinned_until`, `asleep`.
+  - O jogador continua em `sim_state["actors"][key]`, com `needs` e
+    `deprivation` também.
   - `weather`: estado atual e próxima troca.
   - `events[]`: últimos 300 acontecimentos (os mais antigos saem).
   - `known[]`: ids de eventos que o jogador conhece, com "visto" ou não.
@@ -285,14 +308,89 @@ Tamanho: até 40 NPCs simulados em detalhe (os mais recentes na história e os
 de maior vínculo com o jogador); o resto fica "dormente" (só decai
 sentimentos). Meta: menos de 50 ms por hora de jogo com 40 NPCs na VM.
 
-### 6.9 Mortes fora de cena
+### 6.9 Corpo, morte e exceções
 
-Permitidas, mas raras e sempre com causa (briga grave, lugar perigoso,
-doença). Nunca para quem está na cena, no grupo do jogador, tem vínculo
-`relationship` ≥ 60 com ele ou é citado por uma missão aberta ou um gatilho
-ativo (quem entrega, `stage`, `party`, `relation`). No máximo uma por semana do jogo por aventura.
-Chave do mundo `life.offscreen_deaths` (ligada por padrão) desliga. A morte
-grava `status: dead` na ficha, memória nos próximos e uma notícia.
+**Necessidades para todos.** Jogador e NPCs: fome, **sede** (nova), energia,
+higiene, social, diversão, bexiga. A atividade nova "beber" entra no
+classificador de intenção (`sim/intent.py`, `ACTIVITIES`) e na estimativa das
+aventuras sem regras (comer, beber, dormir detectados na ação e na narração).
+
+**Estágios e avisos.** Cada necessidade tem estágios (ok, leve, forte,
+crítico). Fome, sede e energia em zero começam a contar privação:
+- sede: fraqueza depois de ~1 dia sem beber; risco de morte a partir de
+  ~3 dias;
+- fome: fraqueza depois de ~3 dias, depois desnutrição; risco de morte a
+  partir de ~3 semanas;
+- energia: em zero desmaia (já existe); dias sem dormir trazem alucinação e
+  colapso, mas não matam sozinhos.
+
+Fraqueza e desnutrição viram condições do corpo (`body_state`) com
+penalidade nos testes. O jogador vê o estágio na barra da cena e no cartão do
+turno bem antes de qualquer risco. O narrador recebe o estágio quando não
+está ok. Os números ficam na seção nova `survival` do JSON do mundo (taxas,
+dias até a morte, `enabled`).
+
+**Escassez.** Comer e beber dependem do ambiente: é preciso ter comida ou
+água ao alcance (lugar de comida e bebida, casa, rio, item de comida no
+inventário) e dinheiro quando é comprado. O mundo ou uma região pode ter
+`scarcity` (fartura, normal, escassez, fome). Em escassez, NPC pobre passa
+fome, mendiga ou rouba, e isso vira evento e desejo.
+
+**Natureza: as exceções.** Cada personagem, jogador e NPC, tem `nature`:
+
+```
+nature = {
+  needs: {fome: "normal" | "none" | {"replaced_by": "sangue"}, sede: ..., ...},
+  death: "mortal" | "immortal" | "revives",
+  revive: {"source": "poção da imortalidade", "uses": 1} | null,
+  weaknesses: ["estaca no coração", "luz do sol"],
+  sources: ["ficha: vampiro", "item: anel de imortalidade"],
+}
+```
+
+Quatro fontes se somam:
+- **ficha** (raça, espécie, classe, condição): vampiro (sem fome nem sede
+  comuns, sede de sangue, fraco à luz do sol e à estaca), deus (sem
+  necessidades, imortal), morto-vivo, androide (energia vira bateria),
+  fantasma etc.;
+- **itens** no inventário ou equipados (`sim/gear.py`): o anel de
+  imortalidade vale enquanto está no dedo;
+- **efeitos ativos** (`consequences.py`): poção bebida, maldição, bênção, com
+  duração quando houver;
+- **poderes e traços** (`sim/traits.py`) e **regras do mundo** (o pacote ou o
+  JSON do mundo podem declarar espécies).
+
+A chamada de perfil (6.12) monta `nature` a partir disso e refaz quando a
+ficha, o inventário, os efeitos ou os poderes mudam. Sem IA, palavras-chave
+cobrem os casos comuns. Necessidade substituída usa a mesma mecânica com
+outra fonte: o vampiro só mata a sede com sangue, e caçar vira ação e desejo.
+
+**Checagem de morte.** Toda causa letal (PV a 0, privação letal, evento da
+simulação, golpe narrado) passa por uma função só:
+1. a causa bate com uma fraqueza: morre, mesmo sendo imortal;
+2. `immortal`: não morre; o narrador recebe "não pode morrer: <fonte>" e
+   narra a sobrevivência (regenera, levanta, o corpo se recompõe), com custo
+   quando fizer sentido;
+3. `revives` com uso sobrando: gasta o uso (o item some, o efeito acaba) e
+   volta;
+4. senão, morre.
+
+NPC morto ganha `status: dead`, memória nos próximos e uma notícia.
+Ressurreição continua exigindo prosa explícita
+(`death_rules.resurrection_established`).
+
+**Morte do jogador.** Passa a ser real por padrão, inclusive em aventuras sem
+pacote de regras (hoje o padrão é nocaute, `ending.DEFAULT_DEATH`). Mundos
+que declaram `death.permadeath: false` com uma volta própria mantêm essa
+volta, porque ela é a exceção daquele mundo. É o caso dos três mundos
+iniciais: a Beata, a cápsula médica e a Ordem do Poço. O que acontece depois
+da morte está na seção 11.
+
+**Mortes fora de cena.** Qualquer NPC pode morrer, sempre com causa: briga,
+lugar perigoso, doença, fome, sede, velhice. Quem está na cena só morre pela
+história, não pela simulação. Morte de NPC de missão mexe na missão
+(desdobramento). A chave `life.offscreen_deaths` do mundo (ligada por
+padrão) desliga.
 
 ### 6.10 História alimentando a simulação
 
@@ -329,7 +427,7 @@ está por perto, e o narrador decide.
 
 | Chamada | Quando | Antes | Depois |
 |---|---|---|---|
-| Perfil do NPC | 1 vez por NPC (e quando a ficha muda), em lote de até 6, job em segundo plano | não existia | ~1 por NPC na vida toda |
+| Perfil do personagem (traços, desejos, casa, trabalho, natureza) | 1 vez por personagem (e quando ficha, inventário, efeitos ou poderes mudam), em lote de até 6, job em segundo plano | não existia | ~1 por personagem, mais as mudanças |
 | Crônica do dia | quando um ou mais dias do jogo passam **durante a partida** e houve evento importante; até 8 eventos viram frases e até 3 NPCs escrevem reflexão | `tick_day`: 1 por NPC a cada 5 turnos | no máximo 1 por turno, mesmo se o turno pular vários dias |
 | Mente pós-turno | todo turno, depois da resposta | todos os NPCs vivos | só os da cena, com sentimentos e desejos |
 | Adjudicador | todo turno, antes da resposta | igual | mesma resposta, até 4 linhas a mais de entrada |
@@ -366,20 +464,27 @@ crônica. Assim o dono pode apontar para o Qwen local da VM e não pagar nada.
 
 - **Barra da cena**: ao lado do lugar, hora e clima pequenos
   ("20h · chuva"). O anel do rosto do NPC usa a emoção base do sentimento
-  dominante; a dica mostra "Tomás · ressentido com você".
+  dominante; a dica mostra "Tomás · ressentido com você". No lado do estado,
+  as necessidades do jogador que não estão ok ("Com sede", "Faminto" em
+  vermelho quando crítico) e, quando houver, a exceção ativa ("Imortal: anel").
+- **Cartão do turno**: avisos de corpo ("Você está desidratando: 1 dia sem
+  beber") e exceções usadas ("O anel de imortalidade te trouxe de volta").
 - **Aba NPCs**, por NPC: "Agora: no Mercado, negociando"; até 3 sentimentos
   em texto colorido com intensidade e alvo; desejo principal com barra de
   progresso; até 3 relações com outros NPCs em palavras (ama, confia, teme,
-  odeia, rival); últimos 3 acontecimentos.
+  odeia, rival); natureza quando foge do comum ("vampiro: só sangue; fraco ao
+  sol"); últimos 3 acontecimentos.
 - **Diário**: seção nova "Notícias e boatos" (o que o jogador sabe, novos
-  marcados). O interruptor "Modo Vida" vira "Necessidades do seu personagem".
-  Um interruptor "Vida dos NPCs" por aventura (padrão ligado).
+  marcados). O interruptor "Modo Vida" sai: vida e necessidades valem para
+  todos, e quem desliga é o mundo (`life.enabled`, `survival.enabled`).
+  O tempo automático continua lá.
 
 ### 6.15 Aventuras existentes
 
-No primeiro turno depois do deploy: liga `world_on`, mantém `enabled` como
-estava, sincroniza NPCs, atribui lugares, migra `life.relations` para a
-ficha (`affinity`), põe os perfis na fila. Jobs `npc_day_tick` já na fila
+No primeiro turno depois do deploy: liga `world_on` e as necessidades de
+todos, começando em 80 e com privação zero (ninguém começa morrendo),
+sincroniza NPCs, atribui lugares, migra `life.relations` para a ficha
+(`affinity`), põe os perfis (com natureza) na fila. Jobs `npc_day_tick` já na fila
 passam a executar a crônica do dia. O passe automático a cada 5 turnos sai.
 
 Os gatilhos `relation a|b` (`sim/triggers.py`) liam `life.relations`, numa
@@ -395,12 +500,16 @@ missões: isso é desdobramento desejado. A trava é só a de morte (6.9).
    ambiente básico (hora, clima, tipo de lugar, movimento), mente só com
    presentes e devolvendo sentimentos, contexto curto no adjudicador, rostos e
    aba NPCs mostrando sentimentos.
-2. **Mundo que anda**: perfis (job), lugares reais, ações por utilidade,
-   encontros NPC↔NPC com relações que sobem e descem, desejos, eventos,
-   migração (incluindo gatilhos `relation`).
-3. **Notícias**: boatos, crônica do dia em lote (substitui `tick_day`),
-   mortes fora de cena com travas, Diário "Notícias e boatos", função de
-   modelo "Vida do mundo".
+2. **Corpo e morte**: sede, necessidades para todos com estágios e avisos,
+   privação letal, escassez, natureza e exceções (perfil com `nature`),
+   checagem de morte única, morte real do jogador e o que vem depois
+   (seção 11).
+3. **Mundo que anda**: perfis completos (job), lugares reais, ações por
+   utilidade, encontros NPC↔NPC com relações que sobem e descem, desejos,
+   eventos, mortes fora de cena com causa, migração (incluindo gatilhos
+   `relation`).
+4. **Notícias**: boatos, crônica do dia em lote (substitui `tick_day`),
+   Diário "Notícias e boatos", função de modelo "Vida do mundo".
 
 Cada fase vai ao ar sozinha (teste, depois produção), checando sessão do
 Colab e tráfego antes.
@@ -421,9 +530,10 @@ Colab e tráfego antes.
 
 ## 9. Decisões que tomei (o dono pode mudar)
 
-1. Vida dos NPCs ligada por padrão em todas as aventuras; necessidades do
-   jogador continuam opcionais.
-2. Mortes fora de cena permitidas, raras, com travas e interruptor.
+1. Vida e necessidades ligadas para todos, jogador incluído (pedido do dono);
+   o mundo pode desligar no JSON.
+2. Todos podem morrer, sempre com causa e passando pela checagem de
+   exceções (pedido do dono). Na cena, quem decide é a história.
 3. Catch-up de ausência com teto de 1 dia do jogo.
 4. Duas posturas novas: negociar e evitar.
 5. Função de modelo nova "Vida do mundo", caindo no modelo da crônica.
@@ -438,10 +548,13 @@ Colab e tráfego antes.
     automático sem jogador usam texto pronto.
 11. Combate só começa sozinho com margem clara e raiva ou ressentimento real;
     ruído nunca inicia briga.
-12. NPCs de missão ou gatilho ativo não morrem fora de cena; mudanças de
-    relação fora de cena podem mexer em missões.
+12. Mortes e mudanças de relação fora de cena podem mexer em missões.
 13. Clima e tipos de lugar genéricos, servindo para fantasia, ficção
     científica e mundo real; clima `nenhum` para lugares fechados.
+14. Mundos que já têm uma volta da morte (os três iniciais) mantêm essa volta
+    como a exceção daquele mundo; sem regra, a morte do jogador é real.
+15. Sede é uma necessidade nova; fome e sede só matam depois de estágios e
+    avisos (sede ~3 dias, fome ~3 semanas, ajustável pelo mundo).
 
 ## 10. Fica com quem constrói
 
@@ -449,3 +562,14 @@ Valores das tabelas (taxas, pesos de utilidade, decaimento, chances), lista
 final de sentimentos, palavras-chave dos tipos de lugar, modelos de frase dos
 eventos, prioridade dos jobs, desenho exato dos componentes da interface
 (seguindo o estilo atual: texto solto e colorido, sem caixinhas).
+
+## 11. Em aberto: depois que o personagem do jogador morre
+
+A decidir com o dono antes do plano:
+- **A. A aventura termina em derrota**, como a morte permanente já funciona
+  hoje (`sim/ending.py`): o narrador fecha a história e a aventura recusa
+  ações até o dono reabrir ou desfazer o último turno.
+- **B. O mundo continua e o jogador escolhe outro personagem**: um NPC que
+  ele já conhece, um herdeiro ou alguém novo. O mundo lembra do morto (luto,
+  boatos, inimigos que comemoram, itens que ficaram com alguém).
+
