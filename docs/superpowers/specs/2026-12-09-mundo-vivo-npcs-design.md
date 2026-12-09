@@ -150,12 +150,17 @@ prosa mata, fere ou prende alguém, a simulação obedece.
     todos (o mundo pode desligar em `survival.enabled: false`).
   - `npcs[card_id]`: `needs`, `deprivation` (horas em zero por necessidade),
     `place` (id do card de local ou `""`), `activity`, `reason`,
-    `feelings[]`, `desires[]`, `pinned_until`, `asleep`.
+    `desires[]`, `pinned_until`, `asleep`.
   - O jogador continua em `sim_state["actors"][key]`, com `needs` e
     `deprivation` também.
   - `weather`: estado atual e próxima troca.
   - `events[]`: últimos 300 acontecimentos (os mais antigos saem).
   - `known[]`: ids de eventos que o jogador conhece, com "visto" ou não.
+- **Sentimentos**: na ficha (`feelings`), porque mestre, mente, cena e aba
+  NPCs já leem a ficha. Cada item guarda `updated` (minuto absoluto do jogo)
+  e o decaimento é calculado na leitura, então a simulação não precisa
+  regravar fichas a cada hora; uma passada por dia do jogo regrava os que
+  mudaram.
 - **Relações NPC↔NPC**: um lugar só, a ficha (`progression.update_relation`,
   chaves `trust`, `fear`, `affinity`). O `life.relations` antigo migra para lá
   e deixa de ser usado.
