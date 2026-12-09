@@ -66,7 +66,7 @@ def servers(first, *, pages=None, search=None, verify=None):
                                     "CRIE A CANTORA ANITA DO BRASIL!"])
 def test_vague_spelling_with_brazilian_singer_context(prompt):
     bio = "Larissa de Macedo Machado, conhecida como Anitta, é uma cantora brasileira."
-    other = "Anita é uma cantora portuguesa."
+    other = "Anita é uma cantora austríaca."
     pages = {("pt", "Anitta"): article("Anitta", bio),
              ("pt", "Anita (cantora)"): article("Anita (cantora)", other)}
 
@@ -129,6 +129,29 @@ def test_uncorrected_subject_is_preserved_on_ambiguity_or_wrong_context():
                   pages={("pt", "João Silva"): page}, verify={"evidence_id": 0})
     result = identity.resolve("João Silva", "O nadador da seleção", hint="public", transport=api)
     assert result["kind"] == "unknown" and result["name"] == "João Silva" and not result["evidence_url"]
+
+
+def test_two_people_matching_the_same_name_and_job_remain_ambiguous():
+    pages = {("pt", title): article(title, f"{title} é uma cantora.")
+             for title in ("Lia Lima", "Lia Silva")}
+
+    def compare(payload):
+        assert {p["title"] for p in payload["pages"]} == {"Lia Lima", "Lia Silva"}
+        return {"evidence_id": "0"}
+
+    api = servers(proposal("Lia", "public", clue="cantora"), pages=pages,
+                  search=lambda _: ["Lia Lima", "Lia Silva"], verify=compare)
+    result = identity.resolve("Lia", "A cantora", transport=api)
+    assert result["kind"] == "unknown" and result["evidence_url"] == ""
+
+
+def test_chosen_wikipedia_description_is_included_in_stored_excerpt():
+    page = article("Zora", "Zora lançou seu primeiro disco em 2007.")
+    page["description"] = "cantora argentina"
+    api = servers(proposal("Zora", "public", clue="cantora"), pages={("pt", "Zora"): page},
+                  verify={"evidence_id": "1"})
+    result = identity.resolve("Zora", "A cantora da Argentina", transport=api)
+    assert result["evidence_excerpt"] == "cantora argentina. Zora lançou seu primeiro disco em 2007."
 
 
 def test_unqualified_ambiguous_name_and_first_name_expansion_require_a_clue():
