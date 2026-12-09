@@ -8,7 +8,7 @@ import re
 
 from app import db, npc_assets
 from app.sim import (
-    combat, creatures, ending, gear, intent, learning, life, outcomes, packs, progress, rng as sim_rng, rules, society,
+    combat, creatures, effects, ending, gear, intent, learning, life, outcomes, packs, progress, rng as sim_rng, rules, society,
     state, story, traits, triggers, world,
 )
 
@@ -177,11 +177,19 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         if time_info and time_info.get("crossed_midnight"):
             from app import jobs
             jobs.enqueue_day_tick(conn, adventure_id, reason="clock")
+        payload["turn"] = int(loaded.get("turn") or 0)
+        try:  # os efeitos só descrevem o turno: um estado estranho não pode derrubá-lo
+            payload["outcome"] = effects.decorate_outcome(payload.get("outcome"))
+            payload["effects"] = effects.compute(before, loaded, key, loaded)
+        except Exception:
+            log.warning("efeitos do turno falharam", exc_info=True)
+            payload["effects"] = []
         db.set_sim_state(conn, adventure_id, loaded)
         db.set_action_rules(conn, int(player_action["id"]), {
             "before": _lean(before),
             "after": _lean(state.snapshot(loaded)),
             "cards": cards_before,
+            "actor_key": key,
             "resolution": payload,
         })
     return {"resolution": payload}

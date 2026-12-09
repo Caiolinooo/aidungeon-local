@@ -412,6 +412,78 @@ def get_sim(adventure_id: str, info: auth.AuthInfo = Depends(auth.require_auth))
         return _view(adventure, info.user, conn)
 
 
+def _hud_view(sim: dict, user: str) -> dict:
+    """Barra da cena: o estado persistente que o jogador vê a cada turno.
+
+    Só dados públicos: missões visíveis ao jogador, inimigos engajados, grupo.
+    """
+    from app.sim import combat, effects, party as party_mod
+    life_on = isinstance(sim.get("life"), dict) and bool(sim["life"].get("enabled"))
+    engine_on = bool(sim.get("pack") or life_on or story.has_world(sim))
+    actor = (sim.get("actors") or {}).get(state.actor_key(user))
+    actor_view = None
+    if isinstance(actor, dict):
+        pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
+        prog = progress.view(sim, actor, pack) or {}
+        resources = actor.get("resources") if isinstance(actor.get("resources"), dict) else {}
+        gold = resources.get("gold")
+        actor_view = {
+            "name": actor.get("name") or "",
+            "hp": actor.get("hp"),
+            "hp_max": actor.get("hp_max"),
+            "down": bool(actor.get("down")),
+            "level": prog.get("level"),
+            "xp": prog.get("xp"),
+            "next_xp": prog.get("next_xp"),
+            "title": prog.get("title") or "",
+            "gold": int(gold) if isinstance(gold, (int, float)) and not isinstance(gold, bool) else None,
+            "currency": effects.currency(sim),
+            "points": prog.get("points") or 0,
+        }
+    visible = quests.public_quests(sim, owner=False)
+    open_rows = [row for row in visible if row.get("status") in ("accepted", "available")]
+    chosen = next((row for row in open_rows if row.get("status") == "accepted"), None) \
+        or (open_rows[0] if open_rows else None)
+    quest = None
+    if chosen:
+        progress_row = chosen.get("progress") if isinstance(chosen.get("progress"), dict) else {}
+        quest = {
+            "id": chosen.get("id"), "title": chosen.get("title") or "", "status": chosen.get("status"),
+            "progress": {"value": int(progress_row.get("value") or 0),
+                         "target": int(progress_row.get("target") or 0)},
+        }
+    here = sim.get("here") if isinstance(sim.get("here"), dict) else None
+    mode_row = world.mode(sim) if engine_on else None
+    return {
+        "engine": engine_on,
+        "turn": int(sim.get("turn") or 0),
+        "mode": {"id": mode_row.get("id"), "name": mode_row.get("name")} if mode_row else None,
+        "actor": actor_view,
+        "here": ({"card_id": here.get("card_id"), "title": here.get("title") or "",
+                  "region": here.get("region") or ""} if here and here.get("title") else None),
+        "quest": quest,
+        "quests_open": len(open_rows),
+        "party": [
+            {"key": row.get("key"), "name": row.get("name") or "",
+             "hp": row.get("hp"), "hp_max": row.get("hp_max")}
+            for row in party_mod.public(sim)
+        ],
+        "foes": [
+            {"name": foe.get("name") or "Inimigo", "hp": foe.get("hp"), "hp_max": foe.get("hp_max")}
+            for _, foe in combat.active_foes(sim)
+        ],
+        "ended": ({key: ended_row.get(key) for key in ("result", "name", "turn")}
+                  if (ended_row := ending.ended(sim)) else None),
+    }
+
+
+@router.get("/{adventure_id}/sim/hud")
+def get_hud(adventure_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        adventure = _visible_adventure(conn, adventure_id, info.user)
+    return _hud_view(state.load(adventure), info.user)
+
+
 @router.post("/{adventure_id}/sim/items/enrich")
 def post_enrich_items(adventure_id: str, info: auth.AuthInfo = Depends(auth.require_auth),
                       transport=Depends(get_http_transport)) -> dict:

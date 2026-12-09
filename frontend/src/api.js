@@ -201,6 +201,7 @@ export const api = {
 
   // ------------------------------------------------------------- sim / vida
   simGet: (id) => request(`/adventures/${id}/sim`),
+  simHud: (id, opts) => request(`/adventures/${id}/sim/hud`, opts),
   simSetPack: (id, pack) =>
     request(`/adventures/${id}/sim/pack`, { method: 'PUT', body: { pack } }),
   simSetLife: (id, enabled, wage = 5) =>

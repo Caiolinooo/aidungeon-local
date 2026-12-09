@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -429,7 +430,33 @@ def _action_resolution(row: sqlite3.Row) -> dict | None:
         return None
     # `block` é texto do narrador (beats de evento, segredo sendo revelado):
     # fica no banco para o retry e não vai para quem lê o histórico.
-    return {key: value for key, value in resolution.items() if key != "block"}
+    public = {key: value for key, value in resolution.items() if key != "block"}
+    if "effects" not in public:
+        # Turnos de antes dos efeitos: recalcula das fotos, que continuam fora da API.
+        before, after = payload.get("before"), payload.get("after")
+        if isinstance(before, dict) and isinstance(after, dict):
+            from app.sim import effects
+            try:
+                key = payload.get("actor_key") or ""
+                if not key and "actor" in row.keys():
+                    # Multijogador: quem agiu, não "o único actor que mudou".
+                    from app.sim import state as sim_state
+                    own = sim_state.actor_key(row["actor"] or "")
+                    key = own if own in (after.get("actors") or {}) else ""
+                key = key or effects.actor_key_of(before, after)
+                rows = effects.compute(before, after, key)
+                if not isinstance(after.get("world"), dict):
+                    # A foto antiga não guarda o mundo: nomes de estágio próprios se perderam.
+                    for item in rows:
+                        if item.get("kind") == "faction":
+                            item.pop("detail", None)
+                public["effects"] = rows
+                public["outcome"] = effects.decorate_outcome(public.get("outcome"))
+                if "turn" not in public and after.get("turn") is not None:
+                    public["turn"] = int(after.get("turn") or 0)
+            except Exception:  # foto antiga com formato inesperado: segue sem efeitos
+                logging.getLogger(__name__).warning("efeitos do histórico falharam", exc_info=True)
+    return public
 
 def _action_adjudication(row: sqlite3.Row) -> dict | None:
     """Resultado público do turno; snapshots privados continuam fora da API."""

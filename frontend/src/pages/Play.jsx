@@ -31,6 +31,9 @@ import AdventureJobs from '../components/AdventureJobs.jsx'
 import GenerationPreferences from '../components/GenerationPreferences.jsx'
 import LiveFeed from '../components/LiveFeed.jsx'
 import MiniHud from '../components/MiniHud.jsx'
+import TurnResultCard from '../components/TurnResultCard.jsx'
+import { presentTurn } from '../components/turnResultView.js'
+import useSimHud from '../hooks/useSimHud.js'
 import WorldMap from '../components/WorldMap.jsx'
 import ReaderPreferencesModal from '../components/ReaderPreferencesModal.jsx'
 import { useTheme } from '../themeContext.jsx'
@@ -202,7 +205,7 @@ const FLAG_LABELS = {
   compliance: 'obedeceu no lugar de recusar',
 }
 
-function RulesNote({ rules, flags }) {
+function rulesNoteParts(rules, flags) {
   const steps = Array.isArray(rules?.steps) ? rules.steps : []
   const changes = Array.isArray(rules?.changes) ? rules.changes : []
   const reactions = Array.isArray(rules?.time?.reactions)
@@ -217,13 +220,31 @@ function RulesNote({ rules, flags }) {
     .map((flag) => FLAG_LABELS[flag] || flag)
     .filter(Boolean)
   const showKind = Boolean(kind && kind !== 'none')
+  return { steps, changes, reactions, kind, outcome, notes, quality, showKind }
+}
+
+// Há algo para mostrar no detalhe além do desfecho (que o cartão já mostra)?
+function rulesHaveDetails(rules, flags) {
+  const p = rulesNoteParts(rules, flags)
+  return p.steps.length > 0 || p.changes.length > 0 || p.reactions.length > 0
+    || p.showKind || p.quality.length > 0 || p.notes.length > 0
+}
+
+function RulesNote({ rules, flags, embedded = false }) {
+  const {
+    steps, changes, reactions, kind, outcome: rawOutcome, notes, quality, showKind,
+  } = rulesNoteParts(rules, flags)
+  // No cartão do turno o desfecho já aparece no selo.
+  const outcome = embedded ? null : rawOutcome
   if (
     steps.length === 0 && changes.length === 0 && reactions.length === 0
     && !showKind && quality.length === 0 && !outcome && notes.length === 0
   ) return null
   return (
-    <div className="mt-1 flex max-w-full flex-col gap-1 px-4 text-[11px] leading-snug">
-      <p className="font-semibold uppercase tracking-wide text-muted">Resolução do sistema</p>
+    <div className={`flex max-w-full flex-col gap-1 text-[11px] leading-snug ${embedded ? '' : 'mt-1 px-4'}`}>
+      {!embedded && (
+        <p className="font-semibold uppercase tracking-wide text-muted">Resolução do sistema</p>
+      )}
       {showKind && (
         <p className="text-[11px] text-muted">{INTENT_LABELS[kind] || kind}</p>
       )}
@@ -312,6 +333,10 @@ function turnPhaseLabel(phases) {
 const StoryFeedItem = memo(function StoryFeedItem({
   action, check, rules, beat, onEdit, disabled, isLatest, adventureId,
 }) {
+  const turnView = useMemo(
+    () => (isPlayerAction(action) ? presentTurn(rules) : null),
+    [action, rules],
+  )
   return (
     <div className="min-w-0">
       {beat ? <TurnBeat beat={beat} /> : null}
@@ -324,7 +349,15 @@ const StoryFeedItem = memo(function StoryFeedItem({
       />
       {isPlayerAction(action) && check && <ActionCheckNote check={check} />}
       {isPlayerAction(action) && (rules || (action.quality_flags || []).length > 0) && (
-        <RulesNote rules={rules} flags={action.quality_flags} />
+        turnView ? (
+          <TurnResultCard view={turnView}>
+            {rulesHaveDetails(rules, action.quality_flags)
+              ? <RulesNote rules={rules} flags={action.quality_flags} embedded />
+              : null}
+          </TurnResultCard>
+        ) : (
+          <RulesNote rules={rules} flags={action.quality_flags} />
+        )
       )}
     </div>
   )
@@ -905,6 +938,20 @@ export default function Play() {
     setPendingCheck(null)
     awaitingCheckRef.current = false
   }, [actions, pendingCheck])
+
+  // Barra da cena: relê /sim/hud quando o motor muda (rules_roll, sim_changed)
+  // ou quando o feed muda (fim do turno, desfazer, refazer, restaurar).
+  const lastFeedAction = Array.isArray(actions) && actions.length > 0 ? actions[actions.length - 1] : null
+  const hudTrigger = `${simVersion}|${Array.isArray(actions) ? actions.length : -1}|${lastFeedAction?.id ?? ''}|${lastFeedAction?.text?.length ?? 0}`
+  const simHud = useSimHud(id, hudTrigger)
+
+  const openInspectorTab = useCallback((tab) => {
+    setInspectorTab(tab)
+    if (isWide) setIsInspectorDocked(true)
+    else setDrawerOpen(true)
+  }, [isWide])
+  const openJournal = useCallback(() => openInspectorTab('sim'), [openInspectorTab])
+  const openMap = useCallback(() => setMapOpen(true), [])
 
   const openCharacter = useCallback(async () => {
     setCharacterOpen(true)
@@ -1891,7 +1938,10 @@ export default function Play() {
           state={uiState}
           playerCard={playerCard}
           location={sceneInfo?.location}
+          hud={simHud}
           onOpenCharacter={openCharacter}
+          onOpenJournal={openJournal}
+          onOpenMap={openMap}
         />
 
         {/* Scene Backdrop */}
