@@ -245,6 +245,70 @@ def test_public_photo_prefers_explicit_link_then_manual_upload(tmp_db, tmp_path,
     assert downloads == [url] and likeness.sheet_of(card)["catalog_photo_status"] == "upload"
 
 
+@pytest.mark.parametrize("other", ["Carlos Silva (ator)", "Carlos Silva", "Carlos Souza"])
+def test_legacy_public_card_cannot_adopt_another_persons_photo(tmp_db, monkeypatch, other):
+    room, cid, _ = studio(public=True)
+    with db.session() as conn:
+        card = db.get_card(conn, room, cid)
+        sheet = likeness.sheet_of(card)
+        sheet.update(wiki_title="Carlos Silva (cantor)", real_name="Carlos da Silva")
+        db.update_card(conn, room, cid, {"sheet": json.dumps(sheet)})
+    page = likeness.WikiPage(other, "Ator.", "", "https://upload.wikimedia.org/foto.jpg", "",
+                             "https://pt.wikipedia.org/wiki/Carlos", False, False, False)
+    monkeypatch.setattr(likeness, "lookup_person", lambda *a, **kw: page)
+    job = claim()
+    assert catalog._wiki_photo(job, identity(room, cid), OFFLINE) == (None, None)
+    catalog._photo(job, OFFLINE)
+    card = identity(room, cid)
+    sheet = likeness.sheet_of(card)
+    assert (sheet["wiki_title"], sheet["real_name"]) == ("Carlos Silva (cantor)", "Carlos da Silva")
+    assert not likeness.portrait_pixels(card)
+
+
+def test_photo_stage_serializes_manual_upload_at_commit(tmp_db, tmp_path, monkeypatch):
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv("AIDUNGEON_REFERENCES_DIR", str(tmp_path))
+    room, cid, _ = studio()
+    job = claim()
+    read_card = catalog._card
+    writer_blocked = Event()
+    stage_read = Event()
+    photo = b"\xff\xd8\xffmanual"
+
+    def stage_card(conn, job):
+        card = read_card(conn, job)
+        if conn.in_transaction:
+            stage_read.set()
+            assert writer_blocked.wait(5)
+        return card
+
+    def upload():
+        assert stage_read.wait(5)
+        with db.session() as conn:
+            conn.execute("PRAGMA busy_timeout=0")
+            try:
+                with pytest.raises(sqlite3.OperationalError, match="locked"):
+                    conn.execute("BEGIN IMMEDIATE")
+            finally:
+                writer_blocked.set()
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("BEGIN IMMEDIATE")
+            likeness.save_upload(conn, read_card(conn, job), photo, mode="real_person")
+            catalog.disable(conn, room, cid)
+            catalog.enqueue(conn, room, cid)
+
+    monkeypatch.setattr(catalog, "_card", stage_card)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(upload)
+        catalog._photo(job, OFFLINE)
+        future.result(timeout=5)
+    assert likeness.reference_bytes(identity(room, cid)) == photo
+    assert get(job["id"])["status"] == "canceled"
+
+
 def test_catalog_llm_guard_cancels_an_in_flight_request_when_reader_returns(tmp_db):
     room, cid, jid = studio()
     job = claim()

@@ -46,6 +46,8 @@ def needs_references(sheet):
         return False
     if sheet.get("catalog_description_supplied") or sheet.get("catalog_reference_description"):
         return False
+    if sheet.get("catalog_visual_identity"):
+        return False
     refs = sheet.get("catalog_references") or []
     photo = sheet.get("reference") or {}
     if photo.get("image_path") and (photo.get("source") == "upload" or photo.get("source_url") in refs):
@@ -355,7 +357,7 @@ def _sources(job, transport):
         card = _card(conn, job)
         sheet = likeness.sheet_of(card)
     with guarded_transport(job, transport, purpose="sources") as safe:
-        name = sheet.get("wiki_title") if sheet.get("catalog_identity_url") else None
+        name = sheet.get("wiki_title")
         found = catalog_sources.collect(name or card["title"], sheet.get("catalog_references") or [],
                                         public_figure=sheet.get("catalog_public_figure") is True, transport=safe)
     url = sheet.get("catalog_identity_url")
@@ -394,7 +396,8 @@ def _wiki_photo(job, card, transport):
         # Uma sugestão por nome parecido pode ser outra pessoa. Sem identificação,
         # mantém a descrição e deixa a referência visual para um upload.
         if (not page or page.fictional or page.disambiguation
-                or page.title.split(" (")[0].casefold() != title.split(" (")[0].casefold()):
+                or page.title.replace("_", " ").casefold() != title.replace("_", " ").casefold()
+                or (verified.geturl() and page.page_url != verified.geturl())):
             return None, None
         if page.minor or not page.image_url:
             return page, None
@@ -568,6 +571,7 @@ def execute(job, transport):
             require_idle(job)
             if stage == "profile":
                 with db.session() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
                     card = _card(conn, job)
                     sheet = likeness.sheet_of(card)
                     if needs_references(sheet):

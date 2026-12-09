@@ -153,6 +153,8 @@ def test_foreign_media_paths_ids_voices_and_shared_adventure_are_rejected(client
         db.share_adventure(conn, stranger["id"], TEST_AUTH_USER)
     entry = create(client, brief="Perfil escolhido.", source_adventure_id=original["id"], source_card_id=card["id"])
     assert not entry["portrait"] and not entry["turnaround"] and not entry["voice"]
+    assert client.post(cast_url(dest, entry)).status_code == 409
+    assert client.patch(API + "/" + entry["id"], json={"reference_description": "É observadora."}).is_success
     cast = client.post(cast_url(dest, entry)).json()
     assert likeness.visual_reference_bytes(cast) is None and likeness.reference_bytes(cast) is None
     assert not cast["portrait"] and cast["voice"] == ""
@@ -191,6 +193,33 @@ def test_old_database_and_concurrent_casts(client):
     with db.session() as conn:
         assert len(db.list_cards(conn, adventure["id"])) == 2
     assert len(next(e for e in client.get(API).json() if e["id"] == entry["id"])["instances"]) == 1
+
+
+def test_legacy_private_person_needs_references_and_keeps_existing_participation(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("AIDUNGEON_REFERENCES_DIR", str(tmp_path))
+    entry = create(client)
+    story, sequel = owned("Origem"), owned("Nova")
+    cast = client.post(cast_url(story, entry)).json()
+    with db.session() as conn:
+        conn.execute("UPDATE story_cards SET sheet=? WHERE id=?",
+                     (json.dumps({"real_person": True, "catalog_public_figure": False}), entry["id"]))
+        conn.execute("UPDATE story_cards SET sheet=? WHERE id=?", ('{"real_person":true}', cast["id"]))
+        conn.execute("DELETE FROM schema_migrations WHERE number=45")
+    db.init_db()
+    after = next(e for e in client.get(API).json() if e["id"] == entry["id"])
+    assert (after["identity_kind"], after["identity_status"]) == ("private", "needs_references")
+    assert client.post(API + "/" + entry["id"] + "/prepare").status_code == 409
+    assert client.post(cast_url(sequel, entry)).status_code == 409
+    existing = client.post(cast_url(story, entry)).json()
+    assert existing["id"] == cast["id"] and likeness.uses_personal_references(existing)
+    photo = io.BytesIO()
+    Image.new("RGB", (8, 8), "green").save(photo, format="PNG")
+    path = f"/api/adventures/{entry['studio_adventure_id']}/cards/{entry['id']}/reference"
+    uploaded = client.put(path, files={"file": ("foto.png", photo.getvalue(), "image/png")}).json()
+    assert likeness.likeness_of(uploaded)["verified_by_user"] is True
+    assert likeness.reference_bytes(uploaded) == photo.getvalue()
+    new = client.post(cast_url(sequel, entry)).json()
+    assert likeness.uses_personal_references(new) and likeness.reference_bytes(new) == photo.getvalue()
 
 
 @pytest.mark.parametrize("fields", [

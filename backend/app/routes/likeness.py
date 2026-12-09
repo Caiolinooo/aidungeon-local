@@ -90,6 +90,8 @@ def put_reference(adventure_id: str, card_id: str,
                     photo.verify()
             except (OSError, ValueError, Image.DecompressionBombError):
                 raise GameError(422, "invalid_photo", "Envie uma foto JPEG, PNG ou WebP legível.") from None
+            if likeness.sheet_of(current).get("catalog_identity_kind") == "private":
+                mode = "real_person"
         updated = likeness.save_upload(
             conn, current, content, filename=file.filename or "", mode=mode,
         )

@@ -137,12 +137,29 @@ def test_two_people_matching_the_same_name_and_job_remain_ambiguous():
 
     def compare(payload):
         assert {p["title"] for p in payload["pages"]} == {"Lia Lima", "Lia Silva"}
-        return {"evidence_id": "0"}
+        second = next(p for p in payload["pages"] if p["title"] == "Lia Silva")
+        return {"evidence_id": second["passages"][0]["id"]}
 
     api = servers(proposal("Lia", "public", clue="cantora"), pages=pages,
                   search=lambda _: ["Lia Lima", "Lia Silva"], verify=compare)
     result = identity.resolve("Lia", "A cantora", transport=api)
     assert result["kind"] == "unknown" and result["evidence_url"] == ""
+
+
+def test_direct_guess_does_not_hide_other_matching_biographies():
+    pages = {("pt", "Lia"): article("Lia (cantora de pop)", "Lia é cantora."),
+             ("en", "Lia (cantora de jazz)"): article("Lia (cantora de jazz)", "Lia é cantora.", lang="en")}
+    api = servers(proposal("Lia", "public", clue="cantora"), pages=pages,
+                  search=lambda _: ["Lia (cantora de jazz)"], verify={"evidence_id": 1})
+    assert identity.resolve("Lia", "A cantora", transport=api)["kind"] == "unknown"
+
+
+@pytest.mark.parametrize("other,expected", [("Q42", "public"), ("Q43", "unknown")])
+def test_interlanguage_pages_need_the_same_identity(other, expected):
+    pages = {("pt", "Lia"): {**article("Lia", "Lia é cantora."), "wikibase_item": "Q42"},
+             ("en", "Lia"): {**article("Lia", "Lia is a singer.", lang="en"), "wikibase_item": other}}
+    api = servers(proposal("Lia", "public"), pages=pages, verify={"evidence_id": 1})
+    assert identity.resolve("Lia", "", transport=api)["kind"] == expected
 
 
 def test_chosen_wikipedia_description_is_included_in_stored_excerpt():

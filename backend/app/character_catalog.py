@@ -320,6 +320,8 @@ def create(conn, owner, body, written, *, identity=None, mode="auto"):
         sheet["catalog_identity_input"] = title
         if body.name and body.name != title and len(body.name.split()) > 1:
             sheet["catalog_brief"] = "\n".join(value for value in (body.name, body.brief) if value)[:4000]
+    elif source and sheet.get("real_person") and not body.public_figure:
+        sheet["catalog_identity_kind"] = "private"
     sheet["catalog_auto_prepare"] = body.prepare
     voice = _voice(conn, owner, body.voice if body.voice is not None else (source or {}).get("voice"))
     if body.voice and not voice:
@@ -331,6 +333,10 @@ def create(conn, owner, body, written, *, identity=None, mode="auto"):
     if source:
         card = _copy_assets(conn, source, card, sheet, written)
         _instance(conn, card["id"], source["adventure_id"], source["id"])
+        if sheet.get("catalog_identity_kind") == "private":
+            source_sheet = likeness.sheet_of(source)
+            source_sheet["catalog_identity_kind"] = "private"
+            db.update_card(conn, source["adventure_id"], source["id"], {"sheet": json.dumps(source_sheet)})
     if body.prepare and (not catalog_preparation.needs_references(sheet) or body.references):
         return prepare(conn, owner, card["id"])
     return _entry(conn, owner, card)

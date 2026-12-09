@@ -91,6 +91,7 @@ class WikiPage:
     fictional: bool
     minor: bool
     disambiguation: bool
+    wikibase_item: str = ""
 
     @property
     def is_real_adult(self) -> bool:
@@ -898,6 +899,7 @@ def _page_from_summary(data: dict) -> WikiPage | None:
         image = thumb_url
     content = ((data.get("content_urls") or {}).get("desktop") or {})
     page_url = str(content.get("page") or "")
+    item = data.get("wikibase_item")
     is_disambig = kind == "disambiguation" or _NON_PERSON_DESC.search(description) is not None
     return WikiPage(
         title=title,
@@ -909,6 +911,7 @@ def _page_from_summary(data: dict) -> WikiPage | None:
         fictional=_FICTIONAL.search(blob) is not None,
         minor=age_class(blob) == "minor",
         disambiguation=is_disambig,
+        wikibase_item=item if isinstance(item, str) and re.fullmatch(r"Q[1-9]\d*", item) else "",
     )
 
 

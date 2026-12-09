@@ -139,9 +139,16 @@ def _artist_biography(match, transport):
             researched = researched or bool(words)
             if role in words and words.intersection(_NATIONS[country]):
                 pages[page.page_url] = page
+            elif not words:
+                # Sem descrição curta, exige a profissão e o gentílico juntos
+                # na apresentação do biografado, antes de outras frases.
+                intro = _normalized(page.extract.split(". ", 1)[0])
+                origins = "|".join(map(re.escape, _NATIONS[country]))
+                if re.search(rf"\b(?:e|foi) (?:uma? )?{role} (?:{origins})\b", intro):
+                    pages[page.page_url] = page
     if len(pages) == 1:
         page = next(iter(pages.values()))
-        return page, page.description
+        return page, page.description or page.extract.split(". ", 1)[0]
     return False if researched else None
 
 
@@ -171,6 +178,22 @@ def _verify(cfg, request, pages, transport):
     return evidence.get(str(answer.get("evidence_id")).strip())
 
 
+def _name_words(name):
+    folded = re.sub(r"(.)\1+", r"\1", _normalized(name))
+    return set(re.findall(r"[^\W_]+", folded))
+
+
+def _verify_unique(cfg, request, pages, subject, transport):
+    # Só o nome escrito pelo jogador restringe o conjunto. Um nome completado
+    # pelo modelo não pode desempatar duas pessoas. O ID Wikidata reúne traduções.
+    subject_words = _name_words(subject)
+    candidates = [p for p in pages if subject_words <= _name_words(p.title)]
+    candidates = candidates or pages
+    if len({p.wikibase_item or p.page_url for p in candidates}) != 1:
+        return None
+    return _verify(cfg, request, candidates, transport)
+
+
 def _public_page(cfg, request, subject, candidate, clue, transport):
     # lookup_person prioriza fotos e pode escolher um homônimo com imagem. Aqui
     # comparamos as biografias das duas línguas, sem depender da foto disponível.
@@ -195,10 +218,8 @@ def _public_page(cfg, request, subject, candidate, clue, transport):
         direct = [fetch(lang, candidate) for lang in ("pt", "en")]
         if not clue and any(p and p.disambiguation for p in direct):
             return None
-        if pages and (matched := _verify(cfg, request, pages, transport)):
-            return matched
         if not clue:
-            return None
+            return _verify_unique(cfg, request, pages, subject, transport)
         # Busca complementar por contexto para grafias aproximadas e homônimos.
         # Só a pista curta e o nome são enviados à Wikipédia.
         words = re.findall(r"[^\W_]+", clue)
@@ -206,16 +227,13 @@ def _public_page(cfg, request, subject, candidate, clue, transport):
         if _normalized(subject) not in _normalized(query):
             query = f"{subject} {query}"
         for lang in ("pt", "en"):
-            previous_count = len(pages)
             try:
                 titles = likeness._search_fulltext(client, lang, query, limit=3)
             except (httpx.HTTPError, TypeError, AttributeError, ValueError):
                 continue
             for title in titles:
                 fetch(lang, title)
-            if len(pages) > previous_count and (matched := _verify(cfg, request, pages, transport)):
-                return matched
-        return None
+        return _verify_unique(cfg, request, pages, subject, transport)
 
 
 def resolve(name: str, brief: str, *, hint: str = "auto", transport=None) -> dict:
