@@ -526,31 +526,36 @@ sem evento `max`/`oom` em `memory.events`. Sem tcmalloc o render trava sob o
 
 Unit `/etc/systemd/system/llama-server.service` (root, modo 600 enquanto a
 chave estiver na linha de comando; a G8 troca por `--api-key-file`). Desde
-11 nov 2026 o build é o upstream `ggml-org/llama.cpp`, `b12296-1648d6411`,
-em `/home/caio/llama.cpp-upstream` (worktree do clone
-`/home/caio/llama.cpp-hybrid-cache-test`). As units `llama-embeddings` e
-`llama-aux` usam o mesmo binário.
+4 dez 2026 o narrador roda o upstream `ggml-org/llama.cpp` `b12994-c3e91d61a`,
+em `/home/caio/llama.cpp-qwen4` (worktree do clone
+`/home/caio/llama.cpp-hybrid-cache-test`), o primeiro build com a arquitetura
+`qwen4`. As units `llama-embeddings` e `llama-aux` continuam no build de
+11 nov, `b12296-1648d6411`, em `/home/caio/llama.cpp-upstream`.
 
 ```ini
-ExecStart=/home/caio/llama.cpp-upstream/build/bin/llama-server --host 0.0.0.0 --port 1234 \
+ExecStart=/home/caio/llama.cpp-qwen4/build/bin/llama-server --host 0.0.0.0 --port 1234 \
   -t 8 --threads-batch 16 -np 5 --kv-unified -cram 0 --ctx-checkpoints 8 --metrics \
   -c 131072 -ctk q8_0 -ctv q8_0 -b 2048 -ub 1024 --api-key <chave> -rea auto -fa on \
-  --tools all --jinja -m /home/caio/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-IQ4_XS.gguf \
-  --mmproj /home/caio/mmproj-Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-f16.gguf \
-  --n-gpu-layers 99 -cmoe --moe-cache-mib 4096 -lm none --image-min-tokens 1024
+  --tools all --jinja -m /home/caio/models/qwen4/OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ4_XS.gguf \
+  --mmproj /home/caio/models/qwen4/mmproj-Qwen4-35B-A3B-F16.gguf \
+  --n-gpu-layers 99 -lm none --lazy-mode on -cmoe --moe-cache-mib 3072 --image-min-tokens 1024
 ```
 
 A unit chama `/usr/local/sbin/llama-narrator-start` (do root), que monta essa
-linha. O starter anterior, com o `IQ2_M` e `-ncmoe 32 --moe-cache-mib 2048`,
-está em `/usr/local/sbin/llama-narrator-start.iq2.bak`, e o arquivo
-`Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-IQ2_M.gguf` continua em
-`/home/caio`: voltar é copiar o `.bak` por cima e reiniciar a unit. O catálogo
-do jogo (`config/runtime_models.json`) segue com o `IQ2_M` como narrador padrão
-para as outras máquinas; o `IQ4_XS` é escolha desta VM.
+linha. O starter do Qwen3.6 (`IQ4_XS`, `-cmoe --moe-cache-mib 4096`, build de
+11 nov) está em `/usr/local/sbin/llama-narrator-start.qwen36.bak` e os
+arquivos dele continuam em `/home/caio`: voltar é copiar o `.bak` por cima e
+reiniciar a unit. O `.iq2.bak` (Qwen3.6 `IQ2_M`) não serve mais: o arquivo
+`IQ2_M` foi apagado em 30 nov. O catálogo do jogo
+(`config/runtime_models.json`) segue com o Qwen3.6 `IQ2_M`
+(`Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-IQ2_M.gguf`, com o
+`mmproj-Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-f16.gguf`) como narrador
+padrão para as outras máquinas; o Qwen4 é escolha desta VM.
 
 | Flag | Por quê |
 |---|---|
-| `-cmoe --moe-cache-mib 4096` | todos os experts na RAM (16,5 GB pinados com o `IQ4_XS`) e um cache de 4 GiB na GPU para os mais usados (`docs/moe-cache.md` do llama.cpp). É o que deixa o modelo de 4 bits ocupar a mesma VRAM do `IQ2_M` (tabela de 27 nov abaixo). Só existe no upstream |
+| `-cmoe --moe-cache-mib 3072` | todos os experts na RAM (16,9 GB pinados com o Qwen4 `IQ4_XS`) e um cache de 3 GiB na GPU para os mais usados (`docs/moe-cache.md` do llama.cpp). Com 4 GiB o Qwen4 ganha 2 tok/s e custa mais 1,1 GB de VRAM (tabela de 4 dez abaixo) |
+| `--lazy-mode on` | a tabela de n-gramas do Qwen4 (`per_layer_token_embd`, 11,5 GB) é lida do SSD sob demanda em vez de ir para a RAM; vale mesmo com `-lm none` |
 | `-lm none` | substitui o `--no-mmap`, que o upstream removeu. Sem mmap os experts ficam em memória pinada e o upload para o cache usa a banda toda do barramento |
 | `-np 5 --kv-unified` | slots 0–3 do app (contrato C1) e o 4 para clientes sem `id_slot`; o KV unificado divide os 131072 tokens entre eles |
 | `-cram 0` | sem prompt cache no servidor: era ele que disparava o livelock #28280; também libera ~7 GB de RAM |
@@ -619,6 +624,43 @@ Embeddings: cosseno 0,9994 a 0,9996 contra o build anterior, mesma dimensão.
 Rollback: copiar o backup por cima, `sudo systemctl daemon-reload` e
 `sudo systemctl restart llama-server` (~30 s para carregar o modelo). Reinicie
 só com os slots ociosos (`GET /slots`), fora do horário de jogo.
+
+**4 dez 2026: narrador Qwen4-35B-A3B Uncensored.** Arquivo
+`OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ4_XS.gguf` (32,2 GB, quant do
+bartowski sobre a edição da OpenUncensored: ablação direcional em 78 tensores
+do Qwen4 oficial) e `mmproj-Qwen4-35B-A3B-F16.gguf` (da Unsloth; o encoder de
+visão é o mesmo do oficial), em `/home/caio/models/qwen4`, conferidos por
+SHA-256 contra o Hugging Face. Dos 32,2 GB, 11,5 GB são a tabela de n-gramas,
+que fica no SSD. Medido na L4 com ComfyUI e voz carregados, contexto 131072,
+mesmo prompt e método das tabelas acima:
+
+| Modelo e flags | VRAM | geração | prompt | RAM disponível |
+|---|---:|---:|---:|---:|
+| Qwen3.6 `IQ4_XS`, `-cmoe --moe-cache-mib 4096` (anterior) | 9140 MiB | 55,9 tok/s | 589 tok/s | 4,4 GB |
+| Qwen4, `-cmoe --moe-cache-mib 4096` | 11572 MiB | 42,5 tok/s | 545 tok/s | 3,8 GB |
+| **Qwen4, `-cmoe --moe-cache-mib 3072`** | 10488 MiB | 40,5 tok/s | 511 tok/s | 3,9 GB |
+| Qwen4, `-cmoe --moe-cache-mib 2048` | 9464 MiB | 35,7 tok/s | 485 tok/s | 3,9 GB |
+| Qwen4, 4096 + `--moe-cache-cpu-share 0.5` | 11494 MiB | 36,4 tok/s | 531 tok/s | 3,9 GB |
+| Qwen4, 4096 + `--spec-type draft-mtp --spec-draft-n-max 1` | 13098 MiB | 38,5 tok/s | 491 tok/s | 2,9 GB |
+| Qwen4, 4096 + `--spec-type draft-mtp --spec-draft-n-max 2` | 13106 MiB | 32,5 tok/s | 509 tok/s | 2,8 GB |
+
+O Qwen4 é ~25% mais lento que o Qwen3.6 nesta placa e pede mais VRAM para o
+mesmo cache. O MTP (a cabeça de previsão de vários tokens que vem dentro do
+GGUF) piora: com o sampler do jogo só 31% a 62% dos rascunhos são aceitos, e
+ele custa 1,5 GB de VRAM. A tabela de n-gramas não é um modelo de embeddings
+de busca: as memórias continuam no `Qwen3-Embedding-0.6B`.
+
+Sonda como o jogo usa o servidor (`~/qwen4-swap/probe.py`): narração sem
+thinking, JSON por schema, chamada de ferramenta, visão e 4 pedidos juntos
+passaram; 0 recusa em 8 cenas adultas (igual ao Qwen3.6 Uncensored); 18
+narrações em português sem caractere de outro alfabeto. Turno real no staging
+com See, crônica e fundo de cena: tudo concluiu, pico de 22472 MiB na placa
+inteira e RAM disponível mínima de 2,0 GB. No mesmo turno o `turn_gate` (prazo
+de 25 s) e as `choices` (15 s) estouraram uma vez cada; isso já acontecia com
+o Qwen3.6 e fica mais frequente com o modelo mais lento.
+Rollback: `sudo cp -p /usr/local/sbin/llama-narrator-start.qwen36.bak
+/usr/local/sbin/llama-narrator-start` e `sudo systemctl restart llama-server`
+(com o `slot-watchdog.timer` parado durante a troca).
 
 `sim_intent`, `turn_check` e `turn_gate` têm slots e prioridades próprios;
 check e gate do mesmo turno rodam em paralelo antes do narrador. A checagem de
