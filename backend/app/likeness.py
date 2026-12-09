@@ -112,6 +112,10 @@ def is_real_person(card: dict) -> bool:
     return sheet_of(card).get("real_person") is True
 
 
+def uses_personal_references(card: dict) -> bool:
+    return sheet_of(card).get("catalog_identity_kind") in ("private", "unknown")
+
+
 def is_minor(card: dict) -> bool:
     sheet = sheet_of(card)
     if sheet.get("minor") is True:
@@ -1301,6 +1305,8 @@ def resolve_card(conn, card: dict, *, query: str | None = None,
     """
     if is_minor(card):
         raise GameError(422, CODE_MINOR, "Não guardo referência de menor.")
+    if uses_personal_references(card):
+        raise GameError(422, "personal_references", "Use a foto ou as referências fornecidas para esta pessoa.")
     current = likeness_of(card)
     if current.get("verified_by_user") and current.get("reference_image_path") and not force:
         return card

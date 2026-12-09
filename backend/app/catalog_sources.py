@@ -22,7 +22,25 @@ _MAX_SOURCES = 12
 _IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 _IMAGE_BYTES = 8 * 1024 * 1024
 _AGENT = "AIDungeonLocal/1.0 (character reference research; https://github.com/Caiolinooo/aidungeon-local)"
-_SOCIAL = ("instagram.com", "pinterest.com", "pin.it", "pinterest.com.br")
+# Perfis públicos: só metadados abertos, sem login e sem perseguir outros perfis.
+_SOCIAL = ("instagram.com", "facebook.com", "fb.com", "fb.me", "pinterest.com", "pin.it",
+           "pinterest.com.br", "threads.net", "threads.com", "x.com", "twitter.com",
+           "tiktok.com", "linkedin.com", "tumblr.com", "vk.com", "snapchat.com")
+# Vídeo exige assistir aos pixels; como referência fica link_only.
+_VIDEO = ("youtube.com", "youtu.be", "vimeo.com", "dailymotion.com", "twitch.tv")
+_SHELL = re.compile(
+    r"^(?:see (?:instagram )?photos and videos|see more of|log ?in|sign ?in|sign ?up|"
+    r"entrar|criar (?:uma )?conta|cadastr\w*|descubra|discover (?:recipes|ideas|style|creators)|"
+    r"explore|follow .+ on (?:instagram|facebook|pinterest)|the latest .+ from)\b", re.I)
+_STATS = re.compile(
+    r"\b[\d.,]+\s*(?:followers?|following|posts?|pins|seguidores?|seguindo|publica[çc][õo]es)\b[^\w]*",
+    re.I)
+_BRAND = re.compile(
+    r"\s*[|•·-]\s*(?:Instagram|Facebook|Pinterest|Threads|TikTok|LinkedIn|Tumblr|X|Twitter)"
+    r"(?:\s+photos and videos)?\s*$", re.I)
+_BRANDS = {"instagram", "facebook", "pinterest", "threads", "tiktok", "linkedin", "tumblr",
+           "x", "twitter", "snapchat", "vk"}
+_LOGIN_PATH = re.compile(r"/(?:accounts/)?(?:login(?:\.php)?|signin|signup|checkpoint|challenge|authwall)(?:/|$)", re.I)
 
 
 def public_url(value: str) -> str:
@@ -65,6 +83,10 @@ def _social(host: str) -> bool:
     return any(host == site or host.endswith("." + site) for site in _SOCIAL)
 
 
+def _video(host: str) -> bool:
+    return any(host == site or host.endswith("." + site) for site in _VIDEO)
+
+
 def _short(value: str, size: int) -> str:
     return " ".join(value.split())[:size]
 
@@ -84,13 +106,52 @@ def _article(content: bytes) -> tuple[str, str]:
     return _short(title, 160), _short(snippet, 1000)
 
 
+def _profile_meta(content: bytes, host: str) -> tuple[str, str]:
+    """Metadados que o perfil entrega sem autenticação. Casca de login não é conteúdo.
+
+    Redes sociais só expõem título/descrição públicos; o corpo da página costuma
+    trazer a parede de login e não é lido. Quando sobra só o texto genérico da
+    rede, a referência continua link_only e nada é atribuído à pessoa.
+    """
+    soup = BeautifulSoup(content, "html.parser")
+
+    def meta(*keys):
+        for key in keys:
+            tag = soup.find("meta", property=key) or soup.find("meta", attrs={"name": key})
+            if tag and tag.get("content"):
+                return str(tag["content"])
+        return ""
+
+    title = meta("og:title", "twitter:title") or (soup.title.get_text(" ", strip=True) if soup.title else "")
+    title = _short(_BRAND.sub("", _short(title, 200)).strip(), 160)
+    if _SHELL.match(title) or title.casefold() in _BRANDS:
+        return "", ""
+    snippet = _STATS.sub(" ", meta("og:description", "twitter:description", "description"))
+    snippet = _short(snippet, 1200).lstrip(" -–—.,;:·|")
+    if (len(snippet) < 4 or snippet.casefold().strip(" .") in _BRANDS
+            or _SHELL.match(snippet)):
+        return "", ""
+    return title or host, _short(snippet, 1000)
+
+
 def _fetch(url: str, *, image: bool, transport=None) -> tuple[str, bytes] | None:
     """Lê HTML ou uma foto explicitamente indicada, mantendo cada redirecionamento público."""
     deadline = time.monotonic() + 12
+    original = urlsplit(url)
     try:
         for _ in range(4):
-            host = urlsplit(url).hostname
-            if _social(host):
+            parts = urlsplit(url)
+            host = parts.hostname
+            if _video(host) or (_social(host) and _LOGIN_PATH.search(parts.path)):
+                return None
+            if url != original.geturl() and (_social(original.hostname) or _social(host)):
+                alias = {"pin.it": ("pinterest.com", "pinterest.com.br"), "fb.me": ("facebook.com",)}.get(original.hostname)
+                if alias and not any(host == domain or host.endswith("." + domain) for domain in alias):
+                    return None
+                if not alias and (host.removeprefix("www.") != original.hostname.removeprefix("www.")
+                                  or parts.path.rstrip("/") != original.path.rstrip("/")):
+                    return None
+            if image and _social(host):
                 return None
             addresses = _public_addresses(host)
             if not addresses:
@@ -137,7 +198,18 @@ def _reference(value: str, transport=None) -> dict | None:
     host = urlsplit(original).hostname
     result = {"url": original, "title": host, "snippet": "", "source": "user",
               "status": "link_only", "checked_at": datetime.now(timezone.utc).isoformat()}
+    if _video(host):
+        return result
     if _social(host):
+        fetched = _fetch(original, image=False, transport=transport)
+        if not fetched:
+            return result
+        mime, content = fetched
+        if mime in _IMAGE_TYPES:
+            return result
+        title, snippet = _profile_meta(content, host)
+        if snippet:
+            result.update(title=title or host, snippet=snippet, status="read")
         return result
     fetched = _fetch(original, image=False, transport=transport)
     result["status"] = "unavailable"

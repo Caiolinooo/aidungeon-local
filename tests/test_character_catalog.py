@@ -1,15 +1,24 @@
 """O catálogo preserva a identidade e separa memórias e arquivos por conta."""
 
 from concurrent.futures import ThreadPoolExecutor
+import io
 import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
-from app import auth, context_builder, db, likeness
+from app import auth, catalog_identity, catalog_preparation, context_builder, db, jobs, likeness, npc_chronicle
 from tests.conftest import TEST_AUTH_SECRET, TEST_AUTH_USER, make_adventure
 
 API = "/api/character-catalog"
+
+
+@pytest.fixture(autouse=True)
+def fictional_cast(monkeypatch):
+    # Estes testes exercitam a API e a persistência com uma identidade conhecida.
+    monkeypatch.setattr(catalog_identity, "resolve", lambda name, brief, **_: {
+        "kind": "fictional", "name": name, "wiki_title": "", "evidence_url": "", "description_supplied": False})
 
 
 def create(client, **fields):
@@ -240,3 +249,68 @@ def test_patch_edits_private_profile_and_restarts_only_the_requested_preparation
     second = client.post(cast_url(new_story, entry)).json()
     assert second["entry"] == "Arquiteta." and second["voice"] == ""
     assert json.loads(second["sheet"])["catalog_references"] == ["https://example.org/nova"]
+
+
+def test_prompt_only_persists_verified_identity_and_source(client, monkeypatch):
+    url = "https://pt.wikipedia.org/wiki/Anitta"
+    def recognize(name, brief, *, hint, transport):
+        assert not name and brief == "Crie a cantora Anita do Brasil" and hint == "auto"
+        return {"kind": "public", "name": "Anitta", "wiki_title": "Anitta", "evidence_url": url,
+                "evidence_excerpt": "Cantora brasileira.", "description_supplied": False}
+    monkeypatch.setattr(catalog_identity, "resolve", recognize)
+    entry = client.post(API, json={"brief": "Crie a cantora Anita do Brasil"}).json()
+    assert (entry["name"], entry["identity_kind"], entry["identity_url"]) == ("Anitta", "public", url)
+    assert entry["identity_status"] == "ready" and entry["preparation"]["status"] == "pending"
+
+
+def test_private_draft_waits_for_accessible_material_then_resumes(client, monkeypatch):
+    def personal(name, brief, **kwargs):
+        return {"kind": "private", "name": "Anitta", "wiki_title": "", "evidence_url": "",
+                "description_supplied": "sardas" in brief}
+    monkeypatch.setattr(catalog_identity, "resolve", personal)
+    room = owned("Teste")
+    draft = create(client, name="Minha amiga Anitta", prepare=True)
+    path = API + "/" + draft["id"]
+    assert draft["identity_kind"] == "private" and draft["identity_status"] == "needs_references"
+    assert draft["preparation"]["status"] == "idle" and draft["auto_prepare"]
+    assert client.post(cast_url(room, draft)).status_code == client.post(path + "/prepare").status_code == 409
+    link = "https://www.instagram.com/perfil/"
+    waiting = client.patch(path, json={"references": [link]}).json()
+    assert waiting["preparation"]["status"] == "pending" and waiting["identity_status"] == "needs_references"
+    def closed(name, refs, *, public_figure, transport):
+        assert not public_figure and refs == [link]
+        return [{"url": link, "source": "user", "status": "link_only", "snippet": ""}]
+    monkeypatch.setattr(catalog_preparation.catalog_sources, "collect", closed)
+    monkeypatch.setattr(catalog_preparation, "_profile", lambda *_: pytest.fail("Ficha sem referência"))
+    with db.session() as conn:
+        job = db.claim_next_job(conn)
+    jobs._run_job(job, None)
+    entry = client.get(API).json()[0]
+    assert entry["identity_status"] == "needs_references" and entry["portrait"] is None
+    assert client.post(cast_url(room, entry)).status_code == 409
+    with db.session() as conn:
+        assert db.latest_job(conn, "character_portrait", draft["id"]) is None
+    updated = client.patch(path, json={"brief": "Tem sardas e fala devagar."}).json()
+    assert updated["identity_status"] == "ready" and updated["preparation"]["status"] == "pending"
+    card = client.post(cast_url(room, draft)).json()
+    assert likeness.uses_personal_references(card) and not card["portrait"]
+    monkeypatch.setattr(likeness, "lookup_person", lambda *a, **kw: pytest.fail("Pesquisou um homônimo"))
+    npc_chronicle._confirm_real_people({"characters": [{"name": "Anitta", "real": True}]}, None, [card])
+
+
+def test_reference_upload_respects_draft_preparation_preference(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("AIDUNGEON_REFERENCES_DIR", str(tmp_path / "refs"))
+    monkeypatch.setattr(catalog_identity, "resolve", lambda name, brief, **_: {
+        "kind": "private", "name": name, "evidence_url": "", "wiki_title": "", "description_supplied": False})
+    for requested in (False, True):
+        draft = create(client, name="Ana", prepare=requested)
+        assert draft["identity_status"] == "needs_references"
+        path = f"/api/adventures/{draft['studio_adventure_id']}/cards/{draft['id']}/reference"
+        assert client.put(path, files={"file": ("foto.png", b"ilegivel", "image/png")}).status_code == 422
+        photo = io.BytesIO()
+        Image.new("RGB", (16, 16), "green").save(photo, format="PNG")
+        response = client.put(path, files={"file": ("foto.png", photo.getvalue(), "image/png")})
+        assert response.status_code == 200
+        result = next(e for e in client.get(API).json() if e["id"] == draft["id"])
+        assert result["identity_status"] == "ready" and result["photo_status"] == "upload"
+        assert result["preparation"]["status"] == ("pending" if requested else "idle")

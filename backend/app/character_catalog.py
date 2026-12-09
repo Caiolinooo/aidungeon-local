@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 
-from app import db, events, likeness, settings_store
+from app import catalog_preparation, db, events, likeness, settings_store
 from app.catalog_sources import public_url
 from app.errors import GameError
 
@@ -30,6 +30,11 @@ def _voice(conn, owner, value):
         row = conn.execute("SELECT 1 FROM cloned_voices WHERE id=? AND owner=?", (voice, owner))
         return voice if row.fetchone() else ""
     return voice if voice in settings_store.effective_voice_settings(conn)["voices"] else ""
+
+
+def require_voice(conn, owner, value):
+    if not _voice(conn, owner, value):
+        raise GameError(422, "invalid_voice", "Escolha uma voz disponível na sua conta.")
 
 
 def _owned_story(conn, owner, adventure_id):
@@ -115,6 +120,11 @@ def _entry(conn, owner, card):
         "id": card["id"], "name": card["title"], "brief": sheet.get("catalog_brief", ""),
         "profile": card["entry"],
         "public_figure": sheet.get("catalog_public_figure") is True,
+        "identity_kind": sheet.get("catalog_identity_kind") or ("public" if sheet.get("catalog_public_figure")
+                         else "private" if sheet.get("real_person") else "fictional"),
+        "identity_mode": sheet.get("catalog_identity_mode", "auto"),
+        "identity_status": "needs_references" if catalog_preparation.needs_references(sheet) else "ready",
+        "identity_url": public_url(sheet.get("catalog_identity_url")),
         "auto_prepare": sheet.get("catalog_auto_prepare") is True,
         "references": [u for u in _list(sheet.get("catalog_references")) if public_url(u)],
         "voice": _voice(conn, owner, card["voice"]),
@@ -263,14 +273,36 @@ def _instance(conn, entry_id, adventure_id, card_id):
                  (entry_id, adventure_id, card_id))
 
 
-def create(conn, owner, body, written):
+def source_card(conn, owner, body):
+    _owned_story(conn, owner, body.source_adventure_id)
+    card = db.get_card(conn, body.source_adventure_id, body.source_card_id)
+    if not card or card["type"] != "character" or card["player_username"]:
+        raise GameError.not_found("NPC de origem não encontrado.")
+    return card
+
+
+def _set_identity(sheet, identity, mode):
+    kind = identity["kind"]
+    sheet.update(catalog_identity_kind=kind, catalog_identity_mode=mode,
+                 catalog_public_figure=kind == "public", catalog_description_supplied=identity["description_supplied"],
+                 catalog_identity_url=identity["evidence_url"], catalog_identity_excerpt=identity.get("evidence_excerpt", ""))
+    if kind in ("public", "private"):
+        sheet["real_person"] = True
+    else:
+        sheet.pop("real_person", None)
+    if identity["wiki_title"]:
+        sheet["wiki_title"] = identity["wiki_title"]
+    else:
+        sheet.pop("wiki_title", None)
+    if identity.get("minor"):
+        sheet["minor"] = True
+
+
+def create(conn, owner, body, written, *, identity=None, mode="auto"):
     source = None
     sheet = {}
     if body.source_card_id:
-        _owned_story(conn, owner, body.source_adventure_id)
-        source = db.get_card(conn, body.source_adventure_id, body.source_card_id)
-        if not source or source["type"] != "character" or source["player_username"]:
-            raise GameError.not_found("NPC de origem não encontrado.")
+        source = source_card(conn, owner, body)
         if conn.execute("SELECT 1 FROM character_catalog_instances WHERE card_id=?", (source["id"],)).fetchone():
             raise GameError.conflict("already_cataloged", "Este NPC já pertence ao catálogo.")
         sheet = _identity_sheet(source)
@@ -280,30 +312,57 @@ def create(conn, owner, body, written):
     if body.public_figure:
         sheet["real_person"] = True
     sheet.update(catalog_public_figure=body.public_figure, catalog_brief=body.brief, catalog_references=body.references)
+    title = body.name or (source or {}).get("title") or body.brief[:160]
+    if identity:
+        _set_identity(sheet, identity, mode)
+        title = (identity["name"] or title)[:160]
+        sheet["catalog_identity_input"] = title
+        if body.name and body.name != title and len(body.name.split()) > 1:
+            sheet["catalog_brief"] = "\n".join(value for value in (body.name, body.brief) if value)[:4000]
+    sheet["catalog_auto_prepare"] = body.prepare
     voice = _voice(conn, owner, body.voice if body.voice is not None else (source or {}).get("voice"))
     if body.voice and not voice:
-        raise GameError(422, "invalid_voice", "Escolha uma voz disponível na sua conta.")
+        require_voice(conn, owner, body.voice)
     studio = _studio(conn, owner)
-    card = db.insert_card(conn, studio, title=body.name, type="character", triggers=[body.name],
-                          entry=body.brief, voice=voice, sheet=json.dumps(sheet, ensure_ascii=False))
+    card = db.insert_card(conn, studio, title=title, type="character", triggers=[title],
+                          entry=sheet["catalog_brief"], voice=voice, sheet=json.dumps(sheet, ensure_ascii=False))
     conn.execute("INSERT INTO character_catalog(card_id) VALUES(?)", (card["id"],))
     if source:
         card = _copy_assets(conn, source, card, sheet, written)
         _instance(conn, card["id"], source["adventure_id"], source["id"])
-    if body.prepare:
+    if body.prepare and (not catalog_preparation.needs_references(sheet) or body.references):
         return prepare(conn, owner, card["id"])
     return _entry(conn, owner, card)
 
 
 def prepare(conn, owner, entry_id):
     card = _catalog_card(conn, owner, entry_id)
-    from app import catalog_preparation
+    sheet = likeness.sheet_of(card)
+    if catalog_preparation.needs_references(sheet) and not sheet.get("catalog_references"):
+        raise GameError.conflict("references_required", "Envie uma foto, um vídeo ou link, ou descreva a aparência ou personalidade.")
     catalog_preparation.enqueue(conn, card["adventure_id"], card["id"])
     return _entry(conn, owner, _catalog_card(conn, owner, entry_id))
 
 
-def update(conn, owner, entry_id, changes):
-    from app import catalog_preparation
+def identity_inputs(conn, owner, entry_id):
+    card = _catalog_card(conn, owner, entry_id)
+    sheet = likeness.sheet_of(card)
+    return (sheet.get("catalog_identity_input") or card["title"], sheet.get("catalog_brief", ""),
+            sheet.get("catalog_identity_mode", "auto"), sheet.get("catalog_identity_kind"))
+
+
+def updated_identity_inputs(previous, changes):
+    name, brief, mode, kind = previous
+    if "identity_mode" in changes and (changes["identity_mode"] != mode or kind == "unknown"):
+        return name, changes.get("brief", brief), changes["identity_mode"]
+    if kind in ("private", "unknown") and changes.get("brief", brief) != brief:
+        return name, changes["brief"], ("private" if kind == "private" else mode)
+    return None
+
+
+def update(conn, owner, entry_id, changes, *, identity=None, previous=None):
+    if previous and previous != identity_inputs(conn, owner, entry_id):
+        raise GameError.conflict("catalog_changed", "O perfil mudou durante a edição. Atualize o catálogo e tente novamente.")
 
     card = _catalog_card(conn, owner, entry_id)
     sheet = likeness.sheet_of(card)
@@ -312,16 +371,43 @@ def update(conn, owner, entry_id, changes):
     profile_changed = any(key in changes and changes[key] != sheet.get("catalog_" + key)
                           for key in ("brief", "references"))
     voice_changed = "voice" in changes and changes["voice"] != card["voice"]
-    if voice_changed and changes["voice"] and not _voice(conn, owner, changes["voice"]):
-        raise GameError(422, "invalid_voice", "Escolha uma voz disponível na sua conta.")
-    if not (profile_changed or voice_changed or enabled != automatic):
+    if voice_changed and changes["voice"]:
+        require_voice(conn, owner, changes["voice"])
+    if not (identity or profile_changed or voice_changed or enabled != automatic):
         return _entry(conn, owner, card)
 
     if automatic:
         catalog_preparation.disable(conn, card["adventure_id"], card["id"])
         sheet = likeness.sheet_of(_catalog_card(conn, owner, entry_id))
     updates = {}
-    if profile_changed:
+    ref = sheet.get("reference") or {}
+    if ("references" in changes and ref.get("source") == "catalog_reference"
+            and ref.get("source_url") in (sheet.get("catalog_references") or [])
+            and ref.get("source_url") not in changes["references"]):
+        db.clear_card_portrait(conn, card["id"])
+        for key in ("reference", "likeness", "catalog_photo_url", "catalog_photo_status", "look_lock"):
+            sheet.pop(key, None)
+        updates["portrait_prompt"] = ""
+    if identity:
+        mode = changes.get("identity_mode", sheet.get("catalog_identity_mode", "auto"))
+        new_title = (identity["name"] or card["title"])[:160]
+        if (identity["kind"] != sheet.get("catalog_identity_kind") or new_title != card["title"]):
+            # As cópias nas aventuras conservam os próprios assets. A biblioteca
+            # pode manter a foto manual, mas não deve reutilizar o retrato de um homônimo.
+            db.clear_card_portrait(conn, card["id"])
+            ref = sheet.get("reference") or {}
+            if ref.get("source") == "upload":
+                ref.pop("turnaround", None)
+            else:
+                sheet.pop("reference", None)
+                sheet.pop("likeness", None)
+            for key in ("catalog_photo_status", "catalog_photo_url", "real_name",
+                        "catalog_visual_identity", "appearance", "body", "look_lock"):
+                sheet.pop(key, None)
+            updates.update(title=new_title, triggers=[new_title], portrait_prompt="")
+        _set_identity(sheet, identity, mode)
+        sheet["catalog_identity_input"] = new_title
+    if identity or profile_changed:
         # Uma referência corrigida deixa de fundamentar texto ou fatos antigos.
         for key in (*_PREPARED_FIELDS, "catalog_sources", "catalog_career",
                     "catalog_researched_at", "catalog_profile_hash"):
@@ -330,12 +416,13 @@ def update(conn, owner, entry_id, changes):
             if key in changes:
                 sheet["catalog_" + key] = changes[key]
         updates["entry"] = sheet.get("catalog_brief", "")
-        updates["sheet"] = json.dumps(sheet, ensure_ascii=False)
+    sheet["catalog_auto_prepare"] = enabled
+    updates["sheet"] = json.dumps(sheet, ensure_ascii=False)
     if voice_changed:
         updates["voice"] = changes["voice"]
     if updates:
         db.update_card(conn, card["adventure_id"], card["id"], updates)
-    if enabled:
+    if enabled and (not catalog_preparation.needs_references(sheet) or sheet.get("catalog_references")):
         return prepare(conn, owner, entry_id)
     return _entry(conn, owner, _catalog_card(conn, owner, entry_id))
 
@@ -352,11 +439,15 @@ def cast(conn, owner, adventure_id, entry_id, memory_card_id, written):
     existing = conn.execute(_INSTANCES + " AND i.adventure_id=?", (*params, adventure_id)).fetchone()
     if existing:
         return db.attach_portrait(conn, db.get_card(conn, adventure_id, existing["card_id"])), False
+    if catalog_preparation.needs_references(likeness.sheet_of(template)):
+        raise GameError.conflict("references_required", "O personagem precisa de referências antes de entrar na aventura.")
     # Um card reclassificado pelo editor deixa de integrar o elenco.
     conn.execute("DELETE FROM character_catalog_instances WHERE catalog_id=? AND adventure_id=?",
                  (entry_id, adventure_id))
     sheet = _identity_sheet(template, prepared=True)
     profile = likeness.sheet_of(template)
+    if profile.get("catalog_identity_kind") in ("private", "unknown"):
+        sheet["catalog_identity_kind"] = profile["catalog_identity_kind"]
     sheet["catalog_sources"] = _sources(profile)
     sheet["catalog_references"] = [u for u in _list(profile.get("catalog_references")) if public_url(u)]
     if profile.get("catalog_career"):

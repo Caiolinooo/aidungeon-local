@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { useToast } from '../Toast.jsx'
 import NpcVoicePreview from './NpcVoicePreview.jsx'
+import { firstVideoFrame } from './videoReference.js'
 
 const field = 'w-full min-w-0 rounded-md border border-subtle bg-surface px-2 py-1.5 text-sm text-primary'
 const label = 'flex min-w-0 flex-col gap-1 text-xs text-secondary'
@@ -13,8 +14,22 @@ const states = {
 }
 const active = (entry) => ['pending', 'preparing', 'running'].includes(entry.preparation?.status)
 const photoLabels = {
-  image: 'Foto de referência pública', upload: 'Foto enviada', unavailable: 'Foto pública indisponível',
+  image: 'Foto de referência pública', upload: 'Referência visual enviada', unavailable: 'Foto pública indisponível',
   minor: 'Foto pública indisponível para menores',
+}
+
+const identityLabels = { public: 'Figura pública', private: 'Pessoa privada', fictional: 'Personagem fictício' }
+
+function initialMode(entry) {
+  return entry?.identity_mode || (entry?.public_figure ? 'public' : 'auto')
+}
+
+function ReferenceHelp() {
+  return <div className="space-y-1 rounded-md border border-subtle p-2 text-xs text-secondary">
+    <p className="font-semibold">O personagem precisa de referências</p>
+    <p>Adicione um link público do Facebook, Instagram ou de outro site, envie uma foto ou um quadro de vídeo, ou descreva a aparência ou personalidade.</p>
+    <p>Se o perfil exigir login, envie também uma foto ou descrição.</p>
+  </div>
 }
 
 function webUrl(value) {
@@ -37,10 +52,12 @@ function CatalogForm({ entry, adventureId, npcs = [], voiceOptions, onSaved, onC
   const [brief, setBrief] = useState(entry?.brief || '')
   const [voice, setVoice] = useState(entry?.voice || '')
   const [references, setReferences] = useState((entry?.references || []).join('\n'))
-  const [publicFigure, setPublicFigure] = useState(entry?.public_figure || false)
+  const [identityMode, setIdentityMode] = useState(initialMode(entry))
   const [prepare, setPrepare] = useState(entry?.auto_prepare ?? true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const needsReferences = entry?.identity_status === 'needs_references'
+  const missingInput = !entry && ((!name.trim() && !brief.trim()) || (sourceId && !brief.trim()))
 
   function changeSource(id) {
     const card = npcs.find((npc) => npc.id === id)
@@ -49,7 +66,7 @@ function CatalogForm({ entry, adventureId, npcs = [], voiceOptions, onSaved, onC
     setVoice(voiceOptions.some((item) => item.id === card?.voice) ? card.voice : '')
     setBrief('')
     setReferences('')
-    setPublicFigure(false)
+    setIdentityMode('auto')
     setError('')
   }
 
@@ -69,11 +86,12 @@ function CatalogForm({ entry, adventureId, npcs = [], voiceOptions, onSaved, onC
         if (fields.brief !== original.brief) patch.brief = fields.brief
         if (voice !== original.voice) patch.voice = voice
         if (JSON.stringify(urls) !== JSON.stringify(original.references)) patch.references = urls
+        if (identityMode !== initialMode(original)) patch.identity_mode = identityMode
         if (prepare !== original.auto_prepare) patch.auto_prepare = prepare
         onSaved(Object.keys(patch).length ? await api.updateCatalogCharacter(entry.id, patch) : entry)
       } else {
         onSaved(await api.createCatalogCharacter({
-          ...fields, name: name.trim(), public_figure: publicFigure, prepare,
+          ...fields, name: name.trim(), identity_mode: identityMode, prepare,
           ...(sourceId && { source_adventure_id: adventureId, source_card_id: sourceId }),
         }))
       }
@@ -99,18 +117,23 @@ function CatalogForm({ entry, adventureId, npcs = [], voiceOptions, onSaved, onC
             </select>
           </label>
         )}
-        {!entry && <label className={label}>Nome
-          <input className={field} required maxLength={160} value={name} onChange={(e) => setName(e.target.value)} />
+        {needsReferences && <ReferenceHelp />}
+        {!entry && !sourceId && <p className="text-xs text-muted">Você pode começar pelo nome ou pela descrição.</p>}
+        {!entry && <label className={label}>Nome ou pedido
+          <input className={field} required={!brief.trim()} maxLength={160} placeholder="Crie a cantora Anita do Brasil"
+            value={name} onChange={(e) => setName(e.target.value)} />
         </label>}
-        <label className={label}>Descrição para todas as aventuras{sourceId ? '' : ' (opcional)'}
-          <textarea className={field} rows={2} required={Boolean(sourceId)} maxLength={4000}
-            placeholder="Aparência, personalidade ou papel do personagem"
+        <label className={label}>Descrição para todas as aventuras
+          <textarea className={field} rows={2} required={Boolean(sourceId) || (!entry && !name.trim())} maxLength={4000}
+            placeholder={sourceId ? 'Descreva o NPC fora da história de origem' : 'Descreva quem você quer criar, a aparência ou a personalidade'}
             value={brief} onChange={(e) => setBrief(e.target.value)} />
         </label>
-        {!entry && <label className="flex items-center gap-2 text-xs text-secondary">
-          <input type="checkbox" checked={publicFigure} onChange={(e) => setPublicFigure(e.target.checked)} />
-          Figura pública real
-        </label>}
+        <label className={label}>Tipo de personagem
+          <select className={field} value={identityMode} onChange={(e) => setIdentityMode(e.target.value)}>
+            <option value="auto">Identificar automaticamente</option>
+            {Object.entries(identityLabels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+          </select>
+        </label>
         <label className={label}>Links públicos HTTPS (um por linha)
           <textarea className={field} rows={2} placeholder="https://…" value={references}
             onChange={(e) => setReferences(e.target.value)} />
@@ -127,11 +150,12 @@ function CatalogForm({ entry, adventureId, npcs = [], voiceOptions, onSaved, onC
         </div>
         <label className="flex items-start gap-2 text-xs text-secondary">
           <input className="mt-0.5" type="checkbox" checked={prepare} onChange={(e) => setPrepare(e.target.checked)} />
-          Preparar e revisar referências em segundo plano
+          {needsReferences ? 'Verificar links e preparar a ficha quando houver referências suficientes' : 'Preparar e revisar referências em segundo plano'}
         </label>
+        {busy && <p role="status" className="text-xs text-secondary">Analisando o pedido e salvando o perfil…</p>}
         {error && <p role="alert" className="text-xs text-danger-400">{error}</p>}
         <div className="flex flex-wrap gap-2">
-          <button className={primary} disabled={!name.trim() || (sourceId && !brief.trim())}>
+          <button className={primary} disabled={missingInput}>
             {busy ? 'Salvando…' : entry ? 'Salvar alterações' : 'Salvar no catálogo'}
           </button>
           <button className={button} type="button" onClick={onClose}>Cancelar</button>
@@ -141,18 +165,21 @@ function CatalogForm({ entry, adventureId, npcs = [], voiceOptions, onSaved, onC
   )
 }
 
-function CatalogEntry({ entry, adventure, canCast, voiceOptions, onChange, onCast, onRefresh }) {
+function CatalogEntry({ entry, adventure, canCast, justCreated, voiceOptions, onChange, onCast, onRefresh }) {
   const toast = useToast()
   const [memoryId, setMemoryId] = useState('')
   const [busy, setBusy] = useState('')
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState('')
   const photoRef = useRef(null)
+  const videoRef = useRef(null)
   const instances = entry.instances || []
   const present = instances.some((row) => row.adventure_id === adventure?.id)
   const origins = canCast ? instances.filter((row) => row.adventure_id !== adventure.id) : []
   const sourceId = origins.some((row) => row.card_id === memoryId) ? memoryId : ''
   const status = entry.preparation?.status || 'idle'
+  const needsReferences = entry.identity_status === 'needs_references'
+  const identityUrl = webUrl(entry.identity_url)
   const sources = (entry.sources || []).filter((s) => webUrl(s.url))
   const listed = new Set(sources.map((s) => webUrl(s.url)))
   for (const url of entry.references || []) {
@@ -187,23 +214,24 @@ function CatalogEntry({ entry, adventure, canCast, voiceOptions, onChange, onCas
     toast(`${card.title || entry.name} entrou nesta aventura.`, 'ok')
   }
 
-  function upload(event) {
+  function upload(event, isVideo) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
-    act('photo', async () => {
-      await api.uploadReference(entry.studio_adventure_id, entry.studio_card_id, file,
-        entry.public_figure ? 'real_person' : 'reference')
-      toast('Foto salva para as próximas aventuras.', 'ok')
+    act(isVideo ? 'video' : 'photo', async () => {
+      const image = isVideo ? await firstVideoFrame(file) : file
+      const isPublic = entry.identity_kind ? entry.identity_kind === 'public' : entry.public_figure
+      await api.uploadReference(entry.studio_adventure_id, entry.studio_card_id, image, isPublic ? 'real_person' : 'reference')
+      toast(isVideo ? 'Primeiro quadro do vídeo salvo como referência.' : 'Foto salva para as próximas aventuras.', 'ok')
     })
   }
 
   return (
-    <details className="rounded-lg border border-subtle bg-surface/50 px-3 py-2">
+    <details className="rounded-lg border border-subtle bg-surface/50 px-3 py-2" open={justCreated || undefined}>
       <summary className="cursor-pointer break-words text-sm font-semibold">
         {entry.name}{' '}
         <span className="ml-2 text-xs font-normal text-muted">
-          {present ? 'Nesta aventura · ' : ''}{states[status] || status}
+          {present ? 'Nesta aventura · ' : ''}{needsReferences ? 'Precisa de referências' : states[status] || status}
         </span>
       </summary>
       <div className="mt-3 grid min-w-0 gap-2">
@@ -216,8 +244,19 @@ function CatalogEntry({ entry, adventure, canCast, voiceOptions, onChange, onCas
               toast('Perfil atualizado para as próximas aventuras.', 'ok')
             }} />
         ) : <>
+          {needsReferences && <ReferenceHelp />}
+          {entry.identity_kind === 'public' && identityUrl
+            ? <p className="text-sm text-secondary">Figura pública identificada como <strong>{entry.name}</strong>.{' '}
+              <a href={identityUrl} target="_blank" rel="noreferrer" className="break-all text-accent-pri underline">
+                Ver fonte em {new URL(identityUrl).hostname}
+              </a>
+            </p>
+            : identityLabels[entry.identity_kind] && <p className="text-xs text-secondary">{identityLabels[entry.identity_kind]}</p>}
           {profile && <p className="whitespace-pre-line break-words text-sm text-secondary">{profile}</p>}
-          {status === 'pending' && <p className="text-xs text-muted">
+          {needsReferences && entry.references?.length > 0 && active(entry) && <p role="status" className="text-xs text-muted">
+            {status === 'pending' ? 'Os links aguardam verificação em segundo plano.' : 'Verificando se os links contêm informações sobre o personagem…'}
+          </p>}
+          {!needsReferences && status === 'pending' && <p className="text-xs text-muted">
             {adventure ? 'O preparo aguarda você sair da tela da aventura e o jogo ficar ocioso.' : 'O preparo começa quando o jogo fica ocioso.'}
           </p>}
           {media.length > 0 && <p className="text-xs text-secondary">Mídia disponível · {media.join(', ')}</p>}
@@ -252,17 +291,27 @@ function CatalogEntry({ entry, adventure, canCast, voiceOptions, onChange, onCas
           </div>}
           {entry.preparation?.error && <p className="break-words text-xs text-danger-400">{entry.preparation.error}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} disabled={!!busy} onClick={() => setEditing(true)}>Editar perfil</button>
-            <button type="button" className={button} disabled={!!busy || active(entry)}
+            <button type="button" className={button} disabled={!!busy} onClick={() => setEditing(true)}>
+              {needsReferences ? 'Adicionar links ou descrição' : 'Editar perfil'}
+            </button>
+            {entry.identity_kind === 'unknown' && <button type="button" className={button} disabled={!!busy}
+              onClick={() => act('identify', async () => onChange(await api.updateCatalogCharacter(entry.id, { identity_mode: initialMode(entry) })))}>
+              {busy === 'identify' ? 'Identificando…' : 'Tentar identificar novamente'}
+            </button>}
+            {!needsReferences && <button type="button" className={button} disabled={!!busy || active(entry)}
               onClick={() => act('prepare', async () => onChange(await api.prepareCatalogCharacter(entry.id)))}>
               {busy === 'prepare' || active(entry) ? 'Preparando…' : !entry.auto_prepare ? 'Ativar preparo automático' : 'Preparar novamente'}
-            </button>
-            <input ref={photoRef} type="file" className="hidden" accept="image/jpeg,image/png,image/webp" onChange={upload} />
+            </button>}
+            <input ref={photoRef} type="file" className="hidden" accept="image/jpeg,image/png,image/webp" onChange={(e) => upload(e, false)} />
             <button type="button" className={button} disabled={!!busy} onClick={() => photoRef.current?.click()}>
               {busy === 'photo' ? 'Enviando…' : 'Enviar foto de referência'}
             </button>
+            <input ref={videoRef} type="file" className="hidden" accept="video/*" onChange={(e) => upload(e, true)} />
+            <button type="button" className={button} disabled={!!busy} onClick={() => videoRef.current?.click()}>
+              {busy === 'video' ? 'Processando quadro…' : 'Enviar primeiro quadro de um vídeo'}
+            </button>
           </div>
-          {canCast && !present && <div className="grid gap-2 border-t border-subtle pt-2">
+          {canCast && !present && !needsReferences && <div className="grid gap-2 border-t border-subtle pt-2">
             <p className="text-xs text-muted">A aventura recebe uma cópia da ficha e das referências prontas agora.</p>
             {origins.length > 0 && <label className={label}>Memórias ao entrar
               <select className={field} value={sourceId} disabled={!!busy} onChange={(e) => setMemoryId(e.target.value)}>
@@ -286,6 +335,7 @@ export default function CharacterCatalog({ adventure, canCast = false, cards = [
   const [open, setOpen] = useState(false)
   const [entries, setEntries] = useState(null)
   const [creating, setCreating] = useState(false)
+  const [createdId, setCreatedId] = useState('')
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const toast = useToast()
@@ -321,6 +371,7 @@ export default function CharacterCatalog({ adventure, canCast = false, cards = [
 
   function created(entry) {
     update(entry)
+    setCreatedId(entry.id)
     setCreating(false)
     toast(`${entry.name} foi salvo no catálogo.`, 'ok')
     refresh()
@@ -352,7 +403,8 @@ export default function CharacterCatalog({ adventure, canCast = false, cards = [
             onSaved={created} onClose={() => setCreating(false)} />
             : <button type="button" className={button} onClick={() => setCreating(true)}>Cadastrar personagem</button>}
           {entries.length === 0 && !creating && <p className="text-xs text-muted">Cadastre seu primeiro personagem para usá-lo em outras aventuras.</p>}
-          {entries.map((entry) => <CatalogEntry key={entry.id} entry={entry} adventure={adventure} canCast={canCast} voiceOptions={voiceOptions}
+          {entries.map((entry) => <CatalogEntry key={entry.id} entry={entry} adventure={adventure} canCast={canCast}
+            justCreated={entry.id === createdId} voiceOptions={voiceOptions}
             onChange={update} onCast={cast} onRefresh={refresh} />)}
         </>}
       </div>

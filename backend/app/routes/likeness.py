@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
+from PIL import Image
 from pydantic import BaseModel
 from app import db, likeness, settings_store
 from app.deps import get_http_transport
@@ -78,20 +80,27 @@ def put_reference(adventure_id: str, card_id: str,
     card = _card_or_404(adventure_id, card_id)
     content = file.file.read(likeness.MAX_IMAGE_BYTES + 1)
     with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         current = db.get_card(conn, adventure_id, card_id) or card
-        llm_cfg = settings_store.effective_llm_settings(conn)
+        from app import catalog_preparation
+        studio = catalog_preparation.is_studio(conn, adventure_id)
+        if studio and len(content) <= likeness.MAX_IMAGE_BYTES:
+            try:
+                with Image.open(io.BytesIO(content), formats=("JPEG", "PNG", "WEBP")) as photo:
+                    photo.verify()
+            except (OSError, ValueError, Image.DecompressionBombError):
+                raise GameError(422, "invalid_photo", "Envie uma foto JPEG, PNG ou WebP legível.") from None
         updated = likeness.save_upload(
             conn, current, content, filename=file.filename or "", mode=mode,
         )
-        from app import catalog_preparation
-        if catalog_preparation.is_studio(conn, adventure_id):
+        if studio:
             # A leitura da foto pelo modelo também obedece à fila ociosa.
             if likeness.sheet_of(updated).get("catalog_auto_prepare") is True:
                 catalog_preparation.disable(conn, adventure_id, card_id)
                 catalog_preparation.enqueue(conn, adventure_id, card_id)
             return db.attach_portrait(conn, db.get_card(conn, adventure_id, card_id))
         updated = likeness.apply_visual_card(
-            conn, updated, content, llm_cfg=llm_cfg, transport=transport,
+            conn, updated, content, llm_cfg=settings_store.effective_llm_settings(conn), transport=transport,
         )
         return db.attach_portrait(conn, updated)
 

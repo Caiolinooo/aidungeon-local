@@ -432,7 +432,7 @@ def enrich_card(conn, adv: dict, card: dict, llm_cfg: dict,
     web_sources: list[dict] = []
     likeness_resolved = False
     is_character = (card.get("type") or "") == "character"
-    if web_search:
+    if web_search and existing.get("catalog_identity_kind") not in ("private", "unknown"):
         from app import web_search as web_search_mod
         if is_character:
             research = web_search_mod.research_character(

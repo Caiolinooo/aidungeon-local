@@ -262,7 +262,7 @@ def _stamp_identity(sheet: dict, item: dict) -> None:
     if item.get("minor") is True:
         sheet["minor"] = True
         return
-    if item.get("real_person") is not True:
+    if item.get("real_person") is not True or sheet.get("catalog_identity_kind") in ("private", "unknown"):
         return
     sheet["real_person"] = True
     name = " ".join(str(item.get("real_name") or item.get("name") or "").split())
@@ -273,7 +273,7 @@ def _stamp_identity(sheet: dict, item: dict) -> None:
         sheet["wiki_title"] = wiki[:160]
 
 
-def _confirm_real_people(payload: dict, transport: Any) -> None:
+def _confirm_real_people(payload: dict, transport: Any, cards=()) -> None:
     """Wikipedia confirma `real` antes de gravar. Falha de rede não marca."""
     items = payload.get("characters")
     if not isinstance(items, list):
@@ -282,7 +282,8 @@ def _confirm_real_people(payload: dict, transport: Any) -> None:
         if not isinstance(item, dict) or item.get("real") is not True:
             continue
         name = " ".join(str(item.get("name") or "").split())
-        if len(name) < 2:
+        known = _match_card(cards, item)
+        if len(name) < 2 or (known and likeness.uses_personal_references(known)):
             continue
         try:
             page = likeness.lookup_person(name, transport=transport)
@@ -828,7 +829,7 @@ def update_from_turn(adventure_id: str, transport: Any = None) -> dict:
         log.warning("npc_chronicle: JSON ilegível (%s)", exc)
         return {"created": 0, "updated": 0}
     payload = world_facts.filter_chronicle_payload(payload, assessment)
-    _confirm_real_people(payload, transport)
+    _confirm_real_people(payload, transport, cards)
     latest = next((action for action in reversed(actions) if action.get("type") == "continue"), None)
     source_action_id = (latest or {}).get("id")
     with db.session() as conn:

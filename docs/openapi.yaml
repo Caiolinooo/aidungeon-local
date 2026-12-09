@@ -1266,12 +1266,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name]
+              anyOf:
+                - required: [name]
+                - required: [brief]
               properties:
-                name: {type: string, minLength: 1, maxLength: 160}
+                name: {type: string, maxLength: 160}
                 brief: {type: string, maxLength: 4000, description: 'Perfil independente, obrigatório ao salvar um NPC existente.'}
                 references: {type: array, maxItems: 12, items: {type: string, format: uri}}
-                public_figure: {type: boolean, default: false}
+                public_figure: {type: boolean, default: false, description: 'Indicação legada de figura pública, sujeita à identificação.'}
+                identity_mode: {type: string, enum: [auto, public, private, fictional], default: auto}
                 voice: {type: string, nullable: true}
                 prepare: {type: boolean, default: true}
                 source_adventure_id: {type: string}
@@ -1301,6 +1304,7 @@ paths:
                 references: {type: array, maxItems: 12, items: {type: string, format: uri}}
                 voice: {type: string}
                 auto_prepare: {type: boolean}
+                identity_mode: {type: string, enum: [auto, public, private, fictional]}
       responses:
         '200':
           description: Perfil atualizado.
@@ -5407,6 +5411,10 @@ components:
         profile: {type: string}
         voice: {type: string}
         public_figure: {type: boolean}
+        identity_mode: {type: string, enum: [auto, public, private, fictional]}
+        identity_kind: {type: string, enum: [public, private, fictional, unknown]}
+        identity_status: {type: string, enum: [ready, needs_references]}
+        identity_url: {type: string, description: 'Página pública que confirmou a identidade, quando disponível.'}
         auto_prepare: {type: boolean}
         studio_adventure_id: {type: string}
         studio_card_id: {type: string}
