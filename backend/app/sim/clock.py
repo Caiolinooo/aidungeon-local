@@ -94,10 +94,31 @@ _PROSE_MARKS = (
 _PROSE_RE = [(re.compile(rf"\b(?:{words})\b", re.IGNORECASE), target) for words, target in _PROSE_MARKS]
 
 
+# Só para criar o relógio: o período do dia que a abertura cita. Não move o relógio depois.
+_START_PERIODS = tuple(
+    (re.compile(rf"\b(?:{words})\b", re.IGNORECASE), minute) for words, minute in (
+        (r"(?:ao |no )?(?:fim|final|cair) da tarde|late afternoon", 1080),
+        (r"(?:à|de|pela) tarde|afternoon", 900),
+        (r"(?:de|pela) manhã|in the morning", 540),
+        (r"madrugada", 180),
+        (r"(?:à|de|pela) noite|at night", 1260),
+    ))
+
+
 def _start_minute(recent_text: str) -> int:
     # Import tardio: scene puxa jobs, que puxa game_engine, que usa este módulo.
     from app.scene import atmosphere_of
 
+    last: tuple[int, int] | None = None
+    for pattern, target in (*_PROSE_RE, *_START_PERIODS):
+        if target == "relative":
+            continue
+        minute = target[1] if isinstance(target, tuple) else target
+        for match in pattern.finditer(recent_text or ""):
+            if last is None or match.start() > last[0]:
+                last = (match.start(), minute)
+    if last is not None:
+        return last[1]
     flags = atmosphere_of(recent_text or "").split("+")
     if "night" in flags:
         return 1260

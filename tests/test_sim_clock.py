@@ -245,3 +245,20 @@ def test_prose_mark_still_wins_over_until_morning():
     clock.after_narration(sim, "do", "Durmo até de manhã.", "Ao meio-dia você acorda, assustado.",
                           engine_advanced=False)
     assert (sim["life"]["day"], sim["life"]["minute"]) == (2, 720)
+
+
+def test_new_clock_starts_at_the_period_the_opening_names():
+    cases = {
+        "Marina chega à vila de Pedra Rasa ao fim da tarde, com o cantil quase vazio.": 1080,
+        "Ao meio-dia, o mercado ferve.": 720,
+        "Você acorda de madrugada com um barulho.": 180,
+        "Pela manhã, a vila desperta devagar.": 540,
+        "À tarde, o sol castiga a estrada.": 900,
+        "Ao anoitecer, as tochas são acesas.": 1200,
+        "A lua ilumina a noite no cais.": 1260,
+        "Você entra na taverna.": 480,
+    }
+    for text, minute in cases.items():
+        sim = state.empty()
+        clock.ensure(sim, text)
+        assert sim["life"]["minute"] == minute, text
