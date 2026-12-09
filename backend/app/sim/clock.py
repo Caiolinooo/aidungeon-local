@@ -33,6 +33,10 @@ _REST_VERB = re.compile(r"\b(?:descanso|descansamos|repouso|repousamos|i rest|re
 _HOURS_RE = re.compile(r"(\d+)\s*(?:horas?|hours?)\b")
 _DURATION_RE = re.compile(r"\b(?:por|durante|apos|depois de|for)\s+(?:mais\s+|cerca de\s+|umas?\s+|about\s+)?"
                           r"(\d+)\s*(?:horas?|hours?)\b")
+# "Até de manhã" do jogador, junto de dormir, esperar ou descansar: acorda às 8h.
+_UNTIL_MORNING = re.compile(
+    r"\b(?:ate (?:de |a |o )?(?:manha|amanhecer|raiar do dia|dia seguinte)|a noite (?:toda|inteira)"
+    r"|until (?:morning|dawn|daybreak)|through the night|all night)\b")
 # Precedência: horas explícitas, dormir, viajar, esperar.
 _WORD_MINUTES = ((_SLEEP_VERB, 480), (_TRAVEL_VERB, 240), (_WAIT_VERB, 60))
 
@@ -158,6 +162,17 @@ def turn_minutes(action_type: str | None, text: str) -> int:
     return _ACTION_MINUTES.get(action_type or "continue", _DEFAULT_MINUTES)
 
 
+def until_morning(action_type: str | None, text: str) -> bool:
+    """O jogador dorme, espera ou descansa "até de manhã" / "a noite toda"."""
+    if action_type == "say":
+        return False
+    for clause in clauses(fold(strip_quotes(text or ""))):
+        if affirmed(clause, _UNTIL_MORNING) and any(
+                affirmed(clause, verb) for verb in (_SLEEP_VERB, _WAIT_VERB, _REST_VERB)):
+            return True
+    return False
+
+
 def prose_target(text: str, minute: int, *, day: int = 1, start: int | None = None) -> tuple[int, int] | None:
     """(dias à frente, minuto do dia) da última marca de tempo da prosa, ou None.
 
@@ -223,6 +238,10 @@ def after_narration(state: dict, action_type: str | None, player_text: str, narr
     crossed = step["crossed_midnight"]
     jumped = False
     target = prose_target(narration, state["life"]["minute"], day=state["life"]["day"], start=begun)
+    if target is None and until_morning(action_type, player_text):
+        # Sem hora na narração, "durmo até de manhã" vale como "na manhã seguinte".
+        target = prose_target("na manhã seguinte", state["life"]["minute"],
+                              day=state["life"]["day"], start=begun)
     if target is not None:
         days, at = target
         jump = advance(state, days * DAY + at - state["life"]["minute"])

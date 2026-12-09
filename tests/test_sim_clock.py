@@ -202,3 +202,46 @@ def test_prose_marks_inside_speech_are_ignored():
     # A fala some, a narração depois dela vale.
     assert clock.prose_target("— Até logo — diz ela. Ao anoitecer, o cais esvazia.", 600) == (0, 1200)
     assert clock.prose_target("— Olá — disse ele. — Vamos ao meio-dia.", 600) is None
+
+
+def _sim_at(day: int, minute: int) -> dict:
+    return {"life": {"enabled": False, "world_on": True, "day": day, "minute": minute,
+                     "npcs": {}, "relations": {}, "relations_day": {}}}
+
+
+def test_sleeping_until_morning_lands_on_the_next_morning_without_a_prose_mark():
+    sim = _sim_at(1, 22 * 60)
+    clock.after_narration(sim, "do", "Procuro um canto seguro e durmo até de manhã.",
+                          "Você se encolhe junto à parede e fecha os olhos.", engine_advanced=False)
+    assert (sim["life"]["day"], sim["life"]["minute"]) == (2, 480)
+
+
+def test_sleeping_until_morning_from_the_daytime_wakes_the_next_day():
+    sim = _sim_at(1, 9 * 60)
+    clock.after_narration(sim, "do", "Durmo até o amanhecer.", "O silêncio toma conta.",
+                          engine_advanced=False)
+    assert (sim["life"]["day"], sim["life"]["minute"]) == (2, 480)
+
+
+def test_waiting_all_night_lands_on_the_morning_and_after_midnight_the_same_day():
+    sim = _sim_at(1, 2 * 60)
+    clock.after_narration(sim, "do", "Fico de vigia e espero a noite toda.", "Nada se move.",
+                          engine_advanced=False)
+    assert (sim["life"]["day"], sim["life"]["minute"]) == (1, 480)
+
+
+def test_until_morning_needs_an_affirmed_verb():
+    sim = _sim_at(1, 22 * 60)
+    clock.after_narration(sim, "do", "Não durmo até de manhã, fico acordado lendo.", "A vela queima.",
+                          engine_advanced=False)
+    assert sim["life"]["day"] == 1
+    sim = _sim_at(1, 22 * 60)
+    clock.after_narration(sim, "say", "Vou dormir até de manhã", "Ela assente.", engine_advanced=False)
+    assert sim["life"]["day"] == 1
+
+
+def test_prose_mark_still_wins_over_until_morning():
+    sim = _sim_at(1, 22 * 60)
+    clock.after_narration(sim, "do", "Durmo até de manhã.", "Ao meio-dia você acorda, assustado.",
+                          engine_advanced=False)
+    assert (sim["life"]["day"], sim["life"]["minute"]) == (2, 720)

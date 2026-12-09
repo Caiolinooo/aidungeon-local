@@ -75,7 +75,9 @@ _PLACE_KINDS = (
     ("comercio", False, "mercado|loja|feira|bazar|market|shop"),
     ("encontro", False, "praca|salao|arena|plaza|square|hall"),
     ("transporte", False, "porto|cais|doca|estacao|estrada|ponte|port|dock|harbor|station|road"),
-    ("ermo", False, "floresta|deserto|montanha|campo|selva|forest|desert|mountain|wilds"),
+    ("ermo", False, "floresta|deserto|montanha|campo|selva|rio|riacho|corrego|lago|lagoa|cachoeira"
+             "|cascata|praia|bosque|clareira|trilha|pantano|brejo|forest|desert|mountain|wilds"
+             "|river|creek|stream|lake|waterfall|beach|woods|clearing|trail|swamp"),
 )
 _PLACE_RE = tuple(
     (kind, covered, re.compile(rf"(?<!\w)(?:{words})(?:s|es)?(?!\w)"))

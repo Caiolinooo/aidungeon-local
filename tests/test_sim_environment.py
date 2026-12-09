@@ -305,3 +305,11 @@ def test_simulated_people_in_the_place_fill_the_crowd(tmp_db):
         adv = db.get_adventure(conn, adv["id"])
         assert environment.scene_env(conn, adv, text, present=["n0", "n1"])["crowd"] == "movimentado"
         assert environment.scene_env(conn, adv, text, present=2)["crowd"] == "cheio"
+
+
+def test_water_and_wild_titles_win_over_a_cabin_in_the_entry():
+    card = {"title": "Riacho", "entry": "Um riacho raso perto da cabana do velho caçador."}
+    assert environment.place_kind_of(card) == ("ermo", False)
+    for title in ("Lago Azul", "Cachoeira do Véu", "Clareira", "Praia Deserta", "Bosque Antigo", "Silver Creek"):
+        assert environment.place_kind_of({"title": title})[0] == "ermo", title
+    assert environment.place_kind_of({"title": "Cabana do Bosque"})[0] == "moradia"
