@@ -4,7 +4,14 @@ import {
   Handshake, Heart, HeartCrack, ListChecks, MapPin, PackageMinus, PackagePlus, ScrollText,
   Skull, Sparkles, Swords, TrendingUp, Trophy, UserMinus, UserPlus, Zap,
 } from 'lucide-react'
-import { TONE_CLASS } from './turnResultView.js'
+
+// Efeitos como texto solto e colorido, sem caixinhas: só o resultado tem selo.
+const TEXT_TONE = {
+  good: 'text-accent-pri',
+  bad: 'text-danger-300',
+  neutral: 'text-secondary',
+  info: 'text-info',
+}
 
 const ICONS = {
   CircleArrowUp, CircleCheck, CircleX, Coins, Droplet, Eye, Flag, Footprints, Handshake, Heart,
@@ -47,14 +54,14 @@ function EffectChip({ effect }) {
   return (
     <span
       title={full}
-      className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
-        TONE_CLASS[effect.tone] || TONE_CLASS.neutral
+      className={`inline-flex min-w-0 max-w-full items-center gap-1 text-xs ${
+        TEXT_TONE[effect.tone] || TEXT_TONE.neutral
       }`}
     >
-      <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       {effect.prefix && <span className="shrink-0 opacity-75">{effect.prefix}:</span>}
       <span className="min-w-0 truncate font-semibold">{effect.label}</span>
-      {effect.detail && <span className="min-w-0 truncate opacity-75">{effect.detail}</span>}
+      {effect.detail && <span className="min-w-0 truncate opacity-70">{effect.detail}</span>}
     </span>
   )
 }
@@ -65,7 +72,7 @@ export default function TurnResultCard({ view, children }) {
   const [open, setOpen] = useState(false)
   if (!view) return null
   return (
-    <div className="mx-4 mt-1.5 max-w-full rounded-xl border border-subtle/80 bg-elevated/50 px-3 py-2 text-[11px] leading-snug">
+    <div className="mx-4 mt-1.5 max-w-full border-l-2 border-subtle/70 py-0.5 pl-3 text-[11px] leading-snug">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         {view.turn != null && (
           <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-muted">
@@ -75,7 +82,7 @@ export default function TurnResultCard({ view, children }) {
         {view.outcome && <OutcomeBadge outcome={view.outcome} />}
       </div>
       {view.effects.length > 0 && (
-        <div className="mt-1.5 flex min-w-0 flex-wrap gap-1">
+        <div className="mt-1 flex min-w-0 flex-wrap gap-x-3 gap-y-0.5">
           {view.effects.map((effect, index) => (
             <EffectChip key={`${effect.kind}-${index}`} effect={effect} />
           ))}

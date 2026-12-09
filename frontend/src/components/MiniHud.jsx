@@ -4,6 +4,10 @@ import {
 } from 'lucide-react'
 import { presentHud } from './turnResultView.js'
 
+// Barra da cena, no alto da partida (como no Voyage): onde você está e quem
+// está por perto à esquerda; vida, nível, ouro, combate e missão à direita;
+// e os atalhos Personagem, Diário e Mapa. Itens soltos, sem caixa em volta.
+
 function parseSheet(sheet) {
   if (!sheet) return {}
   if (typeof sheet === 'object') return sheet
@@ -61,14 +65,53 @@ function engineDuplicate(engine, name) {
   return (Boolean(engine.hp) && ENGINE_HP.test(key)) || (Boolean(engine.gold) && ENGINE_GOLD.test(key))
 }
 
-const CHIP = 'inline-flex min-h-11 sm:min-h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px]'
+const ITEM = 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs'
+
+const TEXT_TONE = {
+  neutral: 'text-secondary',
+  info: 'text-info',
+  good: 'text-accent-pri',
+  warn: 'text-warn-200',
+  danger: 'text-danger-300',
+}
 
 function Bar({ pct, className }) {
   if (pct == null) return null
   return (
-    <span className="relative block h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-subtle/60 sm:w-14" aria-hidden="true">
+    <span className="relative block h-1 w-10 shrink-0 overflow-hidden rounded-full bg-subtle sm:w-12" aria-hidden="true">
       <span className={`absolute inset-y-0 left-0 rounded-full ${className}`} style={{ width: `${Math.round(pct * 100)}%` }} />
     </span>
+  )
+}
+
+function initials(name) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return '?'
+  return words.slice(0, 2).map((word) => word[0].toUpperCase()).join('')
+}
+
+function NpcFace({ npc, onOpen }) {
+  const label = npc.stance ? `${npc.title} (${npc.stance})` : npc.title
+  return (
+    <button
+      type="button"
+      onClick={onOpen ? () => onOpen(npc) : undefined}
+      title={onOpen ? `${label}. Abrir NPCs` : label}
+      aria-label={label}
+      className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full sm:h-8 sm:w-8 ${npc.stepped ? 'npc-react' : ''}`}
+    >
+      {npc.portrait ? (
+        <img
+          src={npc.portrait}
+          alt=""
+          className={`h-full w-full rounded-full border-2 bg-canvas object-cover object-top ${npc.ring || 'border-subtle'}`}
+        />
+      ) : (
+        <span className={`grid h-full w-full place-items-center rounded-full border-2 bg-elevated text-[10px] font-semibold text-primary ${npc.ring || 'border-subtle'}`}>
+          {initials(npc.title)}
+        </span>
+      )}
+    </button>
   )
 }
 
@@ -80,20 +123,12 @@ function Shortcut({ icon: Icon, label, title, onClick }) {
       onClick={onClick}
       title={title}
       aria-label={title}
-      className="inline-flex min-h-11 min-w-11 sm:min-h-7 sm:min-w-0 shrink-0 items-center justify-center gap-1 rounded-full border border-subtle bg-elevated/80 px-2 text-[11px] font-semibold text-secondary hover:border-accent-pri/60 hover:text-primary transition sm:px-2.5"
+      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium text-secondary transition hover:bg-elevated hover:text-primary sm:min-h-8 sm:min-w-0 sm:px-2.5"
     >
-      <Icon className="h-4 w-4 sm:h-3 sm:w-3 text-accent-pri" />
+      <Icon className="h-4 w-4 text-accent-pri" aria-hidden="true" />
       <span className="hidden sm:inline">{label}</span>
     </button>
   )
-}
-
-const TONE = {
-  neutral: 'border-subtle bg-elevated/80 text-secondary',
-  info: 'border-info/30 bg-info/10 text-info',
-  good: 'border-accent-pri/35 bg-accent-pri/10 text-accent-pri',
-  warn: 'border-warn-600/40 bg-warn-950/40 text-warn-200',
-  danger: 'border-danger-500/40 bg-danger-950/50 text-danger-300',
 }
 
 export default function MiniHud({
@@ -101,11 +136,18 @@ export default function MiniHud({
   state,
   playerCard,
   hud: rawHud,
+  scene,
   onOpenCharacter,
   onOpenJournal,
   onOpenMap,
+  onOpenNpc,
 }) {
   const engine = presentHud(rawHud)
+  const place = scene?.location || engine?.here || ''
+  const painting = scene?.backdrop === 'pending'
+  const npcs = (Array.isArray(scene?.cast) ? scene.cast : [])
+    .filter((npc) => npc && typeof npc.title === 'string' && npc.title.trim())
+    .slice(0, 6)
   const sheet = parseSheet(playerCard?.sheet)
   const body = sheet.body_state && typeof sheet.body_state === 'object'
     ? sheet.body_state
@@ -117,11 +159,12 @@ export default function MiniHud({
     .filter((stat) => !engineDuplicate(engine, stat.name))
   const hud = Array.isArray(state?._hud) ? state._hud : []
 
+  const hasScene = Boolean(place) || npcs.length > 0
+  const hasStatus = Boolean(engine?.hp || engine?.level || engine?.gold || engine?.quest)
+    || (engine?.foes.length ?? 0) > 0
+    || stats.length > 0 || pain > 0 || conditions.length > 0 || hud.length > 0
   const hasShortcuts = Boolean(onOpenCharacter || onOpenJournal || onOpenMap)
-  const hasAnything = stats.length > 0 || pain > 0 || conditions.length > 0
-    || hud.length > 0
-    || Boolean(engine) || hasShortcuts
-  if (!hasAnything) return null
+  if (!hasScene && !hasStatus && !hasShortcuts) return null
 
   const conditionText = conditions
     .slice(0, 4)
@@ -132,132 +175,151 @@ export default function MiniHud({
     .join(' · ')
 
   return (
-    <div className="shrink-0 border-b border-subtle/60 bg-surface/75 px-3 py-1.5 backdrop-blur">
-      <div className="mx-auto flex w-full min-w-0 max-w-[1680px] items-center gap-1.5">
-      <div
-        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        role="group"
-        aria-label="Cena atual"
-      >
-        {engine?.hp && (
-          <span
-            title={engine.hp.max != null ? `Pontos de vida: ${engine.hp.value}/${engine.hp.max}` : `Pontos de vida: ${engine.hp.value}`}
-            className={`${CHIP} ${engine.hp.down || engine.hp.low ? TONE.danger : TONE.neutral}`}
-          >
-            <Heart className="h-3 w-3 text-danger-400" />
-            <Bar pct={engine.hp.pct} className={engine.hp.low ? 'bg-danger-500' : 'bg-danger-400'} />
-            <span className="font-bold tabular-nums">{engine.hp.value}</span>
-            {engine.hp.max != null && <span className="opacity-60">/{engine.hp.max}</span>}
-            {engine.hp.down && <span className="font-semibold">Caído</span>}
-          </span>
-        )}
-
-        {engine?.level && (
-          <span
-            title={[
-              `Nível ${engine.level.value}`,
-              engine.level.title,
-              engine.level.xp != null
-                ? `${engine.level.xp}${engine.level.next != null ? `/${engine.level.next}` : ''} XP`
-                : '',
-            ].filter(Boolean).join(' · ')}
-            className={`${CHIP} ${TONE.neutral}`}
-          >
-            <Sparkles className="h-3 w-3 text-accent-pri" />
-            <span className="font-bold">Nv {engine.level.value}</span>
-            <Bar pct={engine.level.pct} className="bg-accent-pri" />
-          </span>
-        )}
-
-        {engine?.gold && (
-          <span title={`${engine.gold.currency}: ${engine.gold.value}`} className={`${CHIP} ${TONE.neutral}`}>
-            <Coins className="h-3 w-3 text-accent-gld" />
-            <span className="font-bold tabular-nums">{engine.gold.value}</span>
-          </span>
-        )}
-
-        {engine?.foes.length > 0 && (
-          <span title={`Em combate: ${engine.foes.join(', ')}`} className={`${CHIP} max-w-[12rem] ${TONE.danger}`}>
-            <Swords className="h-3 w-3 shrink-0" />
-            <span className="truncate">{engine.foes.join(', ')}</span>
-          </span>
-        )}
-
-        {engine?.quest && (
-          <button
-            type="button"
-            onClick={onOpenJournal}
-            disabled={!onOpenJournal}
-            title={`Missão: ${engine.quest.title}${engine.quest.progress ? ` (${engine.quest.progress})` : ''}${
-              engine.questsOpen > 1 ? ` · ${engine.questsOpen} abertas` : ''}`}
-            className={`${CHIP} max-w-[16rem] ${TONE.good} hover:border-accent-pri/70 transition disabled:cursor-default`}
-          >
-            <ScrollText className="h-3 w-3 shrink-0" />
-            <span className="truncate">{engine.quest.title}</span>
-            {engine.quest.progress && (
-              <span className="shrink-0 font-bold tabular-nums">{engine.quest.progress}</span>
+    <div className="shrink-0 border-b border-subtle/60 bg-surface/60 px-3 py-1.5 backdrop-blur sm:px-4">
+      <div className="mx-auto flex w-full min-w-0 max-w-[1680px] flex-wrap items-center gap-x-5 gap-y-1 sm:flex-nowrap">
+        {hasScene && (
+          <div className="flex min-w-0 flex-1 items-center gap-3 sm:flex-none" role="group" aria-label="Onde você está">
+            {place && (
+              <div className="min-w-0">
+                <h2 className="display-serif truncate text-[15px] font-semibold leading-tight text-primary" title={place}>
+                  {place}
+                </h2>
+                {painting && <p className="text-[10px] leading-tight text-muted">pintando a cena…</p>}
+              </div>
             )}
-          </button>
+            {npcs.length > 0 && (
+              <div className="flex shrink-0 items-center gap-1" aria-label="Quem está na cena">
+                {npcs.map((npc) => (
+                  <NpcFace key={npc.id || npc.title} npc={npc} onOpen={onOpenNpc} />
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
-        {stats.map((stat) => {
-          const max = Number(stat.max)
-          const value = Number(stat.value)
-          const pct = Number.isFinite(max) && max > 0 ? (value / max) * 100 : null
-          const low = pct !== null && pct <= 25
-          return (
-            <span
-              key={stat.name}
-              title={pct !== null ? `${stat.name}: ${value}/${max}` : `${stat.name}: ${value}`}
-              className={`inline-flex min-h-11 sm:min-h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] ${
-                low ? TONE.danger : TONE.neutral
-              }`}
-            >
-              <Activity className="h-3 w-3 opacity-70" />
-              <span className="font-semibold uppercase tracking-wide opacity-80">{stat.name}</span>
-              <span className="font-bold tabular-nums">{stat.value}</span>
-              {Number.isFinite(max) && <span className="opacity-60">/{max}</span>}
-            </span>
-          )
-        })}
+        {hasShortcuts && (
+          <div className={`flex shrink-0 items-center sm:order-last ${hasScene ? '' : 'max-sm:ml-auto'}`}>
+            <Shortcut icon={UserRound} label="Personagem" title="Personagem: ficha, atributos e inventário" onClick={onOpenCharacter} />
+            <Shortcut icon={ScrollText} label="Diário" title="Diário: missões e regras" onClick={onOpenJournal} />
+            <Shortcut icon={MapIcon} label="Mapa" title="Mapa e locais do mundo" onClick={onOpenMap} />
+          </div>
+        )}
 
-        {(pain > 0 || conditions.length > 0) && (
-          <span
-            title={conditionText || `Dor ${pain}/10`}
-            className={`inline-flex min-h-11 sm:min-h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] ${
-              pain >= 7 ? TONE.danger : TONE.warn
+        {hasStatus && (
+          <div
+            className={`flex min-h-11 min-w-0 items-center gap-4 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:min-h-8 sm:flex-1 sm:justify-end ${
+              hasScene ? 'max-sm:order-last max-sm:w-full' : 'max-sm:order-first max-sm:flex-1'
             }`}
+            role="group"
+            aria-label="Seu estado"
           >
-            <Bandage className="h-3 w-3" />
-            {pain > 0 && <span>Dor {pain}/10</span>}
-            {conditions.length > 0 && (
-              <span className={pain > 0 ? 'opacity-80' : ''}>
-                {conditions.length} cond.
+            {engine?.hp && (
+              <span
+                title={engine.hp.max != null ? `Pontos de vida: ${engine.hp.value}/${engine.hp.max}` : `Pontos de vida: ${engine.hp.value}`}
+                className={`${ITEM} ${engine.hp.down || engine.hp.low ? 'text-danger-300' : 'text-secondary'}`}
+              >
+                <Heart className="h-3.5 w-3.5 text-danger-400" aria-hidden="true" />
+                <Bar pct={engine.hp.pct} className={engine.hp.low ? 'bg-danger-500' : 'bg-danger-400'} />
+                <span>
+                  <span className="font-semibold tabular-nums text-primary">{engine.hp.value}</span>
+                  {engine.hp.max != null && <span className="text-muted">/{engine.hp.max}</span>}
+                </span>
+                {engine.hp.down && <span className="font-semibold">Caído</span>}
               </span>
             )}
-          </span>
-        )}
 
-        {hud.map((item) => (
-          <span
-            key={`${item.label}-${item.value}`}
-            title={`${item.label}: ${item.value}`}
-            className={`inline-flex min-h-11 sm:min-h-7 max-w-[16rem] shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] ${
-              TONE[item.tone] || TONE.neutral
-            }`}
-          >
-            <span className="font-semibold uppercase tracking-wide opacity-75">{item.label}</span>
-            <span className="truncate">{item.value}</span>
-          </span>
-        ))}
-      </div>
-      {hasShortcuts && (
-        <div className="flex shrink-0 items-center gap-1 border-l border-subtle/60 pl-1.5">
-          <Shortcut icon={UserRound} label="Personagem" title="Personagem: ficha, atributos e inventário" onClick={onOpenCharacter} />
-          <Shortcut icon={ScrollText} label="Diário" title="Diário: missões e regras" onClick={onOpenJournal} />
-          <Shortcut icon={MapIcon} label="Mapa" title="Mapa e locais do mundo" onClick={onOpenMap} />
-        </div>
-      )}
+            {engine?.level && (
+              <span
+                title={[
+                  `Nível ${engine.level.value}`,
+                  engine.level.title,
+                  engine.level.xp != null
+                    ? `${engine.level.xp}${engine.level.next != null ? `/${engine.level.next}` : ''} XP`
+                    : '',
+                ].filter(Boolean).join(' · ')}
+                className={`${ITEM} text-secondary`}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-accent-pri" aria-hidden="true" />
+                <span className="font-semibold text-primary">Nv {engine.level.value}</span>
+                <Bar pct={engine.level.pct} className="bg-accent-pri" />
+              </span>
+            )}
+
+            {engine?.gold && (
+              <span title={`${engine.gold.currency}: ${engine.gold.value}`} className={`${ITEM} text-primary`}>
+                <Coins className="h-3.5 w-3.5 text-accent-gld" aria-hidden="true" />
+                <span className="font-semibold tabular-nums">{engine.gold.value}</span>
+              </span>
+            )}
+
+            {engine?.foes.length > 0 && (
+              <span title={`Em combate: ${engine.foes.join(', ')}`} className={`${ITEM} max-w-[12rem] text-danger-300`}>
+                <Swords className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{engine.foes.join(', ')}</span>
+              </span>
+            )}
+
+            {engine?.quest && (
+              <button
+                type="button"
+                onClick={onOpenJournal}
+                disabled={!onOpenJournal}
+                title={`Missão: ${engine.quest.title}${engine.quest.progress ? ` (${engine.quest.progress})` : ''}${
+                  engine.questsOpen > 1 ? ` · ${engine.questsOpen} abertas` : ''}`}
+                className={`${ITEM} max-w-[16rem] rounded-full text-secondary transition hover:text-primary disabled:cursor-default`}
+              >
+                <ScrollText className="h-3.5 w-3.5 shrink-0 text-accent-pri" aria-hidden="true" />
+                <span className="truncate">{engine.quest.title}</span>
+                {engine.quest.progress && (
+                  <span className="shrink-0 font-semibold tabular-nums text-accent-pri">{engine.quest.progress}</span>
+                )}
+              </button>
+            )}
+
+            {stats.map((stat) => {
+              const max = Number(stat.max)
+              const value = Number(stat.value)
+              const pct = Number.isFinite(max) && max > 0 ? (value / max) * 100 : null
+              const low = pct !== null && pct <= 25
+              return (
+                <span
+                  key={stat.name}
+                  title={pct !== null ? `${stat.name}: ${value}/${max}` : `${stat.name}: ${value}`}
+                  className={`${ITEM} ${low ? 'text-danger-300' : 'text-secondary'}`}
+                >
+                  <Activity className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+                  <span className="text-muted">{stat.name}</span>
+                  <span>
+                    <span className="font-semibold tabular-nums text-primary">{stat.value}</span>
+                    {Number.isFinite(max) && <span className="text-muted">/{max}</span>}
+                  </span>
+                </span>
+              )
+            })}
+
+            {(pain > 0 || conditions.length > 0) && (
+              <span
+                title={conditionText || `Dor ${pain}/10`}
+                className={`${ITEM} ${pain >= 7 ? 'text-danger-300' : 'text-warn-200'}`}
+              >
+                <Bandage className="h-3.5 w-3.5" aria-hidden="true" />
+                {pain > 0 && <span>Dor {pain}/10</span>}
+                {conditions.length > 0 && <span className={pain > 0 ? 'opacity-80' : ''}>{conditions.length} cond.</span>}
+              </span>
+            )}
+
+            {hud.map((item) => (
+              <span
+                key={`${item.label}-${item.value}`}
+                title={`${item.label}: ${item.value}`}
+                className={`${ITEM} max-w-[16rem] ${TEXT_TONE[item.tone] || TEXT_TONE.neutral}`}
+              >
+                <span className="text-muted">{item.label}</span>
+                <span className="truncate">{item.value}</span>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )

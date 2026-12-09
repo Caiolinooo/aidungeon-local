@@ -41,12 +41,6 @@ const ATMOSPHERE_FILTER = {
   blood: 'contrast-125 saturate-150',
 }
 
-function initials(title) {
-  const words = (title || '').trim().split(/\s+/).filter(Boolean)
-  if (words.length === 0) return '?'
-  return words.slice(0, 2).map((word) => word[0].toUpperCase()).join('')
-}
-
 function namedIn(text, title) {
   if (!text || !title) return false
   return text.toLowerCase().includes(title.trim().toLowerCase())
@@ -153,16 +147,25 @@ export default function SceneBackdrop({
   }, [playerAction?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Retratos e fundo precisam de fetch autenticado (<img> não manda o Bearer).
+  // O local e os NPCs aparecem na barra da cena (Play → MiniHud); aqui fica a pintura.
   useEffect(() => {
     if (!scene) return
     const place = scene.location && scene.location !== 'the current scene' ? scene.location : ''
+    const said = playerAction ? playerDisplayText(playerAction.type, playerAction.text) : ''
     onSceneChange?.({
       location: place,
       atmosphere: scene.atmosphere || '',
       backdrop: scene.backdrop?.status || '',
-      cast: (scene.cast || []).map((npc) => ({ id: npc.id, title: npc.title })),
+      cast: (scene.cast || []).map((npc) => ({
+        id: npc.id,
+        title: npc.title,
+        portrait: urls[npc.portrait?.id] || '',
+        ring: MOOD_RING[npc.mood] || '',
+        stance: STANCE_LABEL[npc.stance] || '',
+        stepped: reacting && namedIn(said, npc.title),
+      })),
     })
-  }, [scene, onSceneChange])
+  }, [scene, urls, reacting, playerAction, onSceneChange])
 
   useEffect(() => {
     const ids = []
@@ -201,10 +204,6 @@ export default function SceneBackdrop({
     .map((name) => ATMOSPHERE_FILTER[name])
     .filter(Boolean)
     .join(' ')
-  const playerText = playerAction
-    ? playerDisplayText(playerAction.type, playerAction.text)
-    : ''
-
   const retry = async () => {
     try {
       setScene(await api.syncScene(adventureId, { retry: true }))
@@ -219,6 +218,21 @@ export default function SceneBackdrop({
 
   const playingClip = sceneClip.showVideo && sceneClip.clip?.url
   const videoProps = clipVideoDomProps({ reducedMotion: prefersReducedMotion(), autoPlay: true })
+
+  if (!playingClip && !backdropUrl) {
+    const failed = scene.backdrop?.status === 'error'
+    if (!failed && !scene.notice) return null
+    return (
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-subtle/60 px-4 py-1.5 text-[11px] text-warn-200">
+        {scene.notice ? <span>{scene.notice}</span> : null}
+        {failed && (
+          <button type="button" onClick={retry} className="min-h-8 underline decoration-warn-400/60 hover:text-warn-50">
+            A pintura da cena falhou. Tentar de novo
+          </button>
+        )}
+      </div>
+    )
+  }
 
   return (
     <section className="play-scene relative min-h-0 shrink overflow-hidden border-b border-subtle bg-black max-md:max-h-[22svh] max-sm:[html.kb-open_&]:h-16 max-sm:[html.kb-open_&]:max-h-16">
@@ -239,29 +253,15 @@ export default function SceneBackdrop({
             reacting ? 'scene-react' : ''
           }`}
         />
-      ) : (
-        <div className={`w-full bg-elevated ${scene.notice ? 'h-28' : 'h-24'}`} />
-      )}
+      ) : null}
       <div className={`play-scene-chrome pointer-events-none absolute inset-0 bg-gradient-to-t max-sm:[html.kb-open_&]:hidden ${
         playingClip ? 'from-canvas/35 via-transparent to-canvas/20' : 'from-canvas via-canvas/55 to-transparent'
       }`} />
 
       <div className="play-scene-chrome pointer-events-none absolute inset-0 flex min-h-0 flex-col px-4 py-3 max-sm:[html.kb-open_&]:hidden">
         <div className="pointer-events-auto flex items-start justify-between gap-2">
-          {place || scene.notice ? (
-            <div className="max-w-[75%]">
-              {place ? (
-                <h2 className="border-b border-primary/15 pb-1 font-prose text-[13px] font-semibold uppercase tracking-[0.22em] text-primary drop-shadow-sm">
-                  {place}
-                  {scene.backdrop?.status === 'pending' ? (
-                    <span className="ml-2 text-[10px] font-medium normal-case tracking-normal text-muted">· pintando…</span>
-                  ) : ''}
-                </h2>
-              ) : null}
-              {scene.notice ? (
-                <div className="mt-1.5 inline-block rounded-md border border-warn-800 bg-canvas/90 px-2 py-1 text-[10px] font-medium text-warn-200">{scene.notice}</div>
-              ) : null}
-            </div>
+          {scene.notice ? (
+            <div className="max-w-[75%] rounded-md border border-warn-800 bg-canvas/90 px-2 py-1 text-[10px] font-medium text-warn-200">{scene.notice}</div>
           ) : <span />}
           <div className="flex shrink-0 flex-col items-end gap-1.5">
             {scene.backdrop?.status === 'error' && (
@@ -291,43 +291,6 @@ export default function SceneBackdrop({
         </div>
 
         <div className={`mt-auto flex min-h-0 min-w-0 flex-col gap-1 ${playingClip ? 'pb-7' : ''}`}>
-        {scene.cast?.length > 0 && (
-          <div className="flex min-w-0 max-w-full flex-wrap items-end justify-start gap-2">
-            {scene.cast.map((npc) => {
-              const src = urls[npc.portrait?.id]
-              const stepped = reacting && namedIn(playerText, npc.title)
-              return (
-                <figure
-                  key={npc.id}
-                  className={`flex w-14 shrink-0 flex-col items-center sm:w-16 ${stepped ? 'npc-react' : ''}`}
-                >
-                  {src ? (
-                    <img
-                      src={src}
-                      alt=""
-                      className={`h-12 w-12 rounded-full border-2 bg-canvas object-contain object-top shadow-lg shadow-canvas/60 sm:h-14 sm:w-14 ${
-                        MOOD_RING[npc.mood] || 'border-primary/70'
-                      }`}
-                    />
-                  ) : (
-                    <div className="grid h-12 w-12 place-items-center rounded-full border-2 border-subtle bg-elevated/80 text-sm font-semibold text-primary sm:h-14 sm:w-14">
-                      {initials(npc.title)}
-                    </div>
-                  )}
-                  <figcaption className="mt-1 max-w-full text-center text-[10px] font-medium leading-tight text-primary drop-shadow">
-                    <span className="block truncate">{npc.title}</span>
-                    {STANCE_LABEL[npc.stance] ? (
-                      <span className="block text-[9px] font-normal uppercase tracking-wider text-accent-pri">
-                        {STANCE_LABEL[npc.stance]}
-                      </span>
-                    ) : null}
-                  </figcaption>
-                </figure>
-              )
-            })}
-          </div>
-        )}
-
         <p className={`truncate text-center text-[11px] leading-tight text-secondary ${
           playingClip ? 'hidden' : line ? '' : 'invisible'
         }`}>

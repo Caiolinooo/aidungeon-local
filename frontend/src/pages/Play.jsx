@@ -976,6 +976,7 @@ export default function Play() {
     else setDrawerOpen(true)
   }, [isWide])
   const openJournal = useCallback(() => openInspectorTab('sim'), [openInspectorTab])
+  const openNpcs = useCallback(() => openInspectorTab('npcs'), [openInspectorTab])
   const openMap = useCallback(() => setMapOpen(true), [])
 
   const openCharacter = useCallback(async () => {
@@ -1862,6 +1863,11 @@ export default function Play() {
           state={uiState}
           playerCard={playerCard}
           hud={simHud}
+          scene={sceneInfo ? {
+            ...sceneInfo,
+            cast: (sceneInfo.cast || []).filter((npc) => !playerCard?.id || npc?.id !== playerCard.id),
+          } : null}
+          onOpenNpc={openNpcs}
           onOpenCharacter={openCharacter}
           onOpenJournal={openJournal}
           onOpenMap={openMap}

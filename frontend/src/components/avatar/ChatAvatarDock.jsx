@@ -136,6 +136,7 @@ export default function ChatAvatarDock({
   const spotlight = new Set(spotlightIds.filter(Boolean))
   const present = cards.filter((card) => {
     if (card.type !== 'character') return false
+    if (!card.portrait?.id) return false // sem retrato, o rosto já aparece na barra da cena
     const visual = mergedVisual(card, visualHints) || visualStateOf(card)
     const player = Boolean(card.player_username)
     if (player) return Boolean(visual && (visual.emotion || visual.pose || visual.action))
