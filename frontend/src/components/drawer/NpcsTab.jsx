@@ -9,7 +9,8 @@ import VoiceCloneModal from '../VoiceCloneModal.jsx'
 import { useConfirm } from '../../confirm.jsx'
 import { CORE_STATS, roll4d6DropLowest } from '../../utils.js'
 import { formatDelta, targetLabel } from '../adjudicationView.js'
-import { bondGlance, STANCE_LABEL } from './npcBondView.js'
+import { bondGlance, lifeGlance, STANCE_LABEL } from './npcBondView.js'
+import { feelingsGlance } from '../sceneEnvView.js'
 
 const EMPTY_CARD = {
   type: 'character',
@@ -461,6 +462,62 @@ function SheetPanel({ sheet, onChange, onRegenerateField }) {
   )
 }
 
+// Cor do sentimento pela intensidade (mesmo corte do backend).
+const FEELING_TONE = {
+  forte: 'font-medium text-accent-gld',
+  moderado: 'text-info',
+  leve: 'text-secondary',
+}
+
+// Vida do NPC no topo da caixa Estado: onde está e o que faz, o que sente,
+// o que quer (o desejo principal com barra) e a natureza quando foge do comum.
+function LifeGlance({ sheet, peers, lifeNpc }) {
+  const names = {}
+  for (const peer of peers || []) names[peer.id] = peer.title || 'NPC'
+  const feelings = feelingsGlance(sheet, names)
+  const living = lifeGlance(lifeNpc, sheet)
+  if (!living.now && feelings.length === 0 && living.desires.length === 0 && !living.nature) return null
+  return (
+    <div className="mb-1 space-y-0.5">
+      {living.now && (
+        <p><span className="text-muted">Agora: </span><span className="text-primary">{living.now}</span></p>
+      )}
+      {feelings.length > 0 && (
+        <p>
+          <span className="text-muted">Sente: </span>
+          {feelings.map((feeling, index) => (
+            <span key={`${feeling.label}-${index}`}>
+              {index > 0 && <span className="text-muted">; </span>}
+              <span className={FEELING_TONE[feeling.level] || 'text-secondary'}>{feeling.text}</span>
+            </span>
+          ))}
+        </p>
+      )}
+      {living.desires.length > 0 && (
+        <div>
+          <span className="text-muted">Quer: </span>
+          {living.desires.map((desire, index) => (
+            <span key={`${desire.text}-${index}`} className={index === 0 ? 'text-accent-pri' : 'text-secondary'}>
+              {index > 0 && <span className="text-muted">; </span>}
+              {desire.text}
+            </span>
+          ))}
+          {living.desires[0].progress != null && (
+            <span
+              className="mt-0.5 block h-1 w-28 overflow-hidden rounded-full bg-subtle"
+              role="img"
+              aria-label={`Progresso do desejo principal: ${living.desires[0].progress}%`}
+            >
+              <span className="block h-full rounded-full bg-accent-pri" style={{ width: `${living.desires[0].progress}%` }} />
+            </span>
+          )}
+        </div>
+      )}
+      {living.nature && <p className="text-info">{living.nature}</p>}
+    </div>
+  )
+}
+
 // Linha de um NPC: retrato + campos editáveis inline + ações.
 function BondGlance({ sheet, peers }) {
   const names = {}
@@ -513,7 +570,7 @@ function BondGlance({ sheet, peers }) {
 }
 
 function NpcRow({
-  card, job, adventureId, peers, onSave, onRegenerate, onEnrich, onDelete,
+  card, job, adventureId, peers, lifeNpc, onSave, onRegenerate, onEnrich, onDelete,
   onRegenerateField, onRegenerateAll, onUploadPhoto, onResolveLikeness, onDeleteReference,
   onDeletePortrait, onPortraitFromPhoto, onGenerateTurnaround, saving, enriching, resolving, regenerating,
   voiceOptions, onVoiceSaved, onVoiceDeleted,
@@ -673,12 +730,13 @@ function NpcRow({
         </div>
       </div>
       <div className="mt-2 min-w-0 break-words rounded-lg border border-subtle bg-elevated/40 p-2 text-xs text-secondary">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">State</p>
-        <p>mood: {life.mood || '—'}</p>
-        <p>activity: {life.activity || '—'}</p>
-        <p>day: {life.day ?? 0}</p>
-        <p>pain: {form.sheet?.body_state?.pain ?? 0}/10</p>
-        {form.sheet?.expression ? <p>expression: {form.sheet.expression}</p> : null}
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Estado</p>
+        <LifeGlance sheet={form.sheet} peers={peers} lifeNpc={lifeNpc} />
+        <p>humor: {life.mood || '—'}</p>
+        <p>atividade: {life.activity || '—'}</p>
+        <p>dia: {life.day ?? 0}</p>
+        <p>dor: {form.sheet?.body_state?.pain ?? 0}/10</p>
+        {form.sheet?.expression ? <p>expressão: {form.sheet.expression}</p> : null}
         {memories.length > 0 && (
           <ul className="mt-1 list-disc pl-4">
             {memories.map((memory) => (
@@ -834,8 +892,16 @@ export default function NpcsTab({ adventure, currentUser }) {
   const { options: voiceOptions, addVoice, removeVoice } = useNpcVoices(currentUser)
   const [dismissed, setDismissed] = useState(() => new Set())
   const prevStatuses = useRef({})
+  // life.npcs do /sim por card_id: lugar, atividade e desejos de agora.
+  const [lifeNpcs, setLifeNpcs] = useState({})
 
   const reload = useCallback(async () => {
+    api.simGet(adventure.id)
+      .then((view) => {
+        const list = Array.isArray(view?.life?.npcs) ? view.life.npcs : []
+        setLifeNpcs(Object.fromEntries(list.filter((npc) => npc?.card_id).map((npc) => [npc.card_id, npc])))
+      })
+      .catch(() => {}) // a simulação é acessória: a aba segue sem "Agora"
     try {
       setCards(await api.listCards(adventure.id))
     } catch (e) {
@@ -1228,6 +1294,7 @@ export default function NpcsTab({ adventure, currentUser }) {
                 job={job}
                 adventureId={adventure.id}
                 peers={npcs}
+                lifeNpc={lifeNpcs[c.id]}
                 saving={savingId === c.id}
                 enriching={enrichingId === c.id}
                 resolving={resolvingId === c.id}

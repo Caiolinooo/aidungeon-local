@@ -352,6 +352,9 @@ ROLE_GROUPS = {
     "vision": ("assets",),
     # Texto que vai para o gerador de imagens (montagem e tradução).
     "image_prompt": ("image_prompt",),
+    # Vida do mundo: perfis e crônica do dia, só em jobs. Sem modelo próprio,
+    # o llm_client usa o da crônica (`llm_client.ROLE_FALLBACK`).
+    "world": ("life",),
 }
 
 

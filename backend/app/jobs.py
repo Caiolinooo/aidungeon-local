@@ -43,6 +43,11 @@ Tipos:
   o job de origem. Não chama narrador nem voz; o executor traduz o prompt
   final para inglês antes de gerar o clipe. Atualizações de backdrop, inclusive
   cache hits, não interrompem clipes automáticos; ações novas preemptam à parte.
+- `npc_profile` e `world_chronicle` — vida do mundo, papel de IA `life`,
+  prioridade `PRIORITY_LIFE_TICK`. O perfil (traços, desejos, casa, trabalho,
+  natureza) sai em lotes de até 6 cards (`npc_profile.run`); a crônica do dia
+  escreve a prosa dos eventos e as reflexões (`world_chronicle.run`). O antigo
+  `npc_day_tick` continua aceito e também roda a crônica.
 - `character_turnaround` — gera mestre de corpo inteiro e ficha multivista; o
   Pillow monta o split com o rosto canônico, sem outra inferência. Usa o split
   no giro 360°, extrai 0/90/180/270 com OpenCV e monta a folha 2×2. Publica todos
@@ -2313,7 +2318,7 @@ def _schedule_turnaround_followup(job: dict) -> None:
 
 
 def enqueue_day_tick(conn, adventure_id: str, *, reason: str = "auto") -> dict:
-    """Um dia fora de cena. Não roda o LLM aqui: o worker chama tick_day."""
+    """Um dia fora de cena. Não roda o LLM aqui: o worker chama a crônica do dia."""
     active = db.find_active_job(conn, "npc_day_tick", adventure_id)
     if active:
         return active
@@ -2323,9 +2328,14 @@ def enqueue_day_tick(conn, adventure_id: str, *, reason: str = "auto") -> dict:
     )
 
 
-def _execute_day_tick(job: dict, transport: Any) -> dict:
-    from app import npc_life
-    return npc_life.tick_day(job["adventure_id"], transport)
+def _execute_world_chronicle(job: dict, transport: Any) -> dict:
+    from app import world_chronicle
+    return world_chronicle.run(job["adventure_id"], transport)
+
+
+def _execute_npc_profile(job: dict, transport: Any) -> dict:
+    from app import npc_profile
+    return npc_profile.run(job["adventure_id"], transport)
 
 
 def _execute_see(job: dict, transport: Any) -> dict:
@@ -3028,7 +3038,10 @@ _EXECUTORS: dict[str, Callable[[dict, Any], dict]] = {
     "card_assets": _execute_card_assets,
     "scene_backdrop": _execute_backdrop,
     "see_image": _execute_see,
-    "npc_day_tick": _execute_day_tick,
+    # Jobs antigos na fila: o dia fora de cena agora é a crônica do mundo.
+    "npc_day_tick": _execute_world_chronicle,
+    "npc_profile": _execute_npc_profile,
+    "world_chronicle": _execute_world_chronicle,
     "location_image": _execute_location_image,
     "item_image": _execute_item_image,
     "scene_clip": _execute_scene_clip,
@@ -3191,7 +3204,7 @@ def _deadline_seconds(job_type: str, img_cfg: dict, llm_cfg: dict) -> float | No
     if job_type in ("card_assets", "catalog_prepare"):
         timeout = _timeout_seconds(llm_client.role_timeout(llm_cfg, "assets"), 120.0)
         return max(600.0 if job_type == "catalog_prepare" else 180.0, timeout + 60.0)
-    if job_type == "npc_day_tick":
+    if job_type in ("npc_day_tick", "npc_profile", "world_chronicle"):
         return 900.0
     if job_type == "character_turnaround":
         # Várias pinturas (mestre, ficha, vistas) com conferência e nova

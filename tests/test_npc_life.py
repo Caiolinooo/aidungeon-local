@@ -73,6 +73,110 @@ def test_run_mind_stores_memory_mood_and_trust_and_keeps_humor(tmp_db, monkeypat
     assert "absolute" not in npc_life._MIND_SYSTEM
 
 
+def _named(adventure_id: str, title: str, *, player: str = "", **sheet: object) -> dict:
+    with db.session() as conn:
+        return db.insert_card(
+            conn, adventure_id, type="character", title=title,
+            triggers=[title], entry=f"{title} works the docks.",
+            sheet=json.dumps(sheet, ensure_ascii=False) if sheet else "",
+            player_username=player,
+        )
+
+
+def _feelings_of(adventure_id: str, card_id: str) -> list[dict]:
+    with db.session() as conn:
+        return json.loads(db.get_card(conn, adventure_id, card_id)["sheet"]).get("feelings") or []
+
+
+def test_run_mind_only_sends_characters_in_the_latest_passage(tmp_db, monkeypatch):
+    adv = make_adventure()
+    _named(adv["id"], "Ada")
+    _named(adv["id"], "Bruno")
+    add_action(adv["id"], 0, "story", "Ada hides the compass from you.")
+    sent: list[list[dict]] = []
+
+    def fake(_cfg, messages, **_kwargs):
+        sent.append(messages)
+        return json.dumps({"characters": [{"name": "Ada", "memory": "Ada hid the compass."}]})
+
+    monkeypatch.setattr("app.llm_client.chat_completion", fake)
+    assert npc_life.run_mind(adv["id"]) == {"updated": 1}
+    assert len(sent) == 1
+    assert "Ada" in sent[0][1]["content"]
+    assert "Bruno" not in sent[0][1]["content"]
+
+
+def test_run_mind_skips_llm_when_nobody_is_present(tmp_db, monkeypatch):
+    adv = make_adventure()
+    _named(adv["id"], "Ada")
+    add_action(adv["id"], 0, "story", "The wind howls over the empty deck.")
+    calls: list[int] = []
+
+    def fake(*_args, **_kwargs):
+        calls.append(1)
+        raise AssertionError("a mente não devia chamar a IA")
+
+    monkeypatch.setattr("app.llm_client.chat_completion", fake)
+    assert npc_life.run_mind(adv["id"]) == {"updated": 0}
+    assert calls == []
+
+
+def test_run_mind_stores_feelings_with_target(tmp_db, monkeypatch):
+    adv = make_adventure()
+    ada = _named(adv["id"], "Ada")
+    add_action(adv["id"], 0, "story", "You lie to Ada about the cargo.")
+
+    def fake(_cfg, _messages, **_kwargs):
+        return json.dumps({"characters": [{
+            "name": "Ada", "memory": "Ada was lied to.",
+            "feelings": [
+                {"kind": "ressentimento", "intensity": 70, "toward": "player", "cause": "foi enganada"},
+                {"kind": "inexistente", "intensity": 50},
+            ],
+        }]})
+
+    monkeypatch.setattr("app.llm_client.chat_completion", fake)
+    assert npc_life.run_mind(adv["id"]) == {"updated": 1}
+    stored = _feelings_of(adv["id"], ada["id"])
+    assert len(stored) == 1
+    assert (stored[0]["kind"], stored[0]["toward"], stored[0]["intensity"]) == ("ressentimento", "player", 70)
+    assert stored[0]["cause"] == "foi enganada"
+
+
+def test_mind_feelings_resolve_names_and_keep_three(tmp_db, monkeypatch):
+    adv = make_adventure()
+    ada = _named(adv["id"], "Ada")
+    bruno = _named(adv["id"], "Bruno", status="dead")
+    _named(adv["id"], "Rafa", player="hero")
+    add_action(adv["id"], 0, "story", "Ada weeps at the grave while you watch.")
+
+    def fake(_cfg, _messages, **_kwargs):
+        return json.dumps({"characters": [{
+            "name": "Ada", "memory": "Ada mourned.",
+            "feelings": [
+                {"kind": "Luto", "intensity": 400, "toward": "Bruno"},  # morto ainda é alvo
+                {"kind": "gratidão", "intensity": 70, "toward": "Rafa"},  # card do jogador
+                {"kind": "culpa", "intensity": 40, "toward": "Ninguém"},  # alvo inexistente
+                {"kind": "raiva", "intensity": 30, "toward": "você"},  # passa do teto de 3
+            ],
+        }]})
+
+    monkeypatch.setattr("app.llm_client.chat_completion", fake)
+    assert npc_life.run_mind(adv["id"]) == {"updated": 1}
+    stored = _feelings_of(adv["id"], ada["id"])
+    assert [(f["kind"], f["toward"], f["intensity"]) for f in stored] == [
+        ("luto", bruno["id"], 100), ("gratidao", "player", 70), ("culpa", None, 40),
+    ]
+
+
+def test_mind_prompt_lists_every_feeling_kind():
+    from app import npc_feelings
+    assert '"feelings"' in npc_life._MIND_SYSTEM
+    for kind in npc_feelings.FEELINGS:
+        assert kind in npc_life._MIND_SYSTEM
+    assert "Up to 3 feelings per character" in npc_life._MIND_SYSTEM
+
+
 def test_tick_day_advances_and_reflects_after_six_memories(tmp_db, monkeypatch):
     adv = make_adventure()
     card = _character(adv["id"], humor="dry jokes")

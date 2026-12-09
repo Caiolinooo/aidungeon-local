@@ -5,16 +5,21 @@ clamp 0–100 e log de seq/evidência. O turno seguinte mostra o resultado só n
 user final — o prefixo cacheado da janela não se mexe.
 
 Pesos: relationship, trust, distrust, fear, desire, boldness.
-Postura: help, resist, flirt, flee, attack.
+Postura: help, resist, negotiate, flirt, avoid, flee, attack, por pontuação
+(vínculos, sentimentos com alvo no jogador e ambiente da cena).
 """
 
 from __future__ import annotations
 
+import copy
 import json
+import logging
 import re
 
-from app import db, npc_assets, progression, voice_emotion
+from app import db, npc_assets, npc_feelings, progression, voice_emotion
 from app.voice_emotion import canonical_emotion, emotion_from_text
+
+log = logging.getLogger(__name__)
 
 BOND_KEYS = ("relationship", "trust", "distrust", "fear", "desire", "boldness")
 DEFAULTS = {
@@ -28,14 +33,63 @@ DEFAULTS = {
 BOND_MIN = 0
 BOND_MAX = 100
 
-STANCES = ("help", "resist", "flirt", "flee", "attack")
+STANCES = ("help", "resist", "negotiate", "flirt", "avoid", "flee", "attack")
 
 _WANTS = {
     "help": "help the player right now",
     "resist": "resist the player",
+    "negotiate": "bargain with the player for something in return",
     "flirt": "move closer to the player",
+    "avoid": "keep their distance from the player without fleeing",
     "flee": "leave this scene",
     "attack": "attack the player",
+}
+
+# Pontuação da postura. A postura antiga ganha um bônus fixo; o termo de
+# vínculo entra com metade do peso, limitado a ±0.5. Com entradas neutras a
+# antiga fica com ≥ 0.7 e as outras com ≤ 0.5: o resultado é o de antes.
+LEGACY_BONUS = 1.2
+BOND_WEIGHT = 0.5
+BOND_LIMIT = 0.5
+# Ruído de `stance_of` com rng. Nunca entra em `attack_intent`.
+NOISE = 0.15
+# Combate só começa com `attack` à frente da segunda postura por esta margem.
+ATTACK_MARGIN = 0.3
+# Raiva ou ressentimento contra o jogador que, sozinhos, autorizam a briga.
+ATTACK_FEELINGS = ("raiva", "ressentimento")
+ATTACK_FEELING_MIN = 60
+# Afinidade de outro presente que conta como aliado.
+ALLY_AFFINITY = 60
+
+# Sentimento (com alvo no jogador) → peso por postura, × intensidade/100.
+FEELING_WEIGHTS: dict[str, dict[str, float]] = {
+    "gratidao": {"help": 1.5},
+    "admiracao": {"help": 1.0, "flirt": 0.3},
+    "ternura": {"help": 1.2, "flirt": 0.5},
+    "paixao": {"flirt": 2.0},
+    "alegria": {"help": 0.5},
+    "esperanca": {"negotiate": 0.6, "help": 0.4},
+    "medo": {"flee": 1.4, "avoid": 1.0, "attack": -0.8},
+    "ansiedade": {"avoid": 1.0},
+    "desconfianca": {"resist": 0.8, "negotiate": 0.6, "avoid": 0.4},
+    "raiva": {"attack": 1.8, "resist": 0.3},
+    "ressentimento": {"resist": 0.8, "attack": 1.0, "help": -0.8},
+    "ciume": {"resist": 0.8, "attack": 0.6},
+    "inveja": {"negotiate": 0.6, "resist": 0.6},
+    "desprezo": {"resist": 1.0, "avoid": 0.6},
+    "nojo": {"avoid": 1.2},
+    "culpa": {"help": 0.8, "avoid": 0.6},
+    "vergonha": {"avoid": 1.4},
+    "curiosidade": {"negotiate": 0.6, "help": 0.3},
+}
+
+# Flag do ambiente (`environment.scene_env()["flags"]` + allies_present) → peso.
+ENV_WEIGHTS: dict[str, dict[str, float]] = {
+    "public": {"attack": -0.8, "negotiate": 0.3},
+    "guards": {"attack": -1.0, "resist": 0.3, "flee": -0.2},
+    "allies_present": {"attack": 0.4, "resist": 0.3, "flee": -0.5},
+    "night": {"flee": 0.2, "attack": 0.2},
+    "wild": {"attack": 0.3, "flee": 0.3},
 }
 
 
@@ -45,8 +99,10 @@ _MOMENT_CUE = (
     "Private cue: follow it, do not quote it. "
     "Each living person takes one visible action this beat "
     "(a step, a hand, a refusal, a demand) besides any spoken line. "
-    "stance resist, flee or attack: an attempt to grab, move, undress, kiss or command them fails, "
-    "and they stop it with their body. "
+    "stance resist, avoid, negotiate, flee or attack: an attempt to grab, move, undress, kiss "
+    "or command them fails, and they stop it with their body. "
+    "stance negotiate: they ask for something in return before giving anything. "
+    "stance avoid: they keep their distance and answer short, without leaving. "
     "stance flirt: they choose the next move and do not instantly undress, leave or submit. "
     "stance help: they help the task, not surrender. "
     "Narrate the cost and the consequence. The scene must change."
@@ -495,8 +551,8 @@ def apply_adjudication(session, adventure_id: str, adjudication: dict, seq: int,
 
 
 
-def stance_of(bonds: dict[str, int], *, obedience: str = "") -> str:
-    """Postura diante do jogador: números + vínculo hierárquico declarado."""
+def _legacy_stance(bonds: dict[str, int], *, obedience: str = "") -> str:
+    """Postura antiga por cortes fixos. Vira o bônus da pontuação."""
     trust = bonds["trust"]
     fear = bonds["fear"]
     desire = bonds["desire"]
@@ -519,6 +575,134 @@ def stance_of(bonds: dict[str, int], *, obedience: str = "") -> str:
     if trust >= 55 and relationship >= 50 and fear < 45:
         return "help"
     return "resist"
+
+
+def _full_bonds(bonds: dict) -> dict[str, int]:
+    """Os seis pesos como int; o que faltar ou não for número vem do padrão."""
+    full = dict(DEFAULTS)
+    for key in BOND_KEYS:
+        value = (bonds or {}).get(key)
+        if isinstance(value, bool):
+            continue
+        try:
+            full[key] = int(value)
+        except (TypeError, ValueError):
+            continue
+    return full
+
+
+def _bond_terms(bonds: dict[str, int]) -> dict[str, float]:
+    """A intuição dos cortes antigos como termos contínuos, um por postura."""
+    trust, fear, desire = bonds["trust"], bonds["fear"], bonds["desire"]
+    boldness, relationship, distrust = bonds["boldness"], bonds["relationship"], bonds["distrust"]
+    return {
+        "help": (trust + relationship - 100) / 100,
+        "resist": (distrust - 50) / 100,
+        "negotiate": 0.2 + (trust - 40) / 200,
+        "flirt": (desire - 50) / 100,
+        "avoid": (fear - 40) / 100,
+        "flee": (fear - boldness) / 100,
+        "attack": (boldness - trust - 30) / 150 if relationship <= 50 else -0.5,
+    }
+
+
+def _player_feelings(feelings) -> list[tuple[str, float]]:
+    """(tipo, intensidade 0-100) dos sentimentos com alvo no jogador."""
+    out: list[tuple[str, float]] = []
+    for item in feelings or ():
+        if not isinstance(item, dict) or (item.get("toward") or None) != PLAYER_TARGET:
+            continue
+        value = item.get("intensity")
+        if isinstance(value, bool):
+            continue
+        try:
+            intensity = float(value)
+        except (TypeError, ValueError):
+            continue
+        out.append((str(item.get("kind") or ""), max(0.0, min(100.0, intensity))))
+    return out
+
+
+def stance_scores(bonds: dict[str, int], *, feelings=(), env: dict | None = None) -> dict[str, float]:
+    """Pontuação de cada postura: bônus da antiga + vínculo + sentimentos + ambiente.
+
+    `feelings` já passou por `npc_feelings.current`; só conta o que mira o
+    jogador. `env` são os flags de `environment.scene_env` mais
+    `allies_present`. Sem ruído: quem quiser ruído usa `stance_of(rng=...)`.
+    """
+    full = _full_bonds(bonds)
+    legacy = _legacy_stance(full)
+    terms = _bond_terms(full)
+    scores: dict[str, float] = {}
+    for stance in STANCES:
+        bond = max(-BOND_LIMIT, min(BOND_LIMIT, BOND_WEIGHT * terms[stance]))
+        scores[stance] = (LEGACY_BONUS if stance == legacy else 0.0) + bond
+    for kind, intensity in _player_feelings(feelings):
+        for stance, weight in FEELING_WEIGHTS.get(kind, {}).items():
+            scores[stance] += weight * intensity / 100
+    flags = env if isinstance(env, dict) else {}
+    for flag, weights in ENV_WEIGHTS.items():
+        if flags.get(flag):
+            for stance, weight in weights.items():
+                scores[stance] += weight
+    # Arredonda para o empate seguir a ordem de STANCES, sem ruído de float.
+    return {stance: round(score, 6) for stance, score in scores.items()}
+
+
+def stance_of(bonds: dict[str, int], *, obedience: str = "", feelings=(),
+              env: dict | None = None, rng=None) -> str:
+    """Postura diante do jogador: a maior pontuação; no empate, a ordem de STANCES."""
+    if obedience == "obedient_compelled":
+        # Controle mental ou lealdade absoluta: medo muda a forma de obedecer,
+        # não transforma o lacaio em rebelde sem uma ruptura explícita.
+        return "help"
+    scores = stance_scores(bonds, feelings=feelings, env=env)
+    if rng is not None:
+        for stance in STANCES:
+            scores[stance] += rng.uniform(-NOISE, NOISE)
+    return max(STANCES, key=lambda stance: scores[stance])
+
+
+def attack_intent(bonds: dict[str, int], *, feelings=(), obedience: str = "") -> bool:
+    """Combate começa sozinho? Sem ambiente e sem ruído: eles nunca puxam briga.
+
+    `attack` tem que vencer a segunda postura por `ATTACK_MARGIN` e o NPC tem
+    que já estar nos cortes antigos de ataque ou sentir raiva/ressentimento
+    forte (≥ 60) contra o jogador.
+    """
+    if obedience == "obedient_compelled":
+        return False
+    scores = stance_scores(bonds, feelings=feelings)
+    second = max(score for stance, score in scores.items() if stance != "attack")
+    if round(scores["attack"] - second, 6) < ATTACK_MARGIN:
+        return False
+    if _legacy_stance(_full_bonds(bonds)) == "attack":
+        return True
+    return any(kind in ATTACK_FEELINGS and intensity >= ATTACK_FEELING_MIN
+               for kind, intensity in _player_feelings(feelings))
+
+
+def _sheet_of(card: dict) -> dict:
+    raw = (card or {}).get("sheet") or ""
+    if isinstance(raw, dict):
+        return raw
+    return npc_assets.parse_sheet(raw if isinstance(raw, str) else "")
+
+
+def allies_present(card: dict, present: list[dict]) -> bool:
+    """Alguém na cena por quem este NPC tem afinidade ≥ 60 (na ficha dele)."""
+    sheet = _sheet_of(card)
+    relations = sheet.get("relations")
+    if not isinstance(relations, dict):
+        return False
+    own = str((card or {}).get("id") or "")
+    for other in present or ():
+        other_id = str((other or {}).get("id") or "") if isinstance(other, dict) else ""
+        if not other_id or other_id == own or not isinstance(relations.get(other_id), dict):
+            continue
+        if progression.relation_with(sheet, other_id)["affinity"] >= ALLY_AFFINITY:
+            return True
+    return False
 
 
 def emotion_from_bonds(bonds: dict[str, int]) -> str:
@@ -580,8 +764,43 @@ def characters_in_text(cards: list[dict], text: str) -> list[dict]:
     return [card for _pos, card in found]
 
 
-def emotions_for_cards(cards: list[dict], text: str) -> dict[str, str]:
-    """Humor persistente, atribuição na cena e bonds, nessa ordem."""
+# Sentimento que já aparece no rosto quando a prosa não diz a emoção.
+FEELING_VISIBLE = 35
+
+
+def _stamp(items: list[dict]) -> int:
+    """Marca mais recente dos itens: sem relógio, nada decai além dela."""
+    stamps = [item.get("updated") for item in items if isinstance(item, dict)]
+    stamps = [int(value) for value in stamps
+              if isinstance(value, (int, float)) and not isinstance(value, bool)]
+    return max(stamps, default=0)
+
+
+def feelings_now(sheet: dict, now: int | None) -> list[dict]:
+    """Sentimentos da ficha já com decaimento. `now` None: sem relógio."""
+    items = npc_feelings.read(sheet)
+    return npc_feelings.current(items, _stamp(items) if now is None else int(now))
+
+
+def strongest(feelings) -> dict | None:
+    """O mais forte de uma lista que já passou por `current`, sem decair de novo."""
+    items = [item for item in feelings or () if isinstance(item, dict)]
+    return npc_feelings.dominant(items, _stamp(items)) if items else None
+
+
+def feeling_emotion(feelings) -> str:
+    """Emoção base do sentimento mais forte, se ele chega a FEELING_VISIBLE."""
+    top = strongest(feelings)
+    if top is None or int(top.get("intensity") or 0) < FEELING_VISIBLE:
+        return ""
+    return npc_feelings.base_emotion(top["kind"])
+
+
+def emotions_for_cards(cards: list[dict], text: str, *, now: int | None = None) -> dict[str, str]:
+    """Humor persistente, atribuição na cena, sentimento forte e bonds, nessa ordem.
+
+    `now`: minuto absoluto do jogo, para o decaimento; None usa a última marca.
+    """
     attributed = voice_emotion.emotions_for_subjects(
         text,
         {
@@ -598,7 +817,9 @@ def emotions_for_cards(cards: list[dict], text: str) -> dict[str, str]:
         mood = str(life.get("mood") or "").strip()
         bonds = read_bonds(sheet)
         emotion = canonical_emotion(mood) or emotion_from_text(mood)
-        resolved[key] = emotion or attributed.get(key) or emotion_from_bonds(bonds)
+        resolved[key] = (emotion or attributed.get(key)
+                         or feeling_emotion(feelings_now(sheet, now))
+                         or emotion_from_bonds(bonds))
     return resolved
 
 
@@ -624,11 +845,14 @@ def _living(sheet: dict) -> bool:
 
 
 
-def _moment_line(card: dict, emotion: str, stages: list[dict] | None = None) -> str:
+def _moment_line(card: dict, emotion: str, stages: list[dict] | None = None, *,
+                 feelings=(), env: dict | None = None, names: dict[str, str] | None = None) -> str:
+    """Uma linha por NPC. `feelings` já passou por `current`; `env` são os flags da cena."""
     sheet = npc_assets.parse_sheet(card.get("sheet") or "")
     bonds = read_bonds(sheet)
     name = " ".join(str(card.get("title") or "NPC").split())[:40] or "NPC"
     status = str(sheet.get("status") or "").strip().lower()
+    feels = ""
     if status == "dead":
         emotion, want, stance = "sadness", "stay dead and not act", "resist"
     elif status == "missing":
@@ -636,30 +860,52 @@ def _moment_line(card: dict, emotion: str, stages: list[dict] | None = None) -> 
             emotion = "sadness"
         want, stance = "stay out of the scene", "flee"
     else:
-        stance = stance_of(bonds, obedience=_obedience_of(card))
+        stance = stance_of(bonds, obedience=_obedience_of(card), feelings=feelings, env=env)
         want = _WANTS[stance]
+        top = strongest(feelings)
+        if top is not None:
+            feels = f"; feels {npc_feelings.describe(top, names or {PLAYER_TARGET: 'você'})}"
     numbers = " ".join(f"{key} {bonds[key]}" for key in BOND_KEYS)
     alignment = str(sheet.get("alignment") or "").strip()
     align = f"; alignment {alignment}" if alignment in ("aliado", "neutro", "desconfiado", "oposto") else ""
     from app.sim import society
     stage = society.stage_name(stages or society.relationship_stages(None), bonds["relationship"])
-    return f"{name}: emotion {emotion}; wants {want}; stance {stance}; bond {stage}{align}; {numbers}"
+    return (f"{name}: emotion {emotion}{feels}; wants {want}; stance {stance}; "
+            f"bond {stage}{align}; {numbers}")
 
 
-def format_moment(cards: list[dict], scene_text: str, stages: list[dict] | None = None) -> str:
+def names_by_id(cards: list[dict]) -> dict[str, str]:
+    """Alvos legíveis: "player" é "você"; os outros, o título do card."""
+    names = {PLAYER_TARGET: "você"}
+    for card in cards:
+        title = " ".join(str(card.get("title") or "").split())
+        if card.get("id") and title:
+            names[str(card["id"])] = title
+    return names
+
+
+def format_moment(cards: list[dict], scene_text: str, stages: list[dict] | None = None, *,
+                  now: int | None = None, env: dict | None = None) -> str:
     """Bloco curto. Vazio se ninguém da ficha está na cena.
 
     `stages`: estágios de relação do mundo (padrão do motor se None).
+    `now`: minuto absoluto do jogo (decaimento dos sentimentos); `env`: flags
+    de `environment.scene_env`. Sem eles, sem decaimento e sem ambiente.
     """
     present = characters_in_text(cards, scene_text)[:_SCENE_LIMIT]
     if not present:
         return ""
     lines = [f"{MOMENT_MARKER} {_MOMENT_CUE}"]
-    emotions = emotions_for_cards(present, scene_text)
-    lines.extend(
-        _moment_line(card, emotions.get(str(card.get("id") or card.get("title")), "neutral"), stages)
-        for card in present
-    )
+    emotions = emotions_for_cards(present, scene_text, now=now)
+    names = names_by_id(cards)
+    flags = dict(env) if isinstance(env, dict) else {}
+    for card in present:
+        feelings = feelings_now(npc_assets.parse_sheet(card.get("sheet") or ""), now)
+        lines.append(_moment_line(
+            card, emotions.get(str(card.get("id") or card.get("title")), "neutral"), stages,
+            feelings=feelings, env={**flags, "allies_present": allies_present(card, present)},
+            names=names,
+        ))
     return "\n".join(lines)
 
 def _obedience_of(card: dict) -> str:
@@ -670,8 +916,31 @@ def _obedience_of(card: dict) -> str:
 def moment_for(conn, adventure_id: str, scene_text: str) -> str:
     cards = db.list_cards(conn, adventure_id)
     from app.sim import society, state as sim_state
-    sim = sim_state.load(db.get_adventure(conn, adventure_id) or {})
-    return format_moment(cards, scene_text, society.relationship_stages(sim))
+    adventure = db.get_adventure(conn, adventure_id) or {}
+    sim = sim_state.load(adventure)
+    now, env = scene_clock(conn, adventure, scene_text,
+                           len(characters_in_text(cards, scene_text)[:_SCENE_LIMIT]))
+    return format_moment(cards, scene_text, society.relationship_stages(sim),
+                         now=now, env=(env or {}).get("flags"))
+
+
+def scene_clock(conn, adventure: dict, scene_text: str,
+                present: int) -> tuple[int | None, dict | None]:
+    """(minuto absoluto do jogo, `environment.scene_env`), lidos numa cópia do estado.
+
+    Nada é gravado. Sem aventura ou com erro, (None, None): a cena segue sem
+    decaimento e sem ambiente.
+    """
+    if not (adventure or {}).get("id"):
+        return None, None
+    from app.sim import clock, environment, state as sim_state
+    try:
+        sim = copy.deepcopy(sim_state.load(adventure))
+        clock.ensure(sim, scene_text)
+        return clock.now(sim), environment.scene_env(conn, adventure, scene_text, present)
+    except Exception:
+        log.warning("npc_bonds: ambiente da cena indisponível", exc_info=True)
+        return None, None
 
 
 def insert_into_final(content: str, block: str) -> str:

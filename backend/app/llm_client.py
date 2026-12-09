@@ -8,13 +8,15 @@
   um role. `GET {base}/props` (`base` = base_url sem `/v1`) informa
   `total_slots`; com ≥ 2 slots a narrativa fica no slot 0 com
   `cache_prompt=true` e as auxiliares não usam o slot 0. Com 4 slots:
-  choices → 1, chronicle/summary/assets → 2, image_prompt/assistant/meta → 3,
+  choices → 1, chronicle/summary/assets/life → 2, image_prompt/assistant/meta → 3,
   sim_intent/turn_gate → 3, turn_check → 2. Com 5+ os três papéis de turno
   mudam (intent/gate 3, check 4); o resto do mapa de 4 permanece. Com 1 slot
   só sim_intent, turn_check e turn_gate fixam o slot 0.
   `scheduler.role_overrides[role].slot` (inteiro >= 0) fixa o slot e não chama
   /props. `role_config` copia o cfg e só substitui base_url, model_alias e
   api_key desse papel. Sem override, o mapa e o servidor principal permanecem.
+  `life` (vida do mundo) sem modelo próprio usa o override e o prazo da
+  `chronicle` (`ROLE_FALLBACK`).
   Auxiliares vão com `cache_prompt=false`: slot fixado + prompt cache trava o
   llama.cpp em modelos híbridos (llama.cpp #28280).
 - A narrativa vem em SSE; as auxiliares em JSON (`stream=false`). Cancelar
@@ -66,21 +68,25 @@ PROBE_TIMEOUT = 15.0
 
 ROLES = ("narrative", "choices", "chronicle", "summary",
          "image_prompt", "assistant", "meta", "assets",
-         "sim_intent", "turn_check", "turn_gate")
+         "sim_intent", "turn_check", "turn_gate", "life")
+
+# Papel sem modelo próprio que usa o de outro: a vida do mundo (perfis e
+# crônica do dia, só em jobs) cai na crônica.
+ROLE_FALLBACK = {"life": "chronicle"}
 
 # Slot de cada auxiliar quando o servidor tem 4+ slots.
 # Papéis do turno não entram: com 4 slots o check usa o 2 e intent/gate o 3;
 # com 5+ o check usa o 4 e intent/gate continuam no 3 (image_prompt também,
 # com prioridade menor). `assets` divide o slot 2 com chronicle/summary.
 _AUX_SLOTS_4 = {"choices": 1, "chronicle": 2, "summary": 2, "assets": 2,
-                "image_prompt": 3, "assistant": 3, "meta": 3}
+                "life": 2, "image_prompt": 3, "assistant": 3, "meta": 3}
 _TURN_ROLES = ("sim_intent", "turn_check", "turn_gate")
 
 # chronicle: 45 s não cabiam 2100 tokens de JSON com a placa pintando ao mesmo
 # tempo (uns 28 tok/s); a crônica estourava o prazo e nada do turno era gravado.
 DEFAULT_ROLE_TIMEOUTS = {"choices": 15.0, "chronicle": 150.0, "summary": 60.0,
                          "image_prompt": 45.0, "assistant": 90.0, "meta": 45.0,
-                         "assets": 120.0, "sim_intent": 20.0,
+                         "assets": 120.0, "sim_intent": 20.0, "life": 150.0,
                          # turn_gate: 3,5 mil tokens de entrada e uns 300 de
                          # resposta levam de 9 a 12 s sozinho. Com a crônica
                          # do turno anterior ainda gerando, a placa divide a
@@ -621,7 +627,7 @@ def _role_slot_for_total(role: str, total: int) -> int | None:
     return 1
 
 
-def _role_override(cfg: dict, role: str) -> dict | None:
+def _own_override(cfg: dict, role: str) -> dict | None:
     raw = cfg.get("scheduler") if isinstance(cfg, dict) else None
     if not isinstance(raw, dict):
         return None
@@ -630,6 +636,23 @@ def _role_override(cfg: dict, role: str) -> dict | None:
         return None
     spec = overrides.get(role)
     return spec if isinstance(spec, dict) else None
+
+
+def _role_override(cfg: dict, role: str) -> dict | None:
+    """Override do role. Sem modelo próprio (base_url/model_alias), o papel de
+    `ROLE_FALLBACK` empresta o dele; o slot próprio só vale no mesmo servidor."""
+    spec = _own_override(cfg, role)
+    parent = ROLE_FALLBACK.get(role)
+    if parent is None or (spec and (_override_text(spec, "base_url")
+                                    or _override_text(spec, "model_alias"))):
+        return spec
+    inherited = _own_override(cfg, parent)
+    if inherited is None:
+        return spec
+    merged = dict(inherited)
+    if spec and "slot" in spec and not _override_text(inherited, "base_url"):
+        merged["slot"] = spec["slot"]
+    return merged
 
 
 def _override_text(spec: dict, key: str) -> str | None:
@@ -740,6 +763,8 @@ def role_timeout(cfg: dict, role: str) -> float:
     """Prazo total (s) de uma auxiliar: `cfg.role_timeouts` ou o padrão C1."""
     role = normalize_role(role)
     overrides = cfg.get("role_timeouts") or {}
+    if role not in overrides and ROLE_FALLBACK.get(role) in overrides:
+        role = ROLE_FALLBACK[role]
     try:
         value = float(overrides.get(role, DEFAULT_ROLE_TIMEOUTS.get(role, 60.0)))
     except (TypeError, ValueError):

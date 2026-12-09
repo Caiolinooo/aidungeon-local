@@ -45,6 +45,15 @@ def _window(built) -> str:
 CUES = f"{cb.STYLE_CUE}\n{cb.CANON_CUE}\n{cb.LORE_CUE}\n"
 
 
+def _ambient(adv, actions) -> str:
+    """O <lore> mínimo de toda aventura: só a linha [Ambiente] (sem lugar, 8h, vazio)."""
+    from app.sim import environment
+    with db.session() as conn:
+        line = environment.narrator_block(conn, adv, cb.narrative_actions(actions))
+    assert line.startswith("[Ambiente] 8h · ") and " · vazio. " in line
+    return f"{cb.LORE_OPEN}\n{line}\n{cb.LORE_CLOSE}\n"
+
+
 # --------------------------------------------------------------- ordem
 def test_sandwich_order_exact(tmp_db):
     adv = _adventure_full()
@@ -109,12 +118,14 @@ def test_empty_blocks_are_skipped(tmp_db):
         actions = db.list_actions(conn, adv["id"])
         built = _build(adv, actions, _cfg(conn))
     # sem plot/cards/memórias/summary/note: system só com a base; start é a
-    # última ação → vai para a user final (janela vazia)
+    # última ação → vai para a user final (janela vazia). O <lore> fica só
+    # com a linha [Ambiente], que toda aventura tem.
     roles = [m["role"] for m in built.messages]
     assert roles == ["system", "user"]
     assert built.messages[0]["content"] == cb.BASE_SYSTEM_PROMPT
     assert built.messages[1]["content"] == (
-        f"{CUES}"
+        _ambient(adv, actions)
+        + f"{CUES}"
         + f"[Facts: where=unestablished; places=none; items=none. {ATTEMPT_RULE}]\n"
         + "Once upon a time."
     )
@@ -138,7 +149,8 @@ def test_player_action_formatting(tmp_db):
     assert "> You \n> You" not in window  # nunca re-embrulha texto do backup
     # bloco 8 = última ação (story → prosa pura)
     assert built.messages[-1]["content"] == (
-        f"{CUES}"
+        _ambient(adv, actions)
+        + f"{CUES}"
         + f"[Facts: where=unestablished; places=none; items=none. {ATTEMPT_RULE}]\n"
         + "Pure narration."
     )
@@ -461,3 +473,50 @@ def test_summarizer_evicts_the_same_chunked_window(tmp_db):
         assert f"ACT{i:02d}|" in joined
     for i in range(16, 25):
         assert f"ACT{i:02d}|" not in joined
+
+
+# ------------------------------------------------------------- ambiente
+def test_narrator_sees_environment_line_without_rules(tmp_db):
+    """Aventura sem pacote e sem Modo Vida: o narrador recebe lugar, hora e clima."""
+    adv = make_adventure(title="Cais")
+    add_action(adv["id"], 0, "start", "Você chega ao Cais das Gaivotas.")
+    with db.session() as conn:
+        db.insert_card(conn, adv["id"], title="Cais das Gaivotas", type="location",
+                       entry="Docas de pedra.")
+    with db.session() as conn:
+        actions = db.list_actions(conn, adv["id"])
+        built = cb.build_context(adv, actions, _cfg(conn), conn)
+        stored = db.get_adventure(conn, adv["id"])
+    final = built.messages[-1]["content"]
+    lore = final[: final.index(cb.LORE_CLOSE)]
+    assert "[Ambiente] Cais das Gaivotas (transporte, aberto) · " in lore
+    assert "h · " in lore
+    assert "não os contradiga." in lore
+    assert "[Ambiente]" not in built.messages[0]["content"]
+    # Montar o contexto só lê: o relógio nasce no turno, não aqui.
+    assert not (stored.get("sim_state") or {}).get("life")
+
+
+def test_environment_line_rides_with_the_sim_block(tmp_db):
+    """Mesmo bloco e mesmo orçamento do estado simulado, com o ambiente na frente."""
+    from app.sim import life as sim_life
+    from app.sim import state as sim_state
+    adv = make_adventure(title="Vila")
+    add_action(adv["id"], 0, "start", "A vila dorme.")
+    with db.session() as conn:
+        sim = sim_state.empty()
+        sim_life.enable(sim, 5)
+        sim["life"]["minute"] = 1290
+        db.set_sim_state(conn, adv["id"], sim)
+    with db.session() as conn:
+        adv = db.get_adventure(conn, adv["id"])
+        actions = db.list_actions(conn, adv["id"])
+        built = cb.build_context(adv, actions, _cfg(conn), conn)
+    final = built.messages[-1]["content"]
+    assert "[Ambiente] 21h · " in final
+    ambient = final.index("[Ambiente]")
+    block = final.index("[Estado simulado]")
+    assert ambient < block
+    # Uma linha só, colada no bloco do motor.
+    assert final[ambient:block].count("\n") == 1
+    assert final[ambient:block].endswith("contradiga.\n")

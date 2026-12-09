@@ -7,6 +7,7 @@ import { setSimOptions } from '../../api/quests.js'
 import WorldPanel from './WorldPanel.jsx'
 import CharacterPanel, { EndingBanner, bonusLabel } from './CharacterPanel.jsx'
 import { equipItem, unequipItem } from '../../api/character.js'
+import { NEED_LABEL, newsItems } from '../lifeView.js'
 
 const PACKS = [
   { id: '', label: 'Nenhum' },
@@ -18,18 +19,16 @@ const LIFE_BUTTONS = [
   { label: 'Esperar 1h', activity: 'other', minutes: 60 },
   { label: 'Dormir 8h', activity: 'sleep', minutes: 480 },
   { label: 'Comer', activity: 'eat', minutes: 30 },
+  { label: 'Beber', activity: 'drink', minutes: 10 },
   { label: 'Banho', activity: 'wash', minutes: 20 },
   { label: 'Socializar 1h', activity: 'social', minutes: 60 },
 ]
 
-const NEED_ORDER = ['fome', 'energia', 'higiene', 'social', 'diversao', 'bexiga']
-const NEED_LABEL = {
-  fome: 'Fome',
-  energia: 'Energia',
-  higiene: 'Higiene',
-  social: 'Social',
-  diversao: 'Diversão',
-  bexiga: 'Bexiga',
+const NEED_ORDER = Object.keys(NEED_LABEL)
+
+// Só as necessidades que o backend mandou (o antigo não tem sede).
+function needKeys(needs) {
+  return NEED_ORDER.filter((key) => Number.isFinite(needs?.[key]))
 }
 
 function Bar({ value, max, tone = 'bg-accent-pri' }) {
@@ -159,7 +158,9 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
   if (!id) return null
   const actor = view?.actor || null
   const life = view?.life || null
-  const lifeOn = !!life?.enabled
+  // Vida do mundo vale para todos; quem desliga é o mundo (world_on). `enabled` é do backend antigo.
+  const lifeOn = life?.world_on != null ? !!life.world_on : !!life?.enabled
+  const news = newsItems(life?.news)
   const resources = actor?.resources || {}
   const hp = actor?.hp
   const hpMax = actor?.hp_max
@@ -192,16 +193,6 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
             <option key={pack.id || 'none'} value={pack.id}>{pack.label}</option>
           ))}
         </select>
-      </label>
-
-      <label className="flex items-center gap-2 text-xs">
-        <input
-          type="checkbox"
-          checked={lifeOn}
-          disabled={busy || !view}
-          onChange={(e) => run(() => api.simSetLife(id, e.target.checked))}
-        />
-        Modo Vida
       </label>
 
       {view?.owner && view?.pack && (
@@ -441,6 +432,9 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
         <section className="flex flex-col gap-2 rounded-xl border border-subtle p-3">
           <div className="font-semibold">
             Dia {life.day} ({life.weekday}, {life.season}), {life.clock}
+            {typeof life.weather_label === 'string' && life.weather_label.trim() && (
+              <span className="font-normal text-info"> · {life.weather_label.trim().toLocaleLowerCase('pt-BR')}</span>
+            )}
           </div>
           {lifeOn && (
             <div className="flex flex-wrap items-end gap-2 rounded-lg bg-elevated p-2">
@@ -491,14 +485,14 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
           {needs && lifeOn && (
             <div className="flex flex-col gap-1.5">
               <div className="text-[11px] text-muted">Humor {moodOf(needs)}</div>
-              {NEED_ORDER.map((key) => {
-                const value = needs[key] ?? 0
+              {needKeys(needs).map((key) => {
+                const value = Number(needs[key])
                 const tone = value < 15 ? 'bg-danger-600' : value < 25 ? 'bg-warn-500' : 'bg-accent-pri'
                 return (
                   <div key={key}>
                     <div className="mb-0.5 flex justify-between text-[11px] text-muted">
                       <span>{NEED_LABEL[key]}{value < 15 ? ' ⚠' : ''}</span>
-                      <span>{value}</span>
+                      <span>{Math.round(value)}</span>
                     </div>
                     <Bar value={value} max={100} tone={tone} />
                   </div>
@@ -533,15 +527,44 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
               </ul>
             </div>
           )}
+          {Array.isArray(life.news) && (
+            <div>
+              <div className="mb-1 text-[11px] text-muted">Notícias e boatos</div>
+              {news.length === 0 ? (
+                <p className="text-[11px] text-muted">Nada chegou aos seus ouvidos ainda.</p>
+              ) : (
+                <ul className="flex max-h-40 flex-col gap-0.5 overflow-y-auto text-[11px]">
+                  {news.map((item) => (
+                    <li
+                      key={item.id}
+                      className={`${item.new ? 'text-primary' : 'text-secondary'} ${item.importance >= 4 ? 'font-semibold' : ''}`}
+                    >
+                      {item.new && <span className="font-semibold text-accent-pri">novo </span>}
+                      {(item.day != null || item.clock) && (
+                        <span className="font-normal text-muted">
+                          {[item.day != null ? `D${item.day}` : '', item.clock].filter(Boolean).join(' ')}{' '}
+                        </span>
+                      )}
+                      {item.text}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {(life.npcs || []).length > 0 && (
             <ul className="flex flex-col gap-1 text-[11px] text-secondary">
-              {life.npcs.map((npc) => (
-                <li key={npc.card_id}>
-                  {npc.name || 'NPC'}: {npc.activity || '…'}{npc.place ? ` (${npc.place})` : ''}
-                  {npc.reason ? ` — ${npc.reason}` : ''}
-                  {npc.agenda_next?.clock ? ` · próximo ${npc.agenda_next.clock} ${npc.agenda_next.activity}` : ''}
-                </li>
-              ))}
+              {life.npcs.map((npc) => {
+                // Backend novo: place é id de card; o nome vem em place_name.
+                const placeName = 'place_name' in npc ? npc.place_name : npc.place
+                return (
+                  <li key={npc.card_id}>
+                    {npc.name || 'NPC'}: {npc.activity || '…'}{placeName ? ` (${placeName})` : ''}
+                    {npc.reason ? ` — ${npc.reason}` : ''}
+                    {npc.agenda_next?.clock ? ` · próximo ${npc.agenda_next.clock} ${npc.agenda_next.activity}` : ''}
+                  </li>
+                )
+              })}
             </ul>
           )}
           {(life.relations || []).length > 0 && (
@@ -701,7 +724,8 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
 }
 
 function moodOf(needs) {
-  const values = NEED_ORDER.map((key) => Number(needs?.[key] ?? 0))
+  const values = needKeys(needs).map((key) => Number(needs[key]))
+  if (values.length === 0) return 'Ok'
   const avg = values.reduce((sum, n) => sum + n, 0) / values.length
   if (avg >= 75) return 'Ótimo'
   if (avg >= 55) return 'Bem'

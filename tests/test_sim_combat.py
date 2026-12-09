@@ -131,3 +131,40 @@ def test_options_route_toggles_model_tactics(client):
     res = client.put(f"{base}/options", json={"npc_tactics_llm": True})
     assert res.status_code == 200, res.text
     assert res.json()["options"] == {"npc_tactics_llm": True}
+
+
+def _feeling(kind: str, intensity: int, at: int = 0) -> dict:
+    return {"kind": kind, "label": kind.title(), "intensity": intensity, "toward": "player",
+            "cause": "", "since": at, "updated": at}
+
+
+def _wary_card(*feelings: dict) -> dict:
+    # Postura antiga `resist`: confiança baixa, mas não no corte do ataque.
+    bonds = {"relationship": 40, "trust": 30, "distrust": 30, "fear": 15, "desire": 15, "boldness": 60}
+    return {"id": "card-tomas", "title": "Tomás", "type": "character", "triggers": [],
+            "entry": "estivador", "sheet": json.dumps({"status": "alive", "bonds": bonds,
+                                                       "feelings": list(feelings)})}
+
+
+def test_mild_anger_does_not_engage_a_wary_npc():
+    sim, pack, _key = _actor()
+    from app import npc_bonds
+    card = _wary_card(_feeling("raiva", 40))
+    assert npc_bonds._legacy_stance(npc_bonds.read_bonds(json.loads(card["sheet"]))) == "resist"
+    assert combat.stance_aggressors(sim, pack, [card], "Tomás encara você.") == []
+    assert sim["foes"] == {}
+
+
+def test_strong_anger_engages_a_wary_npc():
+    sim, pack, _key = _actor()
+    card = _wary_card(_feeling("raiva", 90), _feeling("ressentimento", 90))
+    assert combat.stance_aggressors(sim, pack, [card], "Tomás encara você.") == ["Tomás"]
+    (foe,) = sim["foes"].values()
+    assert combat.is_active(sim, foe)
+
+
+def test_old_anger_fades_with_the_world_clock():
+    sim, pack, _key = _actor()
+    sim["life"] = {"day": 4, "minute": 0}  # 3 dias depois: raiva 90 decai para 30
+    card = _wary_card(_feeling("raiva", 90), _feeling("ressentimento", 90))
+    assert combat.stance_aggressors(sim, pack, [card], "Tomás encara você.") == []

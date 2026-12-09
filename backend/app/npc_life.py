@@ -1,17 +1,20 @@
 """Mente do NPC: memória do turno, humor, rotina e o dia fora de cena.
 
-`run_mind` roda depois do chronicle, num passe só. `tick_day` inventa o que
+`run_mind` roda depois do chronicle, num passe só, com quem aparece no trecho
+recente; devolve também sentimentos (`npc_feelings`). `tick_day` inventa o que
 aconteceu fora da cena e, com memória bastante, uma reflexão. Os dois são
 best-effort: LLM ou JSON ruim não derruba o turno.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 from typing import Any
 
-from app import body_state, db, llm_client, npc_assets, npc_bonds, settings_store
+from app import body_state, db, llm_client, npc_assets, npc_bonds, npc_feelings, settings_store
+from app.sim import clock, state as sim_state
 
 log = logging.getLogger("aidungeon.npc_life")
 
@@ -25,10 +28,12 @@ Output STRICT JSON (no markdown) with exactly this shape:
    "mood": "a word or short phrase",
    "activity": "what they are doing now",
    "expression": "short English expression for the face, compatible with the visible emotion, or empty if unchanged",
-   "sentiments": "how they feel about who is in the scene, starting with the player, at most 240 characters"}
+   "sentiments": "how they feel about who is in the scene, starting with the player, at most 240 characters",
+   "feelings": [{"kind": "one of: <kinds>", "intensity": 1-100, "toward": "player, another character's canonical name, or empty", "cause": "short reason, at most 120 characters"}]}
 ]}
 Use the canonical name. Bond numbers in the user message are read-only context.
 Do not output bonds, trust, fear, affinity or any relationship value.
+Up to 3 feelings per character, only what the passage supports. Mixed feelings are expected (fear and desire toward the same person).
 Infer mood and sentiments separately for each person from their own experience,
 never from the scene's general tone or another character's emotion. Preserve
 mixed signals: angry restraint is anger, relieved tears are joy, and a grieving
@@ -38,7 +43,12 @@ Do not change who the person is. Pain, injuries and conditions come from the
 chronicle; read them and let them shape mood/expression, but do not invent or
 heal a wound here. expression must be short and visual (English) and must not
 contradict the visible emotion.
-Output ONLY the JSON object."""
+Output ONLY the JSON object.""".replace("<kinds>", ", ".join(npc_feelings.FEELINGS))
+
+# Sentimentos novos por personagem num passe; o trecho recente decide quem está na cena.
+_MIND_FEELINGS = 3
+_SCENE_CHARS = 1200
+_PLAYER_NAMES = frozenset(("player", "the player", "jogador", "o jogador", "você", "voce", "you"))
 
 _TICK_SYSTEM = """You invent one off-screen day for one character in an interactive story.
 Output STRICT JSON (no markdown):
@@ -167,15 +177,43 @@ def mind_prompt(cards: list[dict], memories: list[dict], *, reason: str,
     ]
 
 
+def _plain_name(value) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
 def _match_card(cards: list[dict], name: str) -> dict | None:
-    wanted = " ".join(name.split()).casefold()
+    wanted = _plain_name(name)
     if not wanted:
         return None
     for card in cards:
-        title = " ".join(str(card.get("title") or "").split()).casefold()
+        title = _plain_name(card.get("title"))
         if title and title == wanted:
             return card
     return None
+
+
+def _toward_resolver(cards: list[dict]):
+    """Nome do alvo de um sentimento → "player", id do card ou None.
+
+    Procura em todos os personagens, mortos inclusive: luto tem alvo."""
+    players = {_plain_name(card.get("title")) for card in cards if card.get("player_username")}
+    players.discard("")
+
+    def resolve(name: str) -> str | None:
+        wanted = _plain_name(name)
+        if wanted in _PLAYER_NAMES or wanted in players:
+            return "player"
+        card = _match_card(cards, name)
+        return card["id"] if card else None
+
+    return resolve
+
+
+def _game_now(adventure: dict) -> int:
+    """Minuto absoluto do jogo, só lendo (o relógio nasce numa cópia)."""
+    sim = copy.deepcopy(sim_state.load(adventure))
+    clock.ensure(sim)
+    return clock.now(sim)
 
 
 def _remember_snapshot(conn, adventure_id: str, card: dict, sheet: dict) -> None:
@@ -190,7 +228,7 @@ def _remember_snapshot(conn, adventure_id: str, card: dict, sheet: dict) -> None
 
 
 def _apply_mind_item(conn, adventure_id: str, card: dict, item: dict, *,
-                     day: int) -> None:
+                     day: int, now: int, resolve_toward) -> None:
     sheet = npc_assets.parse_sheet(card.get("sheet") or "")
     before = body_state.snapshot(sheet)
     memory = " ".join(str(item.get("memory") or "").split())
@@ -210,6 +248,16 @@ def _apply_mind_item(conn, adventure_id: str, card: dict, item: dict, *,
     expression = " ".join(str(item.get("expression") or "").split())[:80]
     if expression:
         sheet["expression"] = expression
+    raw_feelings = item.get("feelings") if isinstance(item.get("feelings"), list) else []
+    # Tipo desconhecido sai; intensidade e causa são limitadas em normalize.
+    feelings = [
+        feeling for feeling in (
+            npc_feelings.normalize(raw, now, resolve_toward) for raw in raw_feelings
+        ) if feeling
+    ][:_MIND_FEELINGS]
+    if feelings:
+        sheet = npc_feelings.write(
+            sheet, npc_feelings.merge(npc_feelings.read(sheet), feelings, now))
     if sheet != npc_assets.parse_sheet(card.get("sheet") or ""):
         _remember_snapshot(conn, adventure_id, card, before)
     db.update_card(conn, adventure_id, card["id"], {
@@ -233,18 +281,23 @@ def run_mind(adventure_id: str, transport: Any = None, stop=None) -> dict:
                 card for card in db.list_cards(conn, adventure_id)
                 if card.get("type") == "character" and _can_act(card)
             ]
+            passage = _passage(conn, adventure_id)
+            # Só quem está no trecho recente: quem não estava na cena não ganha
+            # memória inventada, e o prompt fica menor.
+            cards = npc_bonds.characters_in_text(cards, passage[-_SCENE_CHARS:])
             if not cards:
                 return {"updated": 0}
             memories = recent_for_cards(conn, adventure_id, [card["id"] for card in cards])
             llm_cfg = settings_store.effective_llm_settings(conn)
             day = int(adventure.get("life_day") or 0)
-            passage = _passage(conn, adventure_id)
+        now = _game_now(adventure)
+        present = {card["id"] for card in cards}
         messages = mind_prompt(cards, memories, reason="turn", adventure=adventure)
         if passage:
             messages[1]["content"] += f"\n\nPassage:\n{passage}"
         content = llm_client.chat_completion(
             llm_cfg, messages, role="chronicle", temperature=0.4,
-            max_tokens=700, transport=transport,
+            max_tokens=1000, transport=transport,
         )
         data = npc_assets._extract_json(content)
         items = data.get("characters") if isinstance(data, dict) else None
@@ -255,17 +308,20 @@ def run_mind(adventure_id: str, transport: Any = None, stop=None) -> dict:
         if stop is not None and stop.is_set():
             return {"updated": 0}
         with db.session() as conn:
-            fresh = [
+            characters = [
                 card for card in db.list_cards(conn, adventure_id)
-                if card.get("type") == "character" and _can_act(card)
+                if card.get("type") == "character"
             ]
+            fresh = [card for card in characters if card["id"] in present and _can_act(card)]
+            resolve_toward = _toward_resolver(characters)
             for item in items:
                 if not isinstance(item, dict):
                     continue
                 card = _match_card(fresh, str(item.get("name") or ""))
                 if card is None:
                     continue
-                _apply_mind_item(conn, adventure_id, card, item, day=day)
+                _apply_mind_item(conn, adventure_id, card, item, day=day, now=now,
+                                 resolve_toward=resolve_toward)
                 updated += 1
         return {"updated": updated}
     except Exception:

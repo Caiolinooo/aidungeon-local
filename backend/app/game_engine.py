@@ -463,6 +463,51 @@ def _advance_committed_turn(conn: sqlite3.Connection, adventure_id: str,
     return db.advance_turn(conn, adv)
 
 
+def _advance_world_clock(conn: sqlite3.Connection, adventure_id: str,
+                         player_action: dict | None, narration: str, *,
+                         engine_advanced: bool | None = None) -> dict | None:
+    """Relógio e clima andam no mesmo commit da narração, então desfazer e
+    repetir continuam certos. Retry não chama. Falha não derruba o turno.
+
+    `engine_advanced`: o motor de regras já passou o tempo deste turno. None
+    deduz pelo Modo Vida; quem tem o payload de resolução passa o valor real.
+    """
+    try:
+        from app import npc_feelings
+        from app.sim import clock, environment, state as sim_state
+        adventure = db.get_adventure(conn, adventure_id)
+        if not adventure:
+            return None
+        sim = sim_state.load(adventure)
+        action = player_action or {}
+        kind = action.get("type")
+        if engine_advanced is None:
+            old = sim.get("life") if isinstance(sim.get("life"), dict) else {}
+            engine_advanced = bool(old.get("enabled")) and kind in ("do", "say")
+        if not isinstance(sim.get("life"), dict):
+            # Relógio novo: a hora inicial sai das 3 actions antes da narração
+            # nova (que já está gravada).
+            prior = [row for row in db.list_actions(conn, adventure_id) if row.get("type") != "see"]
+            if prior and prior[-1].get("type") == "continue" and prior[-1].get("text") == narration:
+                prior = prior[:-1]
+            clock.ensure(sim, "\n".join(row.get("text") or "" for row in prior[-3:]))
+        info = clock.after_narration(sim, kind, action.get("text") or "", narration,
+                                     engine_advanced=engine_advanced)
+        environment.note_prose_weather(sim, narration)
+        db.set_sim_state(conn, adventure_id, sim)
+        if player_action is not None:
+            # Com motor, o desfazer junta antes/depois do turno com o estado
+            # atual: o relógio da narração entra no "depois" para voltar junto.
+            from app.sim import engine as sim_engine
+            sim_engine.touch_after(conn, adventure_id, sim, ("life",))
+        if info.get("crossed_midnight"):
+            npc_feelings.refresh_all(conn, adventure_id, info["now"])
+        return info
+    except Exception:
+        log.warning("relógio do mundo não avançou (adventure=%s)", adventure_id, exc_info=True)
+        return None
+
+
 def _prepare_action_check(player_action: dict | None, raw_text: str,
                           ) -> tuple[str, str, dict]:
     """Texto, tipo e config quando este turno passa pela checagem.
@@ -1159,6 +1204,7 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
                 else:
                     action = append_action(conn, adventure_id, "continue", text)
                     canon.attach(conn, adventure_id, generation_id, action["id"])
+                    _advance_world_clock(conn, adventure_id, player_action, text)
                 if quality:
                     db.merge_action_rules(conn, action["id"], {"quality_flags": quality})
                     action["quality_flags"] = quality

@@ -1,12 +1,15 @@
 import {
-  Activity, Bandage, Coins, Heart, Map as MapIcon, ScrollText,
-  Sparkles, Swords, UserRound,
+  Activity, Bandage, BatteryLow, Coins, Dna, Frown, GlassWater, Heart, HeartPulse, Map as MapIcon,
+  ScrollText, ShowerHead, Sparkles, Swords, Toilet, UserRound, Users, Utensils,
 } from 'lucide-react'
-import { presentHud } from './turnResultView.js'
+import { NEED_LABEL } from './lifeView.js'
+import { environmentLabel } from './sceneEnvView.js'
+import { faceHint, presentHud } from './turnResultView.js'
 
-// Barra da cena, no alto da partida (como no Voyage): onde você está e quem
-// está por perto à esquerda; vida, nível, ouro, combate e missão à direita;
-// e os atalhos Personagem, Diário e Mapa. Itens soltos, sem caixa em volta.
+// Barra da cena, no alto da partida (como no Voyage): onde você está, a hora
+// e o clima, e quem está por perto à esquerda; vida, corpo, nível, ouro,
+// combate e missão à direita; e os atalhos Personagem, Diário e Mapa. Itens
+// soltos, sem caixa em volta.
 
 function parseSheet(sheet) {
   if (!sheet) return {}
@@ -69,10 +72,22 @@ const ITEM = 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-x
 
 const TEXT_TONE = {
   neutral: 'text-secondary',
+  muted: 'text-secondary',
   info: 'text-info',
   good: 'text-accent-pri',
   warn: 'text-warn-200',
   danger: 'text-danger-300',
+}
+
+// Ícone de cada necessidade do corpo (hud.body.stages).
+const NEED_ICON = {
+  fome: Utensils,
+  sede: GlassWater,
+  energia: BatteryLow,
+  higiene: ShowerHead,
+  social: Users,
+  diversao: Frown,
+  bexiga: Toilet,
 }
 
 function Bar({ pct, className }) {
@@ -91,7 +106,7 @@ function initials(name) {
 }
 
 function NpcFace({ npc, onOpen }) {
-  const label = npc.stance ? `${npc.title} (${npc.stance})` : npc.title
+  const label = faceHint(npc) || npc.title
   return (
     <button
       type="button"
@@ -145,6 +160,11 @@ export default function MiniHud({
   const engine = presentHud(rawHud)
   const place = scene?.location || engine?.here || ''
   const painting = scene?.backdrop === 'pending'
+  // "20h · chuva": a cena manda; sem ela, o relógio da HUD.
+  const when = environmentLabel(scene?.environment) || engine?.clock?.label || ''
+  const placeNote = [when, painting ? 'pintando a cena…' : ''].filter(Boolean).join(' · ')
+  const bodyView = engine?.body || null
+  const bodyHint = (bodyView?.warnings || []).join('\n')
   const npcs = (Array.isArray(scene?.cast) ? scene.cast : [])
     .filter((npc) => npc && typeof npc.title === 'string' && npc.title.trim())
     .slice(0, 6)
@@ -159,8 +179,8 @@ export default function MiniHud({
     .filter((stat) => !engineDuplicate(engine, stat.name))
   const hud = Array.isArray(state?._hud) ? state._hud : []
 
-  const hasScene = Boolean(place) || npcs.length > 0
-  const hasStatus = Boolean(engine?.hp || engine?.level || engine?.gold || engine?.quest)
+  const hasScene = Boolean(place || placeNote) || npcs.length > 0
+  const hasStatus = Boolean(engine?.hp || engine?.level || engine?.gold || engine?.quest || bodyView)
     || (engine?.foes.length ?? 0) > 0
     || stats.length > 0 || pain > 0 || conditions.length > 0 || hud.length > 0
   const hasShortcuts = Boolean(onOpenCharacter || onOpenJournal || onOpenMap)
@@ -179,12 +199,21 @@ export default function MiniHud({
       <div className="mx-auto flex w-full min-w-0 max-w-[1680px] flex-wrap items-center gap-x-5 gap-y-1 sm:flex-nowrap">
         {hasScene && (
           <div className="flex min-w-0 flex-1 items-center gap-3 sm:flex-none" role="group" aria-label="Onde você está">
-            {place && (
+            {(place || placeNote) && (
               <div className="min-w-0">
-                <h2 className="display-serif truncate text-[15px] font-semibold leading-tight text-primary" title={place}>
-                  {place}
-                </h2>
-                {painting && <p className="text-[10px] leading-tight text-muted">pintando a cena…</p>}
+                {place && (
+                  <h2 className="display-serif truncate text-[15px] font-semibold leading-tight text-primary" title={place}>
+                    {place}
+                  </h2>
+                )}
+                {placeNote && (
+                  <p
+                    className="truncate text-[10px] leading-tight text-muted"
+                    title={when && engine?.clock ? [engine.clock.full, engine.clock.weekday, engine.clock.season].filter(Boolean).join(' · ') : undefined}
+                  >
+                    {placeNote}
+                  </p>
+                )}
               </div>
             )}
             {npcs.length > 0 && (
@@ -225,6 +254,34 @@ export default function MiniHud({
                   {engine.hp.max != null && <span className="text-muted">/{engine.hp.max}</span>}
                 </span>
                 {engine.hp.down && <span className="font-semibold">Caído</span>}
+              </span>
+            )}
+
+            {bodyView?.chips.map((chip) => {
+              const Icon = NEED_ICON[chip.need] || HeartPulse
+              return (
+                <span
+                  key={`body-${chip.need}`}
+                  title={[`${NEED_LABEL[chip.need] || chip.need}: ${chip.label}`, bodyHint].filter(Boolean).join('\n')}
+                  className={`${ITEM} ${TEXT_TONE[chip.tone] || TEXT_TONE.neutral} ${chip.tone === 'danger' ? 'font-semibold' : ''}`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{chip.label}</span>
+                </span>
+              )
+            })}
+
+            {bodyView && bodyView.chips.length === 0 && bodyView.warnings.length > 0 && (
+              <span title={bodyHint} className={`${ITEM} max-w-[16rem] text-warn-200`}>
+                <HeartPulse className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{bodyView.warnings[0]}</span>
+              </span>
+            )}
+
+            {bodyView?.nature && (
+              <span title={bodyView.nature} className={`${ITEM} max-w-[14rem] text-info`}>
+                <Dna className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{bodyView.nature}</span>
               </span>
             )}
 

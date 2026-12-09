@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import {
   ChevronDown, CircleArrowUp, CircleCheck, CircleX, Coins, Droplet, Eye, Flag, Footprints,
-  Handshake, Heart, HeartCrack, ListChecks, MapPin, PackageMinus, PackagePlus, ScrollText,
-  Skull, Sparkles, Swords, TrendingUp, Trophy, UserMinus, UserPlus, Zap,
+  Handshake, Heart, HeartCrack, HeartPulse, Infinity as InfinityIcon, ListChecks, MapPin,
+  PackageMinus, PackagePlus, RotateCcw, ScrollText, Skull, Sparkles, Swords, TrendingUp, Trophy,
+  UserMinus, UserPlus, Zap,
 } from 'lucide-react'
 
 // Efeitos como texto solto e colorido, sem caixinhas: só o resultado tem selo.
@@ -15,8 +16,8 @@ const TEXT_TONE = {
 
 const ICONS = {
   CircleArrowUp, CircleCheck, CircleX, Coins, Droplet, Eye, Flag, Footprints, Handshake, Heart,
-  HeartCrack, ListChecks, MapPin, PackageMinus, PackagePlus, ScrollText, Skull, Sparkles,
-  Swords, TrendingUp, Trophy, UserMinus, UserPlus, Zap,
+  HeartCrack, HeartPulse, Infinity: InfinityIcon, ListChecks, MapPin, PackageMinus, PackagePlus,
+  RotateCcw, ScrollText, Skull, Sparkles, Swords, TrendingUp, Trophy, UserMinus, UserPlus, Zap,
 }
 
 function OutcomeBadge({ outcome }) {

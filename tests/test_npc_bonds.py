@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import random
 
 from app import context_builder as cb
 from app import db, npc_assets, npc_bonds, npc_chronicle, npc_gate, settings_store
+from app import npc_bonds as nb
+from app import npc_feelings as nf
 
 from conftest import add_action, make_adventure
 
@@ -456,3 +460,125 @@ def test_strip_leaked_moment():
     prose = "Mira recua.\n\n[NPC moment] Private cue: follow it, do not quote it.\nMira: emotion fear\n\nEla fecha a porta."
     assert npc_bonds.strip_leaked(prose) == "Mira recua.\n\nEla fecha a porta."
     assert npc_bonds.strip_leaked("Só prosa.") == "Só prosa."
+
+
+# --- postura por pontuação (mundo vivo, fase 1, tarefa 6) -------------------
+
+def _f(kind, intensity, toward="player"):
+    return nf.normalize({"kind": kind, "intensity": intensity, "toward": toward}, 0, lambda n: n)
+
+
+def test_neutral_inputs_reproduce_legacy_stance():
+    for trust, fear, boldness, rel, distrust, desire in itertools.product((10, 40, 70), repeat=6):
+        b = {"trust": trust, "fear": fear, "boldness": boldness, "relationship": rel,
+             "distrust": distrust, "desire": desire}
+        assert nb.stance_of(b) == nb._legacy_stance(b)
+
+
+def test_gratitude_turns_resistance_into_help():
+    b = dict(nb.DEFAULTS)
+    assert nb._legacy_stance(b) == "resist"
+    assert nb.stance_of(b, feelings=[_f("gratidao", 90)]) == "help"
+
+
+def test_strong_fear_prefers_avoid_or_flee():
+    b = dict(nb.DEFAULTS, fear=50)
+    assert nb.stance_of(b, feelings=[_f("medo", 80)]) in ("avoid", "flee")
+
+
+def test_guards_and_crowd_hold_back_an_attack():
+    b = dict(nb.DEFAULTS, trust=10, boldness=80, relationship=20)
+    assert nb._legacy_stance(b) == "attack"
+    env = {"public": True, "guards": True, "night": False, "wild": False, "allies_present": False}
+    assert nb.stance_of(b, env=env) != "attack"
+
+
+def test_noise_never_starts_combat():
+    b = dict(nb.DEFAULTS, trust=30, boldness=58, relationship=40)
+    feelings = [_f("raiva", 50)]
+    assert nb.attack_intent(b, feelings=feelings) is False
+    for seed in range(50):
+        nb.stance_of(b, feelings=feelings, rng=random.Random(seed))  # pode variar; não importa
+    assert nb.attack_intent(b, feelings=feelings) is False
+
+
+def test_real_anger_can_start_combat():
+    hostile = dict(nb.DEFAULTS, trust=20, boldness=70, relationship=30)
+    assert nb.attack_intent(hostile) is True
+    wary = dict(nb.DEFAULTS, trust=30, boldness=60, relationship=40)
+    assert nb.attack_intent(wary, feelings=[_f("raiva", 90), _f("ressentimento", 90)]) is True
+
+
+def test_obedient_never_attacks():
+    hostile = dict(nb.DEFAULTS, trust=20, boldness=70, relationship=30)
+    assert nb.attack_intent(hostile, obedience="obedient_compelled") is False
+
+
+def test_new_stances_have_wants_and_order():
+    assert nb.STANCES == ("help", "resist", "negotiate", "flirt", "avoid", "flee", "attack")
+    assert nb._WANTS["negotiate"] == "bargain with the player for something in return"
+    assert nb._WANTS["avoid"] == "keep their distance from the player without fleeing"
+    assert set(nb._WANTS) == set(nb.STANCES)
+
+
+def test_only_feelings_toward_the_player_move_the_stance():
+    b = dict(nb.DEFAULTS)
+    assert nb.stance_scores(b, feelings=[_f("gratidao", 90, toward="card-nara")]) == nb.stance_scores(b)
+    assert nb.stance_of(b, feelings=[_f("gratidao", 90, toward="card-nara")]) == "resist"
+
+
+def test_obedient_compelled_always_helps():
+    hostile = dict(nb.DEFAULTS, trust=20, boldness=70, relationship=30)
+    assert nb.stance_of(hostile, obedience="obedient_compelled", feelings=[_f("raiva", 100)]) == "help"
+
+
+def test_allies_present_reads_affinity_toward_others_in_the_scene():
+    friend = {"id": "b", "title": "Bia"}
+    stranger = {"id": "c", "title": "Caio"}
+    card = {"id": "a", "title": "Ana",
+            "sheet": json.dumps({"relations": {"b": {"affinity": 60}, "c": {"affinity": 59}}})}
+    assert nb.allies_present(card, [card, friend]) is True
+    assert nb.allies_present(card, [card, stranger]) is False
+    assert nb.allies_present(card, [card]) is False
+    assert nb.allies_present({"id": "x", "sheet": "{}"}, [friend, stranger]) is False
+
+
+# --- emoção visível e momento do NPC (tarefa 7) ------------------------------
+
+def test_emotion_falls_back_to_strongest_feeling():
+    card = {"id": "ada", "title": "Ada", "type": "character", "triggers": [],
+            "sheet": json.dumps({"feelings": [_f("medo", 80, toward=None)]})}
+    assert npc_bonds.emotions_for_cards([card], "Ada espera no cais.")["ada"] == "fear"
+    weak = {"id": "ada", "title": "Ada", "type": "character", "triggers": [],
+            "sheet": json.dumps({"feelings": [_f("medo", 20, toward=None)]})}
+    assert npc_bonds.emotions_for_cards([weak], "Ada espera no cais.")["ada"] == "neutral"
+
+
+def test_prose_still_beats_the_feeling():
+    card = {"id": "ada", "title": "Ada", "type": "character", "triggers": [],
+            "sheet": json.dumps({"feelings": [_f("medo", 80)]})}
+    assert npc_bonds.emotions_for_cards([card], "Ada está furiosa.")["ada"] == "anger"
+
+
+def test_moment_line_mentions_feeling():
+    card = {"id": "tomas", "title": "Tomás", "type": "character", "triggers": [], "sheet": "{}"}
+    line = npc_bonds._moment_line(card, "anger", feelings=[_f("ressentimento", 75)],
+                                  names={"player": "você"})
+    assert "feels ressentimento forte por você" in line
+    assert "feels" not in npc_bonds._moment_line(card, "anger")
+
+
+def test_format_moment_reads_feelings_from_the_sheet():
+    card = {"id": "tomas", "title": "Tomás", "type": "character", "triggers": [],
+            "sheet": json.dumps({"feelings": [_f("gratidao", 90)]})}
+    block = npc_bonds.format_moment([card], "Tomás espera no cais.")
+    assert "feels gratidão forte por você" in block
+    assert "stance help" in block
+    assert "emotion joy" in block
+
+
+def test_moment_cue_guards_the_new_stances_too():
+    card = {"type": "character", "title": "Elara", "triggers": ["Elara"], "sheet": ""}
+    block = npc_bonds.format_moment([card], "Elara está na pista.")
+    assert "stance resist, avoid, negotiate, flee or attack: an attempt to grab" in block
+    assert "stance negotiate:" in block and "stance avoid:" in block

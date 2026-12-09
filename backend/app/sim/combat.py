@@ -1,7 +1,8 @@
 """NPCs agem em combate: cada inimigo engajado escolhe e executa seu turno.
 
 Um inimigo fica engajado quando o jogador o ataca e ele revida (`hostile`),
-ou quando um NPC em cena tem postura `attack` e puxa a briga. O engajamento
+ou quando um NPC em cena tem intenção de ataque (`npc_bonds.attack_intent`)
+e puxa a briga. O engajamento
 vale por `ENGAGE_TURNS` turnos depois do último golpe trocado: se o jogador
 foge ou para de lutar, a luta termina sozinha.
 
@@ -101,13 +102,18 @@ def npc_turn(out, state: dict, actor: dict, pack: dict, rng, counter) -> None:
 
 
 def stance_aggressors(state: dict, pack: dict | None, cards: list[dict], scene_text: str) -> list[str]:
-    """NPCs em cena com postura `attack` puxam a briga: viram inimigos engajados."""
+    """NPCs em cena com intenção real de ataque puxam a briga: viram inimigos engajados.
+
+    A regra é `npc_bonds.attack_intent`: vínculo hostil ou raiva forte contra o
+    jogador. Ambiente e ruído mudam a fala, nunca começam uma luta sozinhos.
+    """
     if not pack:
         return []
-    from app import npc_assets, npc_bonds
-    from app.sim import party, rules
+    from app import npc_assets, npc_bonds, npc_feelings
+    from app.sim import clock, party, rules
     started = []
     allies = party.card_ids(state)
+    now = clock.now(state) if isinstance(state.get("life"), dict) else 0
     for card in npc_bonds.characters_in_text(cards, scene_text)[:4]:
         sheet = npc_assets.parse_sheet(card.get("sheet") or "")
         if sheet.get("status") in ("dead", "missing") or card.get("player_username"):
@@ -115,7 +121,9 @@ def stance_aggressors(state: dict, pack: dict | None, cards: list[dict], scene_t
         if str(card.get("id")) in allies:
             continue
         bonds = npc_bonds.read_bonds(sheet)
-        if npc_bonds.stance_of(bonds, obedience=npc_bonds._obedience_of(card)) != "attack":
+        feelings = npc_feelings.current(npc_feelings.read(sheet), now)
+        if not npc_bonds.attack_intent(bonds, feelings=feelings,
+                                       obedience=npc_bonds._obedience_of(card)):
             continue
         foe = rules._find_or_create_foe(state, pack, {"target": card.get("title") or ""}, cards)
         # Quem já morreu, fugiu ou se rendeu não volta sozinho para a luta.

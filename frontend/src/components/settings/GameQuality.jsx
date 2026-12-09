@@ -29,6 +29,8 @@ const GROUPS = [
   { id: 'memory', label: 'Memória', hint: 'Resume o que saiu da janela de contexto.' },
   { id: 'vision', label: 'Aparência e fichas', hint: 'Lê as fotos e os retratos dos personagens e completa as fichas. Precisa de um modelo que enxergue imagens. Num servidor de nuvem, lê até três personagens ao mesmo tempo.' },
   { id: 'image_prompt', label: 'Prompts de imagem', hint: 'Monta e traduz o texto que vai para o gerador de imagens. Um modelo pequeno e rápido serve, e deixa cada imagem começar mais cedo.' },
+  // Papel `life`: sem modelo próprio, usa o da crônica (grupo Personagens).
+  { id: 'world', label: 'Vida do mundo', fallback: 'Modelo de Personagens', hint: 'Monta o perfil de cada personagem (traços, desejos, casa, trabalho e natureza) e escreve a crônica do dia. Roda em segundo plano, nunca no meio do turno. Sem modelo próprio, usa o de Personagens.' },
 ]
 
 const inputCls = 'w-full rounded-lg border border-subtle bg-canvas px-3 py-2 text-xs text-primary placeholder:text-muted focus:border-accent-pri focus:outline-none'
@@ -171,7 +173,8 @@ function RoleModels() {
     const empty = Object.entries(form).find(([id, row]) => row.own
       && !groups[id].profile_id && !groups[id].base_url && !groups[id].model_alias)
     if (empty) {
-      toast(`Escolha o modelo de ${GROUPS.find((group) => group.id === empty[0])?.label}, ou volte para o modelo principal.`)
+      const group = GROUPS.find((item) => item.id === empty[0])
+      toast(`Escolha o modelo de ${group?.label}, ou volte para ${group?.fallback ? 'o modelo de Personagens' : 'o modelo principal'}.`)
       return
     }
     send({ groups }, 'Modelos por função salvos.')
@@ -187,7 +190,8 @@ function RoleModels() {
         </p>
       </div>
       <div className="grid gap-3 xl:grid-cols-2">
-        {GROUPS.map((group) => {
+        {/* Só as funções que o servidor conhece (um backend antigo não tem "world"). */}
+        {GROUPS.filter((group) => data.groups[group.id]).map((group) => {
           const row = form[group.id] || {}
           const saved = data.groups[group.id]
           const profile = row.source?.startsWith('profile:')
@@ -205,7 +209,7 @@ function RoleModels() {
                 )}
               </div>
               <div className="flex gap-1.5">
-                {[[false, 'Modelo principal'], [true, 'Modelo próprio']].map(([own, label]) => (
+                {[[false, group.fallback || 'Modelo principal'], [true, 'Modelo próprio']].map(([own, label]) => (
                   <button
                     key={label}
                     type="button"

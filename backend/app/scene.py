@@ -21,7 +21,10 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from app import db, jobs, likeness, npc_assets, npc_bonds, settings_store, voice_emotion, world_facts
+from app import (
+    db, jobs, likeness, npc_assets, npc_bonds, npc_feelings, settings_store, voice_emotion,
+    world_facts,
+)
 from app.errors import GameError
 
 # Clima que muda o fundo mesmo sem trocar de lugar. Ordem estável na assinatura.
@@ -35,6 +38,8 @@ _ATMOSPHERE = (
 )
 
 _CAST_LIMIT = 4
+# Chaves do ambiente que a UI recebe (barra da cena e rostos).
+_ENV_KEYS = ("clock", "hour", "weather", "weather_label", "place_kind", "covered", "crowd")
 
 # Cena adulta. Não é um bloqueio: é o que faz a roupa do card ceder ao momento.
 _EXPLICIT_RE = re.compile(
@@ -165,8 +170,12 @@ def atmosphere_of(text: str) -> str:
     return "+".join(hits) or "neutral"
 
 
-def _cast_moods(cast: list[dict], text: str) -> dict[str, str | None]:
-    """Emoção commitada não neutra, senão última evidência por sujeito."""
+def _cast_moods(cast: list[dict], text: str, *, now: int | None = None) -> dict[str, str | None]:
+    """Emoção commitada não neutra, senão última evidência por sujeito,
+    senão o sentimento mais forte (≥ 35), senão a commitada.
+
+    `now`: minuto absoluto do jogo para o decaimento; None usa a última marca.
+    """
     attributed = voice_emotion.emotions_for_subjects(
         text,
         {
@@ -179,7 +188,9 @@ def _cast_moods(cast: list[dict], text: str) -> dict[str, str | None]:
         key = str(card.get("id") or card.get("title"))
         sheet = npc_assets.parse_sheet(card.get("sheet") or "")
         committed = npc_assets.visual_reaction(sheet).get("emotion") or ""
-        emotion = committed if committed and committed != "neutral" else attributed.get(key) or committed
+        emotion = (committed if committed and committed != "neutral" else attributed.get(key)
+                   or npc_bonds.feeling_emotion(npc_bonds.feelings_now(sheet, now))
+                   or committed)
         moods[key] = {
             "joy": "happy", "sadness": "sad", "anger": "angry",
             "tenderness": "love",
@@ -903,6 +914,7 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
             "signature": "",
             "backdrop": {"status": "none", "image": None, "error": None},
             "cast": [],
+            "environment": None,
             "where": assessment.where,
             "notice": assessment.player_notice,
         }
@@ -992,13 +1004,18 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
         )
     signature = cache_key[:40]
 
-
+    # Relógio, clima e lugar: leitura numa cópia do estado, nada é gravado.
+    now, env = npc_bonds.scene_clock(conn, adventure, text, len(cast_cards))
+    flags = (env or {}).get("flags") or {}
+    names = npc_bonds.names_by_id(cards)
     cast = []
-    moods = _cast_moods(cast_cards, text)
+    moods = _cast_moods(cast_cards, text, now=now)
     for card in cast_cards:
         if not card.get("portrait") and img_cfg.get("enabled"):
             jobs.enqueue_portrait(conn, adventure_id, card["id"])
         sheet = npc_assets.parse_sheet(card.get("sheet") or "")
+        feelings = npc_bonds.feelings_now(sheet, now)
+        top = npc_bonds.strongest(feelings)
         member = {
             "id": card["id"],
             "title": card.get("title") or "",
@@ -1007,7 +1024,11 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
             "stance": npc_bonds.stance_of(
                 npc_bonds.read_bonds(sheet),
                 obedience=world_facts.obedience_of(card),
+                feelings=feelings,
+                env={**flags,
+                     "allies_present": npc_bonds.allies_present(card, cast_cards)},
             ),
+            "feeling": npc_feelings.view(top, names) if top else None,
         }
         # Sem viewer (job/LLM) os fatos continuam no payload. Share não recebe.
         if viewer is None or db.is_adventure_owner(adventure, viewer):
@@ -1022,6 +1043,8 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
         "signature": signature,
         "backdrop": backdrop,
         "cast": cast,
+        "environment": {key: env[key] for key in _ENV_KEYS} if env else None,
         "where": assessment.where,
         "notice": assessment.player_notice,
     }
+

@@ -818,8 +818,14 @@ def build_context(adventure: dict, actions: list[dict], cfg: dict,
     if player_state:
         volatile_parts.append("[Player state]\n" + _fit_budget(
             player_state, int(budgets.get("player_state", 320))))
+    from app.sim import environment
     from app.sim import state as sim_state_mod
-    sim_block = sim_state_mod.render_block(adventure, conn, actions)
+    # [Ambiente] em toda aventura (lugar, hora, clima, movimento), na frente do
+    # bloco do motor e no mesmo orçamento. Só lê; o relógio anda no turno.
+    sim_block = "\n".join(part for part in (
+        environment.narrator_block(conn, adventure, actions),
+        sim_state_mod.render_block(adventure, conn, actions),
+    ) if part)
     if sim_block:
         volatile_parts.append(_fit_budget(
             sim_block, int(budgets.get("player_state", 320))))

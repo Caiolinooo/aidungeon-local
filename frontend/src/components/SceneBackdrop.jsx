@@ -15,14 +15,8 @@ import { useToast } from './Toast.jsx'
 import ClipActions from './ClipActions.jsx'
 import { useSceneClip } from './useSceneClip.js'
 import { clipVideoDomProps, mediaDownloadName, motionPrompt, prefersReducedMotion } from '../sceneClip.js'
-
-const STANCE_LABEL = {
-  resist: 'recua',
-  flirt: 'se aproxima',
-  help: 'ajuda',
-  flee: 'foge',
-  attack: 'parte pra cima',
-}
+import { STANCE_LABEL } from './drawer/npcBondView.js'
+import { feelingText } from './sceneEnvView.js'
 
 const MOOD_RING = {
   happy: 'border-warn-300',
@@ -156,12 +150,15 @@ export default function SceneBackdrop({
       location: place,
       atmosphere: scene.atmosphere || '',
       backdrop: scene.backdrop?.status || '',
+      // Hora, clima, tipo de lugar e movimento (POST /scene, mundo vivo).
+      environment: scene.environment || null,
       cast: (scene.cast || []).map((npc) => ({
         id: npc.id,
         title: npc.title,
         portrait: urls[npc.portrait?.id] || '',
         ring: MOOD_RING[npc.mood] || '',
         stance: STANCE_LABEL[npc.stance] || '',
+        feeling: feelingText(npc.feeling),
         stepped: reacting && namedIn(said, npc.title),
       })),
     })

@@ -1,6 +1,10 @@
 // Apresentação do resultado do turno (cartão sob a ação) e da barra da cena.
 // Só lê os campos do contrato 2026-12-09-turno-voyage: outcome, effects, turn
-// e a resposta de /sim/hud. Qualquer outra chave do payload é ignorada.
+// e a resposta de /sim/hud (com clock e body do contrato 2026-12-09-mundo-vivo).
+// Qualquer outra chave do payload é ignorada.
+
+import { bodyGlance, clockLabel } from './lifeView.js'
+import { environmentLabel } from './sceneEnvView.js'
 
 export const TIERS = [
   'impossible',
@@ -40,6 +44,11 @@ export const EFFECT_ICONS = {
   event_started: 'Zap',
   down: 'HeartCrack',
   ended: 'Trophy',
+  // Mundo vivo: corpo, volta da morte, imortalidade e morte.
+  need: 'HeartPulse',
+  revive: 'RotateCcw',
+  immortal: 'Infinity',
+  death: 'Skull',
 }
 
 // Prefixo curto que ajuda a ler o chip quando o label sozinho é ambíguo.
@@ -185,6 +194,37 @@ function ratio(value, max) {
   return Math.min(Math.max(v / m, 0), 1)
 }
 
+// hud.clock -> {label: '20h · chuva', full: 'Dia 3 · 20:15 · chuva', ...} ou null.
+function clockView(clock) {
+  if (!clock || typeof clock !== 'object' || Array.isArray(clock)) return null
+  const label = environmentLabel(clock)
+  if (!label) return null
+  const day = int(clock.day)
+  return {
+    label,
+    full: clockLabel(clock) || label,
+    day: day != null && day > 0 ? day : null,
+    weekday: text(clock.weekday, 20),
+    season: text(clock.season, 20),
+  }
+}
+
+// hud.body -> bodyGlance ou null quando não há nada a mostrar.
+function bodyView(body) {
+  if (!body || typeof body !== 'object') return null
+  const view = bodyGlance(body)
+  return view.chips.length || view.warnings.length || view.nature ? view : null
+}
+
+// Dica do rosto na barra da cena: "Tomás (recua) · ressentimento forte por você".
+export function faceHint(npc) {
+  if (!npc || typeof npc !== 'object') return ''
+  const title = text(npc.title, 60)
+  const stance = text(npc.stance, 40)
+  const head = stance ? `${title} (${stance})`.trim() : title
+  return [head, text(npc.feeling, 80)].filter(Boolean).join(' · ')
+}
+
 // Barra da cena a partir de /sim/hud. null sem motor.
 export function presentHud(hud) {
   if (!hud || typeof hud !== 'object' || hud.engine !== true) return null
@@ -201,6 +241,8 @@ export function presentHud(hud) {
     questsOpen: int(hud.quests_open) || 0,
     foes: [],
     ended: hud.ended != null && hud.ended !== false,
+    clock: clockView(hud.clock),
+    body: bodyView(hud.body),
   }
   if (actor) {
     const hp = int(actor.hp)

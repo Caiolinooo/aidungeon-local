@@ -60,6 +60,7 @@ RULES:
   stronger actions when the established rules allow it.
 - Relationships between NPCs matter: allies may help each other, rivals may
   undermine each other, and fear can change who acts first.
+- `surroundings` gives place, hour, weather, crowd and each present person's strongest feeling. Let them shape reactions (witnesses, guards, darkness, fear). Do not quote them.
 - The player controls only their own attempt, never NPC reactions.
 - Physical consequences must be plausible. Small visible wounds can appear on the
   face/hands/neck for a bust portrait; hidden wounds stay covered by clothing.
@@ -524,6 +525,46 @@ def _salvage(raw: str) -> dict | None:
     return data
 
 
+_SURROUNDING_FEELINGS = 3  # linha do lugar + 3 sentimentos = no máximo 4 linhas
+
+
+def _surroundings(conn, adventure: dict, scene: str, present: list[dict],
+                  cards: list[dict], player_name: str) -> list[str]:
+    """Lugar, hora, clima e movimento; depois o sentimento mais forte de até 3 presentes.
+
+    Só lê: o relógio é aplicado numa cópia. Falha aqui nunca derruba o juiz.
+    """
+    from app import npc_feelings
+    from app.sim import clock, environment
+    from app.sim import state as sim_state
+    lines: list[str] = []
+    try:
+        lines.append(environment.line(
+            environment.scene_env(conn, adventure, scene, present=len(present))))
+    except Exception:  # noqa: BLE001
+        log.warning("npc_gate: ambiente indisponível", exc_info=True)
+    try:
+        life = sim_state.load(adventure).get("life")
+        probe = {"life": dict(life)} if isinstance(life, dict) else {}
+        clock.ensure(probe, scene)
+        now = clock.now(probe)
+        # O juiz vê o jogador pelo nome em `player`; "você" ficaria ambíguo.
+        names = {card["id"]: " ".join(str(card.get("title") or "").split()) for card in cards}
+        names["player"] = player_name or "você"
+        strongest = []
+        for card in present:
+            feeling = npc_feelings.dominant(npc_feelings.read(card.get("sheet")), now)
+            if feeling:
+                strongest.append((feeling["intensity"], card, feeling))
+        strongest.sort(key=lambda row: -row[0])
+        for _intensity, card, feeling in strongest[:_SURROUNDING_FEELINGS]:
+            name = " ".join(str(card.get("title") or "Alguém").split())
+            lines.append(f"{name}: {npc_feelings.describe(feeling, names)}")
+    except Exception:  # noqa: BLE001
+        log.warning("npc_gate: sentimentos da cena indisponíveis", exc_info=True)
+    return lines
+
+
 def _payload(conn, adventure_id: str, text: str, user: str) -> tuple[dict, list[dict]] | None:
     cards = db.list_cards(conn, adventure_id)
     living = _living_cards(cards)
@@ -561,10 +602,13 @@ def _payload(conn, adventure_id: str, text: str, user: str) -> tuple[dict, list[
         adventure = db.get_adventure(conn, adventure_id) or {}
     except Exception:
         adventure = {}
+    present_cards = [card for card in living if card["id"] in present_ids]
     payload = {
         "action": plain(text) if text else "",
         "mode": "player_action" if text else "continue",
         "scene_tail": scene,
+        "surroundings": _surroundings(
+            conn, adventure or {"id": adventure_id}, scene, present_cards, cards, player["name"]),
         "adventure": {
             **{key: npc_assets._clip(" ".join(str(adventure.get(key) or "").split()), limit)
                for key, limit in _ADVENTURE_CHARS.items()},

@@ -615,3 +615,96 @@ def test_a_truncated_reply_is_used_when_it_already_decides(monkeypatch):
     assert result["decision"] == "partial" and result["cue"] == "Ela não entrega tudo."
     assert npc_gate._salvage('{"decision":"allow","reactions":[') is None      # ainda não decide
     assert npc_gate._salvage("sem json") is None
+
+
+# ------------------------------------------------------------- ambiente
+_REPLY_KEYS = {"decision", "outcome", "cue", "reactions", "initiative", "relation_updates"}
+_SURROUNDINGS_RULE = (
+    "- `surroundings` gives place, hour, weather, crowd and each present person's strongest "
+    "feeling. Let them shape reactions (witnesses, guards, darkness, fear). Do not quote them."
+)
+
+
+def _feeling(kind, intensity, toward="player"):
+    return {"kind": kind, "intensity": intensity, "toward": toward, "cause": "",
+            "since": 0, "updated": 0}
+
+
+def _person(conn, adventure_id, title, feelings=None):
+    sheet = {"status": "alive"}
+    if feelings:
+        sheet["feelings"] = feelings
+    return db.insert_card(conn, adventure_id, title=title, type="character",
+                          sheet=json.dumps(sheet))
+
+
+def test_gate_payload_has_at_most_four_surrounding_lines(tmp_db):
+    """Linha do lugar e até 3 sentimentos, dos mais fortes. Aventura crua, sem relógio."""
+    with db.session() as conn:
+        adv = db.insert_adventure(conn, title="Cais")
+        tomas = _person(conn, adv["id"], "Tomás",
+                        [_feeling("ressentimento", 95), _feeling("alegria", 30)])
+        _person(conn, adv["id"], "Nina", [_feeling("tedio", 30, toward=None)])
+        _person(conn, adv["id"], "Lia", [_feeling("medo", 98, toward=tomas["id"])])
+        _person(conn, adv["id"], "Bram", [_feeling("gratidao", 90)])
+        _person(conn, adv["id"], "Ausente", [_feeling("raiva", 99)])
+        db.insert_action(conn, adv["id"], 0, "story", "Tomás, Lia, Bram e Nina esperam no cais.")
+        payload, _roster = npc_gate._payload(conn, adv["id"], "Eu cumprimento Tomás.", "")
+        stored = db.get_adventure(conn, adv["id"])
+    lines = payload["surroundings"]
+    assert len(lines) == 4
+    assert "h · " in lines[0]
+    assert lines[0].endswith("pouco movimento")  # 4 presentes num lugar sem tipo
+    assert lines[1:] == [
+        "Tomás: ressentimento forte por Jogador",
+        "Lia: medo forte por Tomás",
+        "Bram: gratidão forte por Jogador",
+    ]
+    assert not any("Nina" in line or "Ausente" in line for line in lines)
+    # Ler a cena não grava relógio nenhum.
+    assert not (stored.get("sim_state") or {}).get("life")
+
+
+def test_gate_surroundings_use_the_player_name_and_skip_faded_feelings(tmp_db):
+    with db.session() as conn:
+        adv = db.insert_adventure(conn, title="Cais")
+        db.insert_card(conn, adv["id"], title="Caio", type="character",
+                       player_username="caio", sheet=json.dumps({"status": "alive"}))
+        _person(conn, adv["id"], "Elara", [_feeling("surpresa", 10)])
+        _person(conn, adv["id"], "Bram")
+        db.insert_action(conn, adv["id"], 0, "story", "Elara e Bram olham o mar.")
+        payload, _roster = npc_gate._payload(conn, adv["id"], "Eu aceno.", "caio")
+        sim = {"life": {"enabled": False, "world_on": True, "day": 4, "minute": 600}}
+        db.set_sim_state(conn, adv["id"], sim)
+        _person(conn, adv["id"], "Rui", [_feeling("raiva", 90)])
+        db.insert_action(conn, adv["id"], 1, "story", "Rui chega.")
+        later, _roster = npc_gate._payload(conn, adv["id"], "Eu aceno.", "caio")
+    # Surpresa 10 decai em menos de um dia: some antes de chegar ao juiz.
+    assert len(payload["surroundings"]) == 1
+    # Dia 4, 10h: raiva 90 gravada no minuto 0 caiu para 22 (leve). O alvo
+    # "player" leva o nome do personagem do jogador.
+    assert later["surroundings"][0].startswith("10h · ")
+    assert later["surroundings"][0].endswith("pouco movimento")
+    assert later["surroundings"][1:] == ["Rui: raiva leve por Caio"]
+
+
+def test_gate_reply_schema_is_unchanged(tmp_db, monkeypatch):
+    with db.session() as conn:
+        adv = db.insert_adventure(conn, title="Cais")
+        _person(conn, adv["id"], "Tomás", [_feeling("raiva", 95)])
+        db.insert_action(conn, adv["id"], 0, "story", "Tomás vigia o cais.")
+    calls = _capture(monkeypatch, json.dumps({
+        "decision": "allow", "outcome": "Tomás encara.", "reactions": [],
+        "initiative": None, "relation_updates": [], "cue": "Tomás segue tenso.",
+    }))
+    result = npc_gate.decide(adv["id"], "Eu cumprimento Tomás.", {}, None)
+    assert set(result) >= _REPLY_KEYS
+    _cfg, messages, kwargs = calls[0]
+    schema = kwargs["response_format"]["json_schema"]["schema"]
+    assert set(schema["required"]) == _REPLY_KEYS
+    assert set(schema["properties"]) == _REPLY_KEYS
+    assert schema["additionalProperties"] is False
+    assert _SURROUNDINGS_RULE in messages[0]["content"]
+    assert _SURROUNDINGS_RULE in npc_gate._SYSTEM
+    sent = json.loads(messages[1]["content"])
+    assert sent["surroundings"][1:] == ["Tomás: raiva forte por Jogador"]

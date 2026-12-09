@@ -1350,3 +1350,54 @@ def test_nudity_does_not_jump_from_one_line_to_the_name_that_opens_the_next():
     # Dentro da mesma linha a regra continua valendo.
     assert npc_assets.nude_names(cards, "Marina está nua diante de Bruno, que segue vestido.") == ["Marina"]
     assert npc_assets.nude_names(cards, "Bruno fica vestido.\nMarina está nua.") == ["Marina"]
+
+
+def _feeling(kind: str, intensity: int, toward="player") -> dict:
+    from app import npc_feelings
+    return npc_feelings.normalize({"kind": kind, "intensity": intensity, "toward": toward}, 0)
+
+
+def test_scene_cast_carries_dominant_feeling_and_environment(client):
+    adv = make_adventure()
+    with db.session() as conn:
+        db.set_setting(conn, "image.enabled", json.dumps(False))
+        db.insert_card(conn, adv["id"], type="location", title="Cais das Gaivotas",
+                       triggers=["cais"], entry="Docas de pedra molhada.")
+        db.insert_card(conn, adv["id"], type="character", title="Tomás", entry="Estivador.",
+                       sheet=json.dumps({"feelings": [_feeling("ressentimento", 75)]}))
+        db.insert_card(conn, adv["id"], type="character", title="Nara", entry="Pescadora.",
+                       sheet=json.dumps({"feelings": [_feeling("gratidao", 90)]}))
+    add_action(adv["id"], 0, "start", "No Cais das Gaivotas, Tomás cruza os braços e Nara acena.")
+    resp = client.post(f"/api/adventures/{adv['id']}/scene", json={})
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    cast = {member["title"]: member for member in payload["cast"]}
+    assert cast["Tomás"]["feeling"]["label"] == "Ressentimento"
+    assert cast["Tomás"]["feeling"]["toward_name"] == "você"
+    assert cast["Tomás"]["feeling"]["level"] == "forte"
+    # Bonds padrão dão `resist`; gratidão forte vira ajuda.
+    assert cast["Tomás"]["stance"] == "resist"
+    assert cast["Nara"]["stance"] == "help"
+    env = payload["environment"]
+    assert "hour" in env
+    assert set(env) == {"clock", "hour", "weather", "weather_label", "place_kind", "covered", "crowd"}
+    assert (env["place_kind"], env["covered"]) == ("transporte", False)
+
+
+def test_scene_member_without_feelings_has_no_feeling(client):
+    adv = _seed()
+    with db.session() as conn:
+        db.set_setting(conn, "image.enabled", json.dumps(False))
+    payload = client.post(f"/api/adventures/{adv['id']}/scene", json={}).json()
+    assert payload["cast"][0]["feeling"] is None
+    assert payload["environment"]["hour"] == 21  # "at night" abre o relógio às 21h
+
+
+def test_cast_mood_falls_back_to_a_strong_feeling():
+    sheet = json.dumps({"feelings": [_feeling("medo", 80, toward=None)]})
+    assert scene._cast_moods([{"title": "Ada", "sheet": sheet}], "Ada waits.")["Ada"] == "fear"
+    weak = json.dumps({"feelings": [_feeling("medo", 30, toward=None)]})
+    assert scene._cast_moods([{"title": "Ada", "sheet": weak}], "Ada waits.")["Ada"] in ("", None)
+    # A prosa ainda vence o sentimento.
+    assert scene._cast_moods([{"title": "Ada", "sheet": sheet}],
+                             "Ada smiles, happy to see you.")["Ada"] == "happy"
