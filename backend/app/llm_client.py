@@ -252,6 +252,20 @@ def _is_nous_openai(cfg: dict) -> bool:
     return "nousresearch.com" in str(cfg.get("base_url") or "").lower()
 
 
+def _nous_fields(cfg: dict, role: str, payload: dict) -> None:
+    """Tags exigidas pela Nous e, fora da narração que pensa, raciocínio desligado.
+
+    O DeepSeek V4.x da Nous raciocina por conta própria em pedidos longos e
+    gasta o max_tokens inteiro no raciocínio, devolvendo content vazio
+    (medido em 9 dez 2026: 4.717 caracteres de raciocínio e nenhum de resposta).
+    """
+    if not _is_nous_openai(cfg):
+        return
+    payload["tags"] = list(_NOUS_DEFAULT_TAGS)
+    if not thinks(cfg, role):
+        payload["reasoning_effort"] = "none"
+
+
 _OPENAI_REASONING_RE = re.compile(r"^(?:o1|o3|o4|gpt-5)(?:$|[-_.])", re.IGNORECASE)
 
 
@@ -976,8 +990,7 @@ def build_chat_payload(cfg: dict, messages: list[dict], *, sampler: dict,
             cloud_stops = _cloud_stop_sequences(stop, limit=4)
             if cloud_stops:
                 payload["stop"] = cloud_stops
-        if _is_nous_openai(cfg):
-            payload["tags"] = list(_NOUS_DEFAULT_TAGS)
+        _nous_fields(cfg, role, payload)
         return payload
 
     payload = {
@@ -1358,8 +1371,7 @@ def chat_completion(cfg: dict, messages: list[dict], *, role: str = "assistant",
             cloud_stops = _cloud_stop_sequences(stop, limit=4)
             if cloud_stops:
                 payload["stop"] = cloud_stops
-        if _is_nous_openai(cfg):
-            payload["tags"] = list(_NOUS_DEFAULT_TAGS)
+        _nous_fields(cfg, role, payload)
         slot = None
     else:
         payload["stop"] = list(stop or [])

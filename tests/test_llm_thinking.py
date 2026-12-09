@@ -41,3 +41,38 @@ def test_stall_guard_counts_reasoning_as_progress():
     guard.progress()
     import time
     assert not guard._stalled(time.monotonic())
+
+
+NOUS = "https://inference-api.nousresearch.com/v1"
+
+
+def _nous_payload(disable: bool, role: str) -> dict:
+    cfg = {"base_url": NOUS, "disable_thinking": disable}
+    return llm_client.build_chat_payload(cfg, MESSAGES, sampler=SAMPLER, stop=[],
+                                         model="deepseek/deepseek-v4.1-flash-1017", role=role)
+
+
+def test_nous_turns_reasoning_off_unless_the_narration_thinks():
+    # Sem isso o DeepSeek da Nous raciocina até o limite e devolve content vazio.
+    assert _nous_payload(True, "assistant")["reasoning_effort"] == "none"
+    assert _nous_payload(True, "narrative")["reasoning_effort"] == "none"
+    assert _nous_payload(False, "assistant")["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in _nous_payload(False, "narrative")
+    assert _nous_payload(True, "assistant")["tags"] == ["user=aidungeon"]
+
+
+def test_nous_helper_call_sends_reasoning_off():
+    import httpx
+    seen = {}
+
+    def handler(request):
+        import json
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"title": "x"}'}}]})
+
+    cfg = {"base_url": NOUS, "api_key": "k", "model_alias": "deepseek/deepseek-v4.1-flash-1017"}
+    out = llm_client.chat_completion(cfg, MESSAGES, role="assistant",
+                                     transport=httpx.MockTransport(handler))
+    assert out == '{"title": "x"}'
+    assert seen["reasoning_effort"] == "none"
+    assert seen["tags"] == ["user=aidungeon"]
