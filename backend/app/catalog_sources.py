@@ -33,8 +33,8 @@ _SHELL = re.compile(
     r"entrar|criar (?:uma )?conta|cadastr\w*|descubra|discover (?:recipes|ideas|style|creators)|"
     r"explore|follow .+ on (?:instagram|facebook|pinterest)|the latest .+ from)\b", re.I)
 _STATS = re.compile(
-    r"\b[\d.,]+\s*(?:followers?|following|posts?|pins|seguidores?|seguindo|publica[çc][õo]es)\b[^\w]*",
-    re.I)
+    r"\b[\d.,]+\s*(?:milh[õo]es|milh[aã]o|millions?|mil|mi|[kmb])?\s*(?:de\s+)?"
+    r"(?:followers?|following|posts?|pins|seguidores?|seguindo|publica[çc][õo]es)\b[^\w]*", re.I)
 _BRAND = re.compile(
     r"\s*[|•·-]\s*(?:Instagram|Facebook|Pinterest|Threads|TikTok|LinkedIn|Tumblr|X|Twitter)"
     r"(?:\s+photos and videos)?\s*$", re.I)

@@ -165,3 +165,9 @@ def test_social_profile_pixels_are_never_downloaded(monkeypatch):
     monkeypatch.setattr(src, "_public_addresses", unexpected)
     transport = httpx.MockTransport(lambda request: pytest.fail("nenhuma requisição era esperada"))
     assert src.reference_photo("https://www.instagram.com/mara/", transport=transport) is None
+
+
+@pytest.mark.parametrize("count", ["61M Followers", "300K followers", "2,5 milhões de seguidores"])
+def test_abbreviated_social_counts_do_not_unlock_personal_references(count):
+    html = f'<meta property="og:description" content="{count}, See Instagram photos and videos from Lia (@lia)">'
+    assert src._profile_meta(html.encode(), "www.instagram.com") == ("", "")
