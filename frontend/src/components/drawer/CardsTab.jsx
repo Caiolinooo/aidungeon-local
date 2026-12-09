@@ -586,8 +586,8 @@ export default function CardsTab({ adventure }) {
                   </div>
 
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                    <span className="rounded-md bg-elevated border border-subtle px-1.5 py-0.5 text-[10px] uppercase font-semibold text-secondary">
-                      {c.type || 'other'}
+                    <span className="rounded-md bg-elevated border border-subtle px-1.5 py-0.5 text-[10px] font-semibold text-secondary">
+                      {TYPE_LABELS[c.type || 'other'] || c.type}
                     </span>
                     {sheet?.status && (
                       <span className={`rounded-md px-1.5 py-0.5 text-[10px] uppercase font-semibold ${STATUS_STYLE[sheet.status] || 'bg-elevated'}`}>

@@ -557,7 +557,7 @@ def _use_item(out: Resolution, actor: dict, pack: dict | None, intent: dict, rng
         shown = item or "isso"
         out.refusal = (
             f"Você não tem '{shown}' no inventário "
-            "(a aba Vida/Regras permite adicioná-lo)."
+            "(a aba Diário permite adicioná-lo)."
         )
         return
     consumable = _consumable(pack, row.get("name") or item)

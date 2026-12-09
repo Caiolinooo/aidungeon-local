@@ -103,7 +103,7 @@ def test_missing_item_is_refused():
     out = rules.resolve(sim, pack, _intent(kind="use_item", item="poção de cura"), key, [], 0, Script([]))
     assert out.refusal == (
         "Você não tem 'poção de cura' no inventário "
-        "(a aba Vida/Regras permite adicioná-lo)."
+        "(a aba Diário permite adicioná-lo)."
     )
 
 

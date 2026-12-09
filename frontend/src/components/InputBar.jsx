@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowUp, Dices, Globe, Mic, Square, X } from 'lucide-react'
 import { startLiveDictation } from '../liveDictation.js'
 import { api } from '../api.js'
 import { useToast } from './Toast.jsx'
@@ -270,24 +271,10 @@ export default function InputBar({
             ))}
           </div>
         )}
-        <div className="mb-2.5 flex w-full items-center gap-1 rounded-full border border-subtle bg-elevated p-1 sm:w-auto sm:self-start">
-          {normTabs.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              disabled={inputLocked}
-              title={t.placeholder || t.label}
-              className={`min-h-9 flex-1 whitespace-nowrap rounded-full px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] transition-all sm:flex-none ${
-                tab === t.id
-                  ? 'bg-accent-pri text-canvas shadow-sm'
-                  : 'text-muted hover:bg-surface hover:text-primary'
-              } disabled:opacity-50`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-        <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-end">
+        {/* Uma caixa só: texto em cima; modo e botões na linha de baixo. */}
+        <div className={`w-full rounded-2xl border bg-elevated transition-colors focus-within:border-accent-pri ${
+          webOn ? 'border-accent-pri/50' : 'border-subtle'
+        }`}>
           <textarea
             ref={areaRef}
             value={text}
@@ -306,73 +293,102 @@ export default function InputBar({
             placeholder={disabled ? 'A IA está escrevendo…' : active.placeholder}
             aria-label={active.label || 'Ação da história'}
             enterKeyHint="send"
-            className="max-h-60 min-w-0 w-full flex-1 resize-none rounded-2xl border border-subtle bg-elevated px-4 py-3 font-prose text-[15px] leading-relaxed text-primary outline-none placeholder:text-muted focus:border-accent-pri disabled:opacity-60"
+            className="block max-h-60 min-w-0 w-full resize-none rounded-t-2xl bg-transparent px-4 pb-1 pt-3 font-prose text-[15px] leading-relaxed text-primary outline-none placeholder:text-muted disabled:opacity-60"
           />
-          <div className="flex items-center gap-2 sm:contents">
-          {panelAvailable && (
+          <div className="flex min-w-0 items-center gap-1 px-1.5 pb-1.5">
+            <div
+              className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              role="tablist"
+              aria-label="Tipo de entrada"
+            >
+              {normTabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  onClick={() => setTab(t.id)}
+                  disabled={inputLocked}
+                  title={t.placeholder || t.label}
+                  className={`min-h-11 shrink-0 whitespace-nowrap rounded-full px-3 text-xs font-semibold transition-colors sm:min-h-9 ${
+                    tab === t.id
+                      ? 'bg-accent-pri/15 text-accent-pri'
+                      : 'text-muted hover:bg-surface hover:text-primary'
+                  } disabled:opacity-50`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {panelAvailable && (
+              <button
+                type="button"
+                onClick={onTogglePanel}
+                disabled={inputLocked}
+                title={panelOpen ? 'Esconder controles' : 'Mostrar controles (dados, atributos, inventário…)'}
+                aria-label="Alternar controles do jogo"
+                aria-pressed={panelOpen}
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9 ${
+                  panelOpen ? 'bg-accent-pri text-canvas hover:bg-accent-hov' : 'text-secondary hover:bg-surface hover:text-primary'
+                }`}
+              >
+                <Dices className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
             <button
-              onClick={onTogglePanel}
-              disabled={inputLocked}
-              title={panelOpen ? 'Esconder controles' : 'Mostrar controles (dados, atributos, inventário…)'}
-              aria-label="Alternar controles do jogo"
-              aria-pressed={panelOpen}
-              className={`h-11 w-11 shrink-0 rounded-full border font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                panelOpen
-                  ? 'border-accent-pri bg-accent-pri text-canvas hover:bg-accent-hov'
-                  : 'border-subtle bg-elevated text-secondary hover:text-primary'
+              type="button"
+              onClick={recording ? stopRecording : transcribing ? cancelTranscription : startRecording}
+              disabled={inputLocked && !transcribing}
+              title={
+                transcribing
+                  ? 'Cancelar transcrição'
+                  : recording
+                    ? 'Parar gravação'
+                    : 'Ditar (fala para texto)'
+              }
+              aria-label={
+                transcribing
+                  ? 'Cancelar transcrição'
+                  : recording
+                    ? 'Parar gravação'
+                    : 'Ditar a ação com o microfone'
+              }
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9 ${
+                recording || transcribing
+                  ? 'animate-pulse bg-danger-600 text-white hover:bg-danger-500'
+                  : 'text-secondary hover:bg-surface hover:text-primary'
               }`}
             >
-              🎲
+              {transcribing
+                ? <X className="h-4 w-4" aria-hidden="true" />
+                : recording
+                  ? <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  : <Mic className="h-4 w-4" aria-hidden="true" />}
             </button>
-          )}
-          <button
-            onClick={recording ? stopRecording : transcribing ? cancelTranscription : startRecording}
-            disabled={inputLocked && !transcribing}
-            title={
-              transcribing
-                ? 'Cancelar transcrição'
-                : recording
-                  ? 'Parar gravação'
-                  : 'Ditar (fala para texto)'
-            }
-            aria-label={
-              transcribing
-                ? 'Cancelar transcrição'
-                : recording
-                  ? 'Parar gravação'
-                  : 'Ditar a ação com o microfone'
-            }
-            className={`h-11 w-11 shrink-0 rounded-full border font-semibold text-primary transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              recording || transcribing
-                ? 'animate-pulse border-danger-500 bg-danger-600 text-white hover:bg-danger-500'
-                : 'border-subtle bg-elevated hover:bg-surface'
-            }`}
-          >
-            {transcribing ? '✕' : recording ? '⏹' : '🎙'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setWebOn((v) => !v)}
-            disabled={inputLocked}
-            title="Buscar na web para ancorar a cena (Wikipedia/DuckDuckGo)"
-            aria-label="Buscar na web"
-            aria-pressed={webOn}
-            className={`h-11 w-11 shrink-0 rounded-full border font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-              webOn
-                ? 'border-accent-pri bg-accent-pri text-canvas hover:bg-accent-hov'
-                : 'border-subtle bg-elevated text-secondary hover:text-primary'
-            }`}
-          >
-            🌐
-          </button>
-          <button
-            onClick={submit}
-            disabled={inputLocked || !text.trim()}
-            title={disabledTurn ? 'Aguarde a sua vez' : undefined}
-            className="h-11 flex-1 rounded-full bg-accent-pri px-5 text-sm font-semibold text-canvas shadow-sm hover:bg-accent-hov disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
-          >
-            Enviar
-          </button>
+            <button
+              type="button"
+              onClick={() => setWebOn((v) => !v)}
+              disabled={inputLocked}
+              title="Buscar na web para ancorar a cena (Wikipedia/DuckDuckGo)"
+              aria-label="Buscar na web"
+              aria-pressed={webOn}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9 ${
+                webOn ? 'bg-accent-pri/15 text-accent-pri' : 'text-secondary hover:bg-surface hover:text-primary'
+              }`}
+            >
+              <Globe className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={submit}
+              disabled={inputLocked || !text.trim()}
+              title={disabledTurn ? 'Aguarde a sua vez' : 'Enviar (Enter)'}
+              aria-label="Enviar"
+              className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-accent-pri px-3 text-sm font-semibold text-canvas shadow-sm transition hover:bg-accent-hov disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:px-4"
+            >
+              <ArrowUp className="h-4 w-4 sm:hidden" aria-hidden="true" />
+              <span className="hidden sm:inline">Enviar</span>
+            </button>
           </div>
         </div>
         {micHint && (

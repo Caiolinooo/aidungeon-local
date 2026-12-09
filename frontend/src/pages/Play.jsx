@@ -51,12 +51,17 @@ import {
   BookOpen,
   PanelRight,
   PanelRightClose,
-  Menu,
   Settings as SettingsIcon,
   Sliders,
   ChevronRight,
   X,
   MoreHorizontal,
+  Activity,
+  SlidersHorizontal,
+  Users,
+  Upload,
+  Puzzle,
+  Type,
 } from 'lucide-react'
 
 // Dock de retratos 2D, carregado sob demanda.
@@ -330,6 +335,19 @@ function turnPhaseLabel(phases) {
   return ''
 }
 
+// Item do menu ⋯ da partida.
+function MenuItem({ icon: Icon, children, onClick, to, disabled = false, className = '' }) {
+  const cls = `flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-secondary transition hover:bg-elevated hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 ${className}`
+  const body = (
+    <>
+      <Icon className="h-4 w-4 shrink-0 text-accent-pri" aria-hidden="true" />
+      <span className="min-w-0 truncate">{children}</span>
+    </>
+  )
+  if (to) return <Link to={to} role="menuitem" onClick={onClick} className={cls}>{body}</Link>
+  return <button type="button" role="menuitem" onClick={onClick} disabled={disabled} className={cls}>{body}</button>
+}
+
 const StoryFeedItem = memo(function StoryFeedItem({
   action, check, rules, beat, onEdit, disabled, isLatest, adventureId,
 }) {
@@ -377,6 +395,9 @@ export default function Play() {
   const [gen, setGen] = useState(null) // { kind: 'action'|'continue'|'retry', text }
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [prefsOpen, setPrefsOpen] = useState(false)
+  const [feedOpen, setFeedOpen] = useState(false)
+  const menuButtonRef = useRef(null)
   const [editing, setEditing] = useState(null)
   const [seeing, setSeeing] = useState(false)
   const [seeOpen, setSeeOpen] = useState(false)
@@ -388,9 +409,13 @@ export default function Play() {
   const [dockRefresh, setDockRefresh] = useState(0)
 
   // 2-Pane Desktop Layout & Inspector State
+  // Fechado de início (a história ocupa a tela); lembra a escolha neste navegador.
   const [isInspectorDocked, setIsInspectorDocked] = useState(() => {
-    return typeof window !== 'undefined' && window.innerWidth >= 1024
+    try { return localStorage.getItem('aidl_inspector_docked') === '1' } catch { return false }
   })
+  useEffect(() => {
+    try { localStorage.setItem('aidl_inspector_docked', isInspectorDocked ? '1' : '0') } catch { /* sem storage */ }
+  }, [isInspectorDocked])
   const [isWide, setIsWide] = useState(() => {
     return typeof window !== 'undefined' && window.innerWidth >= 1024
   })
@@ -1630,18 +1655,6 @@ export default function Play() {
   const fontSizeValue = readerPrefs?.fontSize || 19
   const storyFontSize = `calc(${fontSizeValue}px * var(--ui-scale, 1))`
 
-  const shareButton = canShare ? (
-    <button
-      type="button"
-      onClick={() => setShareOpen(true)}
-      aria-label="Compartilhar aventura"
-      title="Compartilhar aventura"
-      className="hidden h-10 w-10 items-center justify-center rounded-full border border-subtle bg-surface text-sm text-secondary hover:bg-elevated hover:text-primary transition sm:flex"
-    >
-      👥
-    </button>
-  ) : null
-
   const packOn = !!(adventure?.sim_state?.pack)
   const controlsContent = uiProfile ? (
     <GamePanel
@@ -1663,52 +1676,22 @@ export default function Play() {
     <div className="play-shell flex h-full w-full min-w-0 max-w-full overflow-hidden bg-canvas text-primary">
       {/* LEFT COLUMN: Main Story Pane */}
       <div className="relative flex h-full min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden">
-        {/* Header + Action Bar */}
-        <header className="relative z-30 flex min-w-0 shrink-0 flex-col gap-2 border-b border-subtle/70 bg-canvas/95 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-          <div className="flex min-w-0 items-center gap-2">
-            {/* Mobile Drawer Button */}
-            <button
-              onClick={() => setDrawerOpen(true)}
-              className="lg:hidden min-h-11 min-w-11 flex items-center justify-center rounded-xl p-2 text-secondary hover:bg-elevated hover:text-primary transition"
-              aria-label="Abrir o inspetor"
-              title="Fichas, NPCs, memória, controles"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
+        {/* Topo: só o essencial do turno; o resto fica no menu ⋯ */}
+        <header className="relative z-30 flex min-w-0 shrink-0 items-center gap-2 border-b border-subtle/70 bg-canvas/95 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur">
+          <Link
+            to="/"
+            title="Voltar ao início"
+            aria-label="Voltar ao início"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-secondary hover:bg-elevated hover:text-primary transition"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </Link>
 
-            <Link
-              to="/"
-              title="Voltar ao início"
-              aria-label="Voltar ao início"
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-full border border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated transition"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </Link>
+          <h1 className="display-serif min-w-0 flex-1 truncate text-sm font-semibold tracking-tight text-primary sm:text-base">
+            {adventure.title}
+          </h1>
 
-            <div className="min-w-0 flex-1 pl-1">
-              <h1 className="display-serif truncate text-sm font-semibold tracking-tight text-primary sm:text-base">
-                {adventure.title}
-              </h1>
-            </div>
-
-            <button
-              type="button"
-              onClick={openCharacter}
-              aria-label="Personagem"
-              title="Seu personagem"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-base text-secondary hover:text-primary hover:bg-elevated transition"
-            >
-              🧙
-            </button>
-          </div>
-
-          {/* Action Toolbar */}
-          <div className="relative flex w-full min-w-0 max-w-full flex-wrap items-center justify-end gap-1 sm:w-auto sm:gap-1.5">
-            <GenerationPreferences
-              adventure={adventure}
-              onSaved={(uiState) => setAdventure((current) => ({ ...current, ui_state: uiState }))}
-            />
-            <LiveFeed adventureId={id} />
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <AdventureJobs
               adventureId={id}
               onJobsChange={handleJobsChange}
@@ -1717,54 +1700,81 @@ export default function Play() {
             />
 
             {generating ? (
-              <>
-                {shareButton}
-                <button
-                  onClick={stop}
-                  className="flex h-9 items-center gap-1.5 rounded-full bg-danger-800 px-3 text-xs font-semibold text-white shadow transition hover:bg-danger-700 sm:h-10 sm:px-4"
-                  title="Parar a geração"
-                >
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                  <span>Parar</span>
-                </button>
-              </>
+              <button
+                onClick={stop}
+                className="flex h-10 items-center gap-1.5 rounded-full bg-danger-800 px-4 text-xs font-semibold text-white shadow transition hover:bg-danger-700"
+                title="Parar a geração"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>Parar</span>
+              </button>
             ) : (
               <>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={doRetry}
-                    disabled={!canRetry}
-                    aria-label="Tentar a última resposta de novo"
-                    title={needsCharacter ? 'Crie seu personagem para jogar' : (turnBlocked ? 'Aguarde a sua vez' : (canRetry ? 'Gerar de novo a última resposta' : 'Disponível depois de uma resposta da IA'))}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary transition hover:bg-elevated hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:w-10"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                  </button>
-
-                  <button
-                    onClick={doUndo}
-                    disabled={!canUndo}
-                    aria-label="Desfazer o último turno"
-                    title="Desfaz a última ação sua e a resposta da IA"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary transition hover:bg-elevated hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:w-10"
-                  >
-                    <Undo2 className="w-4 h-4" />
-                  </button>
-
-                  <button
-                    onClick={doContinue}
-                    disabled={generating || turnBlocked || needsCharacter}
-                    aria-label="Continuar a narração"
-                    title={needsCharacter ? 'Crie seu personagem para jogar' : (turnBlocked ? 'Aguarde a sua vez' : 'A IA escreve o próximo parágrafo')}
-                    className="flex h-9 items-center gap-1.5 rounded-full bg-accent-pri px-3 text-xs font-semibold text-canvas shadow transition hover:bg-accent-hov disabled:opacity-40 sm:h-10 sm:px-4"
-                  >
-                    <PlayIcon className="w-3.5 h-3.5 fill-current" />
-                    <span className="hidden sm:inline">Continuar</span>
-                  </button>
-                </div>
-
                 <button
+                  onClick={doUndo}
+                  disabled={!canUndo}
+                  aria-label="Desfazer o último turno"
+                  title="Desfaz a última ação sua e a resposta da IA"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-secondary transition hover:bg-elevated hover:text-primary disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  <Undo2 className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={doRetry}
+                  disabled={!canRetry}
+                  aria-label="Gerar de novo a última resposta"
+                  title={needsCharacter ? 'Crie seu personagem para jogar' : (turnBlocked ? 'Aguarde a sua vez' : (canRetry ? 'Gerar de novo a última resposta' : 'Disponível depois de uma resposta da IA'))}
+                  className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full text-secondary transition hover:bg-elevated hover:text-primary disabled:cursor-not-allowed disabled:opacity-30 sm:flex"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={doContinue}
+                  disabled={generating || turnBlocked || needsCharacter}
+                  aria-label="Continuar a narração"
+                  title={needsCharacter ? 'Crie seu personagem para jogar' : (turnBlocked ? 'Aguarde a sua vez' : 'A IA escreve o próximo parágrafo')}
+                  className="flex h-10 items-center gap-1.5 rounded-full bg-accent-pri px-3 text-xs font-semibold text-canvas shadow transition hover:bg-accent-hov disabled:opacity-40 sm:px-4"
+                >
+                  <PlayIcon className="w-3.5 h-3.5 fill-current" />
+                  <span className="hidden sm:inline">Continuar</span>
+                </button>
+              </>
+            )}
+
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={() => setMobileMenuOpen((open) => !open)}
+              aria-label="Mais ações"
+              aria-haspopup="menu"
+              aria-expanded={mobileMenuOpen}
+              title="Mais ações"
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:bg-elevated hover:text-primary ${
+                mobileMenuOpen ? 'bg-elevated text-primary' : 'text-secondary'
+              }`}
+            >
+              <MoreHorizontal className="h-5 w-5" />
+            </button>
+          </div>
+
+          {mobileMenuOpen && (
+            <>
+              <button
+                type="button"
+                aria-label="Fechar o menu"
+                className="fixed inset-0 z-40 cursor-default"
+                onClick={() => setMobileMenuOpen(false)}
+              />
+              <div
+                role="menu"
+                aria-label="Mais ações"
+                className="absolute right-3 top-full z-50 mt-1 max-h-[calc(100dvh-5rem)] w-64 overflow-y-auto rounded-xl border border-subtle bg-surface p-1 shadow-2xl"
+              >
+                <MenuItem
+                  icon={seeing ? LoaderCircle : ImageIcon}
+                  disabled={seeing || generating}
                   onClick={() => {
+                    setMobileMenuOpen(false)
                     if (!canSee) {
                       toast(seeing
                         ? 'A imagem ainda está sendo pintada.'
@@ -1773,171 +1783,84 @@ export default function Play() {
                     }
                     setSeeOpen(true)
                   }}
-                  disabled={seeing || generating}
-                  aria-label={seeing ? 'Gerando a imagem da cena' : 'Gerar imagem da cena'}
-                  title={canSee ? 'Gerar uma imagem da cena atual' : 'Disponível depois que a IA escreve uma resposta'}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary transition hover:bg-elevated hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:w-10"
                 >
-                  {seeing
-                    ? <LoaderCircle className="w-4 h-4 animate-spin text-accent-pri" />
-                    : <ImageIcon className="w-4 h-4 text-accent-pri" />}
-                </button>
-
-                <div className="hidden items-center gap-1 sm:flex">
-                  {shareButton}
-
-                  {canShare && (
-                    <>
-                      <button onClick={() => setPublishOpen(true)} className="h-10 rounded-full border border-subtle bg-surface px-3 text-xs font-medium text-secondary hover:bg-elevated">Publicar</button>
-                      <button onClick={() => setModsOpen(true)} className="h-10 rounded-full border border-subtle bg-surface px-3 text-xs font-medium text-secondary hover:bg-elevated">Mods</button>
-                    </>
-                  )}
-
-                {/* Reader Typography Controls Popover */}
-                <button
-                  type="button"
-                  onClick={() => setShowReaderModal(true)}
-                  title="Tipografia e tema da leitura"
-                  aria-label="Tipografia e tema da leitura"
-                  className="flex min-h-11 min-w-11 items-center justify-center rounded-full border border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated transition"
-                >
-                  <BookOpen className="w-4 h-4 text-accent-pri" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMapOpen(true)}
-                  title="Mapa, locais e journal do mundo"
-                  aria-label="Mapa, locais e journal do mundo"
-                  className="flex min-h-11 min-w-11 items-center justify-center rounded-full border border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated transition"
-                >
-                  <span className="text-xs font-semibold">Mapa</span>
-                </button>
-                <Link to={`/adventures/${id}/novel`} title="Abrir Visual Novel e replay"
-                  className="flex h-10 items-center rounded-full border border-subtle bg-surface px-3 text-xs font-medium text-secondary hover:bg-elevated">Novel</Link>
-
-
-                {/* Global Settings Link */}
-                <Link
-                  to="/settings"
-                  title="Configurações (modelo, imagem, voz, memória)"
-                  aria-label="Configurações (modelo, imagem, voz, memória)"
-                  className="flex min-h-11 min-w-11 items-center justify-center rounded-full border border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated transition"
-                >
-                  <SettingsIcon className="w-4 h-4 text-secondary" />
-                </Link>
-
-                {/* Desktop Inspector Sidebar Toggle */}
-                <button
-                  onClick={() => setIsInspectorDocked(!isInspectorDocked)}
-                  title={isInspectorDocked ? 'Esconder o inspetor' : 'Mostrar o inspetor ao lado'}
-                  className="hidden lg:flex min-h-11 items-center justify-center rounded-xl border border-subtle bg-surface p-2 text-secondary hover:text-primary hover:bg-elevated transition"
-                >
-                  {isInspectorDocked ? (
-                    <PanelRightClose className="w-4 h-4 text-accent-pri" />
-                  ) : (
-                    <PanelRight className="w-4 h-4 text-secondary" />
-                  )}
-                </button>
-                </div>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((open) => !open)}
-              aria-label="Mais ações"
-              aria-haspopup="menu"
-              aria-expanded={mobileMenuOpen}
-              title="Mais ações"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface text-secondary transition hover:bg-elevated hover:text-primary sm:hidden"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
-
-            {mobileMenuOpen && (
-              <>
-                <button
-                  type="button"
-                  aria-label="Fechar menu de ações"
-                  className="fixed inset-0 z-40 cursor-default"
-                  onClick={() => setMobileMenuOpen(false)}
-                />
-                <div
-                  role="menu"
-                  className="absolute right-0 top-full z-50 mt-1 w-56 overflow-hidden rounded-xl border border-subtle bg-surface p-1 shadow-2xl sm:hidden"
-                >
-                  {canShare && (
-                    <>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => { setMobileMenuOpen(false); setShareOpen(true) }}
-                        className="flex min-h-10 w-full items-center rounded-lg px-3 py-2 text-left text-sm text-secondary hover:bg-elevated hover:text-primary"
-                      >
-                        Compartilhar
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => { setMobileMenuOpen(false); setPublishOpen(true) }}
-                        className="flex min-h-10 w-full items-center rounded-lg px-3 py-2 text-left text-sm text-secondary hover:bg-elevated hover:text-primary"
-                      >
-                        Publicar
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => { setMobileMenuOpen(false); setModsOpen(true) }}
-                        className="flex min-h-10 w-full items-center rounded-lg px-3 py-2 text-left text-sm text-secondary hover:bg-elevated hover:text-primary"
-                      >
-                        Mods
-                      </button>
-                      <div className="my-1 h-px bg-subtle" />
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => { setMobileMenuOpen(false); setShowReaderModal(true) }}
-                    className="flex min-h-10 w-full items-center rounded-lg px-3 py-2 text-left text-sm text-secondary hover:bg-elevated hover:text-primary"
+                  {seeing ? 'Pintando a cena…' : 'Pintar a cena'}
+                </MenuItem>
+                {!generating && (
+                  <MenuItem
+                    icon={RotateCcw}
+                    className="sm:hidden"
+                    disabled={!canRetry}
+                    onClick={() => { setMobileMenuOpen(false); doRetry() }}
                   >
-                    Tipografia e tema
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => { setMobileMenuOpen(false); setMapOpen(true) }}
-                    className="flex min-h-10 w-full items-center rounded-lg px-3 py-2 text-left text-sm text-secondary hover:bg-elevated hover:text-primary"
-                  >
-                    Mapa e journal
-                  </button>
-                  <Link
-                    to={`/adventures/${id}/novel`}
-                    role="menuitem"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="flex min-h-10 w-full items-center rounded-lg px-3 py-2 text-left text-sm text-secondary hover:bg-elevated hover:text-primary"
-                  >
-                    Visual Novel
-                  </Link>
-                  <Link
-                    to="/settings"
-                    role="menuitem"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="flex min-h-10 w-full items-center rounded-lg px-3 py-2 text-left text-sm text-secondary hover:bg-elevated hover:text-primary"
-                  >
-                    Configurações
-                  </Link>
-                </div>
-              </>
-            )}
-          </div>
+                    Gerar de novo a última resposta
+                  </MenuItem>
+                )}
+                <MenuItem
+                  icon={isWide && isInspectorDocked ? PanelRightClose : PanelRight}
+                  onClick={() => {
+                    setMobileMenuOpen(false)
+                    if (isWide) setIsInspectorDocked((docked) => !docked)
+                    else setDrawerOpen(true)
+                  }}
+                >
+                  {isWide && isInspectorDocked ? 'Fechar o painel lateral' : 'Fichas, NPCs e memória'}
+                </MenuItem>
+                <MenuItem icon={SlidersHorizontal} onClick={() => { setMobileMenuOpen(false); setPrefsOpen(true) }}>
+                  Preferências desta aventura
+                </MenuItem>
+                <MenuItem icon={Activity} onClick={() => { setMobileMenuOpen(false); setFeedOpen(true) }}>
+                  Atividade do mundo
+                </MenuItem>
+                {canShare && (
+                  <>
+                    <div className="my-1 h-px bg-subtle" />
+                    <MenuItem icon={Users} onClick={() => { setMobileMenuOpen(false); setShareOpen(true) }}>
+                      Compartilhar
+                    </MenuItem>
+                    <MenuItem icon={Upload} onClick={() => { setMobileMenuOpen(false); setPublishOpen(true) }}>
+                      Publicar
+                    </MenuItem>
+                    <MenuItem icon={Puzzle} onClick={() => { setMobileMenuOpen(false); setModsOpen(true) }}>
+                      Mods
+                    </MenuItem>
+                  </>
+                )}
+                <div className="my-1 h-px bg-subtle" />
+                <MenuItem icon={Type} onClick={() => { setMobileMenuOpen(false); setShowReaderModal(true) }}>
+                  Tipografia e tema
+                </MenuItem>
+                <MenuItem icon={BookOpen} to={`/adventures/${id}/novel`} onClick={() => setMobileMenuOpen(false)}>
+                  Visual Novel
+                </MenuItem>
+                <MenuItem icon={SettingsIcon} to="/settings" onClick={() => setMobileMenuOpen(false)}>
+                  Configurações
+                </MenuItem>
+              </div>
+            </>
+          )}
+
+          <GenerationPreferences
+            adventure={adventure}
+            onSaved={(uiState) => setAdventure((current) => ({ ...current, ui_state: uiState }))}
+            open={prefsOpen}
+            onOpenChange={setPrefsOpen}
+            anchorRef={menuButtonRef}
+            hideTrigger
+          />
+          <LiveFeed
+            adventureId={id}
+            open={feedOpen}
+            onOpenChange={setFeedOpen}
+            anchorRef={menuButtonRef}
+            hideTrigger
+          />
         </header>
 
         <MiniHud
           profile={uiProfile}
           state={uiState}
           playerCard={playerCard}
-          location={sceneInfo?.location}
           hud={simHud}
           onOpenCharacter={openCharacter}
           onOpenJournal={openJournal}

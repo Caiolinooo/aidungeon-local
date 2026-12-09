@@ -1,5 +1,5 @@
 import {
-  Activity, Bandage, BookOpen, Coins, Heart, Hourglass, Map as MapIcon, MapPin, ScrollText,
+  Activity, Bandage, Coins, Heart, Map as MapIcon, ScrollText,
   Sparkles, Swords, UserRound,
 } from 'lucide-react'
 import { presentHud } from './turnResultView.js'
@@ -100,14 +100,12 @@ export default function MiniHud({
   profile,
   state,
   playerCard,
-  location,
   hud: rawHud,
   onOpenCharacter,
   onOpenJournal,
   onOpenMap,
 }) {
   const engine = presentHud(rawHud)
-  const place = location || engine?.here || ''
   const sheet = parseSheet(playerCard?.sheet)
   const body = sheet.body_state && typeof sheet.body_state === 'object'
     ? sheet.body_state
@@ -118,11 +116,10 @@ export default function MiniHud({
   const stats = statsFrom(profile, state, sheet)
     .filter((stat) => !engineDuplicate(engine, stat.name))
   const hud = Array.isArray(state?._hud) ? state._hud : []
-  const title = playerCard?.title || ''
 
   const hasShortcuts = Boolean(onOpenCharacter || onOpenJournal || onOpenMap)
   const hasAnything = stats.length > 0 || pain > 0 || conditions.length > 0
-    || hud.length > 0 || Boolean(place) || Boolean(title)
+    || hud.length > 0
     || Boolean(engine) || hasShortcuts
   if (!hasAnything) return null
 
@@ -203,35 +200,6 @@ export default function MiniHud({
           </button>
         )}
 
-        {engine?.turn != null && (
-          <span title={`Turno ${engine.turn}`} className={`${CHIP} ${TONE.neutral}`}>
-            <Hourglass className="h-3 w-3 opacity-70" />
-            <span className="font-semibold tabular-nums">T{engine.turn}</span>
-          </span>
-        )}
-
-        {place && (
-          <span
-            title={engine?.region ? `${place} · ${engine.region}` : place}
-            className={`${CHIP} max-w-[14rem] font-semibold ${TONE.info}`}
-          >
-            <MapPin className="h-3 w-3 shrink-0" />
-            <span className="truncate">{place}</span>
-          </span>
-        )}
-
-        {title && (
-          <button
-            type="button"
-            onClick={onOpenCharacter}
-            title="Abrir a ficha do personagem"
-            className="inline-flex min-h-11 sm:min-h-7 shrink-0 items-center gap-1 rounded-full border border-subtle bg-elevated/80 px-2.5 text-[11px] font-semibold text-primary hover:border-accent-pri/60 transition"
-          >
-            <UserRound className="h-3 w-3 text-accent-pri" />
-            <span className="max-w-[10rem] truncate">{title}</span>
-          </button>
-        )}
-
         {stats.map((stat) => {
           const max = Number(stat.max)
           const value = Number(stat.value)
@@ -286,7 +254,7 @@ export default function MiniHud({
       {hasShortcuts && (
         <div className="flex shrink-0 items-center gap-1 border-l border-subtle/60 pl-1.5">
           <Shortcut icon={UserRound} label="Personagem" title="Personagem: ficha, atributos e inventário" onClick={onOpenCharacter} />
-          <Shortcut icon={BookOpen} label="Diário" title="Diário: missões e regras" onClick={onOpenJournal} />
+          <Shortcut icon={ScrollText} label="Diário" title="Diário: missões e regras" onClick={onOpenJournal} />
           <Shortcut icon={MapIcon} label="Mapa" title="Mapa e locais do mundo" onClick={onOpenMap} />
         </div>
       )}

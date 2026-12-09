@@ -18,22 +18,24 @@ import {
   X,
   ChevronRight,
   ShieldCheck,
-  Dices,
+  ScrollText,
+  MoreHorizontal,
 } from 'lucide-react'
 
 // Retratos 2D, carregados sob demanda.
 const AvatarsTab = lazy(() => import('./drawer/AvatarsTab.jsx'))
 
+// As cinco primeiras ficam sempre à vista; as `extra` aparecem em "Mais".
 export const INSPECTOR_TABS = [
   { id: 'cards', label: 'Fichas', icon: BookOpen },
   { id: 'npcs', label: 'NPCs', icon: Users },
+  { id: 'sim', label: 'Diário', icon: ScrollText },
   { id: 'memory', label: 'Memória', icon: Brain },
   { id: 'controls', label: 'Controles', icon: Sliders },
-  { id: 'avatars', label: 'Avatares', icon: Sparkles },
-  { id: 'consistency', label: 'Checagem', icon: ShieldCheck },
-  { id: 'config', label: 'Configurações', icon: Settings },
-  { id: 'details', label: 'Detalhes', icon: Info },
-  { id: 'sim', label: 'Vida/Regras', icon: Dices },
+  { id: 'avatars', label: 'Avatares', icon: Sparkles, extra: true },
+  { id: 'consistency', label: 'Checagem', icon: ShieldCheck, extra: true },
+  { id: 'details', label: 'Detalhes', icon: Info, extra: true },
+  { id: 'config', label: 'Configurações', icon: Settings, extra: true },
 ]
 
 export function InspectorPane({
@@ -47,6 +49,7 @@ export function InspectorPane({
   controlsComponent = null,
   simVersion = 0,
 }) {
+  const [showExtra, setShowExtra] = useState(false)
   return (
     <aside
       className={`flex h-full min-w-0 max-w-full flex-col bg-surface border-subtle ${
@@ -57,25 +60,37 @@ export function InspectorPane({
     >
       {/* Inspector Header with Tab Navigation */}
       <div className="flex items-start justify-between gap-1 border-b border-subtle bg-surface/90 px-2 py-1.5 pt-[max(0.5rem,env(safe-area-inset-top))] sm:gap-1.5 sm:px-3 sm:py-2">
-        <div className="grid min-w-0 flex-1 grid-cols-3 gap-1">
-          {INSPECTOR_TABS.map((t) => {
+        <div className="flex min-w-0 flex-1 flex-wrap gap-1" role="tablist" aria-label="Painel da aventura">
+          {INSPECTOR_TABS.filter((t) => !t.extra || showExtra || t.id === tab).map((t) => {
             const Icon = t.icon
             const active = tab === t.id
             return (
               <button
                 key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => setTab(t.id)}
-                className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-1 text-[10px] font-medium leading-tight transition sm:min-h-14 sm:gap-1 sm:py-1.5 ${
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition ${
                   active
-                    ? 'border-accent-pri bg-accent-pri/15 text-accent-pri'
-                    : 'border-subtle bg-elevated/40 text-secondary hover:bg-elevated hover:text-primary'
+                    ? 'bg-accent-pri/15 text-accent-pri'
+                    : 'text-secondary hover:bg-elevated hover:text-primary'
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{t.label}</span>
               </button>
             )
           })}
+          <button
+            type="button"
+            onClick={() => setShowExtra((v) => !v)}
+            aria-expanded={showExtra}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary"
+          >
+            <MoreHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{showExtra ? 'Menos' : 'Mais'}</span>
+          </button>
         </div>
 
         {onClose && (

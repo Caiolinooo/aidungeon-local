@@ -20,10 +20,21 @@ function popoverStyle(trigger) {
   return { top, right }
 }
 
-export default function GenerationPreferences({ adventure, onSaved }) {
+export default function GenerationPreferences({
+  adventure, onSaved, open: openProp, onOpenChange, anchorRef, hideTrigger = false,
+}) {
   const toast = useToast()
   const triggerRef = useRef(null)
-  const [open, setOpen] = useState(false)
+  // Aberto por fora (menu ⋯ da partida) ou pelo próprio botão.
+  const [openState, setOpenState] = useState(false)
+  const controlled = openProp !== undefined
+  const open = controlled ? Boolean(openProp) : openState
+  const setOpen = (next) => {
+    const value = typeof next === 'function' ? next(open) : next
+    if (!controlled) setOpenState(value)
+    onOpenChange?.(value)
+  }
+  const anchorEl = () => anchorRef?.current || triggerRef.current
   const [anchor, setAnchor] = useState(null)
   const [saving, setSaving] = useState(false)
   const stored = adventure?.ui_state?._generation || {}
@@ -32,7 +43,7 @@ export default function GenerationPreferences({ adventure, onSaved }) {
   useEffect(() => {
     if (!open) return undefined
     const place = () => {
-      if (triggerRef.current) setAnchor(popoverStyle(triggerRef.current))
+      if (anchorEl()) setAnchor(popoverStyle(anchorEl()))
     }
     place()
     const onKey = (event) => {
@@ -49,7 +60,7 @@ export default function GenerationPreferences({ adventure, onSaved }) {
   }, [open])
 
   const toggle = () => {
-    if (triggerRef.current) setAnchor(popoverStyle(triggerRef.current))
+    if (anchorEl()) setAnchor(popoverStyle(anchorEl()))
     setOpen((current) => !current)
   }
 
@@ -69,17 +80,19 @@ export default function GenerationPreferences({ adventure, onSaved }) {
 
   return (
     <div className="relative shrink-0">
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={toggle}
-        aria-label="Preferências desta aventura"
-        aria-expanded={open}
-        title="Resposta, voz e imagem desta aventura"
-        className="flex h-9 w-9 items-center justify-center rounded-full border border-subtle bg-surface text-secondary transition hover:bg-elevated hover:text-primary sm:h-10 sm:w-10"
-      >
-        <SlidersHorizontal className="h-4 w-4 text-accent-pri" />
-      </button>
+      {!hideTrigger && (
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={toggle}
+          aria-label="Preferências desta aventura"
+          aria-expanded={open}
+          title="Resposta, voz e imagem desta aventura"
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-subtle bg-surface text-secondary transition hover:bg-elevated hover:text-primary sm:h-10 sm:w-10"
+        >
+          <SlidersHorizontal className="h-4 w-4 text-accent-pri" />
+        </button>
+      )}
       {open && anchor && createPortal(
         <div className="fixed inset-0 z-50">
           <button
