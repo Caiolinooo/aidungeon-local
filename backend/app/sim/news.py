@@ -8,7 +8,6 @@ no mesmo lugar.
 
 from __future__ import annotations
 
-import heapq
 import random
 
 EVENT_KINDS = (
@@ -223,29 +222,35 @@ def spread(life: dict, groups: dict[str, list[str]], rng) -> int:
     events = sorted(_events(life), key=_rank)
     if not events:
         return 0
-    fresh_enough = {index for index, event in enumerate(events) if now - _when(event) <= SPREAD_MAX_AGE}
-    live: dict[str, set[int]] = {}
+    # Um bit por evento, na ordem do ranking. O bit menos significativo é a
+    # notícia prioritária. Evita criar e ordenar um conjunto para cada par.
+    live: dict[str, int] = {}
     for index, event in enumerate(events):
         event["known_by"] = _cap(event)
-        if index not in fresh_enough:
+        if now - _when(event) > SPREAD_MAX_AGE:
             continue
+        bit = 1 << index
         for cid in event["known_by"]:
-            live.setdefault(cid, set()).add(index)
-    snap = {cid: frozenset(indexes) for cid, indexes in live.items()}
+            live[cid] = live.get(cid, 0) | bit
+    snap = live.copy()
     passed = 0
     for members in (groups or {}).values():
         people = _ids(members)
         for i, first in enumerate(people):
             for second in people[i + 1 :]:
                 for teller, listener in ((first, second), (second, first)):
-                    fresh = snap.get(teller, frozenset()) - live.get(listener, set())
-                    for index in heapq.nsmallest(SPREAD_PER_PAIR, fresh):
-                        event = events[index]
+                    fresh = snap.get(teller, 0) & ~live.get(listener, 0)
+                    for _ in range(SPREAD_PER_PAIR):
+                        if not fresh:
+                            break
+                        bit = fresh & -fresh
+                        fresh ^= bit
+                        event = events[bit.bit_length() - 1]
                         if rng.random() < SPREAD_CHANCE * _int(event.get("importance"), 1):
                             event["known_by"].append(listener)
                             if len(event["known_by"]) > MAX_KNOWN_BY:
                                 event["known_by"] = _cap(event)
-                            live.setdefault(listener, set()).add(index)
+                            live[listener] = live.get(listener, 0) | bit
                             passed += 1
     return passed
 
