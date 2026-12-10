@@ -1,4 +1,6 @@
-/* Palco da aventura: a prosa fica no centro; retrato e mídia não cortam o quadro. */
+/* Palco da aventura: a prosa fica no centro; retrato e mídia não cortam o quadro.
+   No estilo Voyage a cena é grande e perto: a pintura ocupa até 40vh e as
+   laterais que sobram são a própria pintura desfocada, não barras pretas. */
 
 .play-shell {
   min-width: 0;
@@ -13,8 +15,9 @@
   max-width: 100%;
 }
 
+/* O cartão tem a proporção do retrato (2:3): cover não corta a cabeça. */
 .play-portrait-rail img {
-  object-fit: contain;
+  object-fit: cover;
   object-position: center top;
   transform: none;
 }
@@ -25,20 +28,34 @@
   width: 100%;
   max-width: 100%;
   height: auto;
-  max-height: min(34vh, 18rem);
+  max-height: min(40vh, 26rem);
   object-fit: contain;
   object-position: center center;
+}
+
+.play-media {
   background: #000;
 }
 
-/* Palco: no celular o cenário cede espaço ao teclado. Desktop segue 34vh. */
+/* Laterais da cena: a mesma pintura, desfocada e escura, atrás da nítida. */
+.play-scene-fill {
+  position: absolute;
+  inset: -2rem;
+  width: calc(100% + 4rem);
+  height: calc(100% + 4rem);
+  object-fit: cover;
+  filter: blur(28px) brightness(0.45) saturate(1.2);
+  pointer-events: none;
+}
+
+/* Palco: no celular o cenário cede espaço ao teclado. */
 @media (max-width: 767px) {
   .play-scene {
-    max-height: 22svh;
+    max-height: 28svh;
   }
 
   .play-scene-media {
-    max-height: min(22svh, 100%);
+    max-height: min(28svh, 100%);
   }
 }
 
@@ -67,5 +84,51 @@
 @media (max-width: 639px) {
   .play-portrait-rail {
     max-width: 100%;
+  }
+
+  /* Teclado aberto: a fileira de retratos sai para o texto caber. */
+  html.kb-open .play-portrait-rail {
+    display: none;
+  }
+}
+
+/* Com pintura na tela, os cartões ficam sobre a faixa escura de baixo da
+   cena, como no visual novel do Voyage: o texto ganha a altura da fileira.
+   Em tela larga eles vão para a margem desfocada à esquerda da pintura (ela
+   tem no máximo 26rem de altura, então metade da largura cabe em 23rem). */
+.play-stage:has(.play-scene-media) > .play-portrait-rail {
+  position: absolute;
+  left: 0.75rem;
+  bottom: 0.5rem;
+  width: auto;
+  max-width: calc(100% - 1.5rem);
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.play-stage:has(.play-scene-media) > .play-portrait-rail > div {
+  max-width: none;
+  margin: 0;
+  align-items: flex-end;
+}
+
+.play-stage:has(.play-scene-media) > .play-portrait-rail span {
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.85);
+}
+
+@media (min-width: 1280px) {
+  .play-stage:has(.play-scene-media) > .play-portrait-rail {
+    left: 1rem;
+    bottom: 0.75rem;
+    max-width: calc(50% - 24rem);
+    max-height: calc(100% - 1.5rem);
+    overflow: hidden;
+  }
+
+  .play-stage:has(.play-scene-media) > .play-portrait-rail > div > div {
+    flex-wrap: wrap;
+    align-items: flex-end;
+    overflow: visible;
   }
 }

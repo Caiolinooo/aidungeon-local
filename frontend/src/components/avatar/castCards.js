@@ -1,0 +1,24 @@
+// Cartões de quem está na cena (estilo Voyage): barra de vida quando o motor
+// sabe a vida. O jogador vem de hud.actor; grupo e inimigos, pelo nome.
+
+function headName(name) {
+  return String(name || '').split(',')[0].trim().toLowerCase()
+}
+
+function vitals(row, tone) {
+  if (!row || typeof row !== 'object') return null
+  const hp = Number(row.hp)
+  const max = Number(row.hp_max)
+  if (!Number.isFinite(hp) || !Number.isFinite(max) || max <= 0) return null
+  const pct = Math.max(0, Math.min(1, hp / max))
+  return { hp, max, pct, tone: tone === 'foe' ? 'foe' : pct <= 0.25 ? 'low' : 'good' }
+}
+
+export function cardVitals(card, hud, playerCardId = '') {
+  if (!card || !hud || typeof hud !== 'object') return null
+  if (playerCardId && card.id === playerCardId) return vitals(hud.actor, 'self')
+  const wanted = headName(card.title)
+  if (!wanted) return null
+  const named = (rows) => (Array.isArray(rows) ? rows : []).find((row) => headName(row?.name) === wanted)
+  return vitals(named(hud.party), 'party') || vitals(named(hud.foes), 'foe')
+}

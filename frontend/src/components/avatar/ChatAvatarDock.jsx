@@ -1,12 +1,13 @@
-// Dock de retratos 2D na lateral do feed. Cada NPC presente na cena usa o
-// retrato principal do card (card.portrait.id), o nome e o visual_state.
-// Carregado via React.lazy. A narração PCM sai pelo primeiro retrato visível.
+// Fileira de retratos acima da cena, como no Voyage: o personagem do jogador
+// primeiro, depois cada NPC presente, com barra de vida quando o motor sabe.
+// Cada cartão usa o retrato principal do card (card.portrait.id) e o visual_state.
+// Carregado via React.lazy. A narração PCM sai pelo primeiro NPC visível.
 //
 // O humor do turno vem de sheet.visual_state (e dos hints do beat). Não há
 // corpo separado nem miniatura por cima de outra malha.
 //
-// Narração: registra UM speaker no avatarBus — o PRIMEIRO retrato visível
-// fala pela cena inteira (NarrateButton → speakNarration → speaker.speak).
+// Narração: registra UM speaker no avatarBus — o primeiro NPC visível (ou o
+// jogador, sozinho em cena) fala pela cena (NarrateButton → speakNarration).
 // O PCM não é lipsync. Cada retrato visível só restaura/ouve o scene_clip
 // cujo source_image_id é card.portrait.id. O backend agenda; aqui não há play manual.
 //
@@ -14,13 +15,21 @@
 //   adventureId  — aventura atual (busca os cards na API)
 //   storyText    — último texto narrativo da IA (define quais NPCs aparecem)
 //   refreshKey   — muda → refetch dos cards (ex.: drawer fechou após edição)
+//   hud          — painel do motor (vida do jogador, do grupo e dos inimigos)
+//   playerCardId — card do personagem do jogador (vai primeiro)
+//   onOpenCard   — clique num cartão (ficha do jogador ou aba de NPCs)
+//   widthClass   — largura da coluna de leitura, para alinhar com o texto
+//   sceneCast    — elenco da cena (humor, postura, sentimento) vindo do SceneBackdrop
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { useSceneClip } from '../useSceneClip.js'
 import PortraitAvatar2D from './PortraitAvatar2D.jsx'
 import { registerSpeaker } from './avatarBus.js'
 import { mentionsNpc } from './emotionDetect.js'
+import { UserRound } from 'lucide-react'
 import { mergedVisual, parseSheet, visualStateOf } from './avatarMotion.js'
+import { cardVitals } from './castCards.js'
+import { faceHint } from '../turnResultView.js'
 
 // Selo da voz: as prontas pelo código (M1, F2…), um clone pelo nome.
 function voiceLabel(voice, clonedNames) {
@@ -29,51 +38,67 @@ function voiceLabel(voice, clonedNames) {
   return clonedNames[voice] || 'clone'
 }
 
-function DockAvatar({ adventureId, card, avatarRef, visual, voice }) {
+// Cartão no estilo Voyage: retrato 3:4, barra de vida quando o motor sabe a
+// vida, nome em maiúsculas embaixo. O clique abre a aba de NPCs.
+const BAR_TONE = { good: 'bg-green-500', low: 'bg-warn-400', foe: 'bg-danger-500' }
+
+function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPlayer, onOpen, scene }) {
   const status = parseSheet(card)?.status || ''
   const marked = status === 'dead' || status === 'missing' || status === 'injured'
   const caption = [visual?.emotion, visual?.action].filter(Boolean).join(' · ')
   const portraitId = card.portrait?.id || ''
   const { clip } = useSceneClip({ adventureId, sourceImageId: portraitId })
+  const name = card.title || 'Sem título'
+  const short = name.split(',')[0].trim() || name
+  // Borda: você em dourado, inimigo em vermelho, o resto pelo humor da cena.
+  const ring = isPlayer
+    ? 'border-accent-pri/80'
+    : vitals?.tone === 'foe' ? 'border-danger-500/70' : scene?.ring || 'border-subtle'
+  const tip = [
+    scene ? faceHint(scene) || name : name,
+    caption,
+    vitals ? `Vida ${vitals.hp}/${vitals.max}` : '',
+    marked ? status : '',
+    voice ? `Voz: ${voice}` : '',
+  ].filter(Boolean).join(' · ')
   return (
-    <div className="flex w-16 shrink-0 flex-col items-center gap-1 sm:w-full sm:max-w-full">
-      <div className="relative h-24 w-16 overflow-hidden rounded-xl border border-subtle bg-surface/90 shadow-md sm:h-28 sm:w-full">
+    <button
+      type="button"
+      onClick={onOpen ? () => onOpen(card) : undefined}
+      title={tip}
+      aria-label={tip}
+      className="group flex w-[3.25rem] shrink-0 flex-col items-center gap-1 text-left sm:w-[4.25rem] xl:w-[4.75rem]"
+    >
+      <div className={`relative aspect-[3/4] w-full overflow-hidden rounded-lg border-2 bg-surface shadow-md transition group-hover:border-accent-pri ${ring} ${scene?.stepped ? 'npc-react' : ''}`}>
         <PortraitAvatar2D
           ref={avatarRef}
           imageId={portraitId}
           adventureId={adventureId}
           clip={clip}
-          name={card.title || 'Sem título'}
+          name={name}
           visual={visual}
           status={status}
           className="h-full w-full"
         />
-        {voice && (
-          <span
-            title={`Voz: ${voice}`}
-            className="absolute right-1 top-1 max-w-[calc(100%-0.5rem)] truncate rounded bg-black/70 px-1 py-0.5 text-[9px] font-bold uppercase text-accent-pri"
-          >
-            {voice}
+        {isPlayer && (
+          <span className="absolute right-0.5 top-0.5 grid h-4 w-4 place-items-center rounded-full bg-black/70 text-accent-pri" aria-hidden="true">
+            <UserRound className="h-2.5 w-2.5" />
           </span>
         )}
       </div>
-      <span className="max-w-full truncate text-[10px] font-semibold text-primary" title={card.title}>
-        {card.title || 'Sem título'}
-      </span>
-      {caption && (
-        <span className="max-w-full truncate text-[9px] text-muted" title={caption}>
-          {caption}
+      {vitals && (
+        <span className="block h-1 w-full overflow-hidden rounded-full bg-black/60" aria-hidden="true">
+          <span className={`block h-full rounded-full ${BAR_TONE[vitals.tone] || BAR_TONE.good}`} style={{ width: `${Math.round(vitals.pct * 100)}%` }} />
         </span>
       )}
+      <span className="line-clamp-1 w-full text-center text-[9px] font-semibold uppercase leading-tight tracking-wide text-primary sm:line-clamp-2 sm:text-[10px]">
+        {short}
+      </span>
       {marked && (
         <span className="text-[9px] uppercase tracking-wide text-red-400">{status}</span>
       )}
-    </div>
+    </button>
   )
-}
-
-function dockStartsCollapsed() {
-  return typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches
 }
 
 function seqMatches(visual, beatSeqs) {
@@ -83,11 +108,11 @@ function seqMatches(visual, beatSeqs) {
 
 export default function ChatAvatarDock({
   adventureId, storyText, refreshKey, spotlightIds = [], beatSeqs = [], visualHints = {},
+  hud = null, playerCardId = '', onOpenCard, widthClass = '', sceneCast = [],
 }) {
   const [cards, setCards] = useState([])
   const [clonedNames, setClonedNames] = useState({})
-  // No celular o retrato cobre o texto; começa fechado.
-  const [collapsed, setCollapsed] = useState(dockStartsCollapsed)
+  const [collapsed, setCollapsed] = useState(false)
   // Refs dos retratos por card.id — o speaker do bus usa o índice 0.
   const avatarRefs = useRef(new Map())
 
@@ -134,58 +159,70 @@ export default function ChatAvatarDock({
   }, [adventureId, reload])
 
   const spotlight = new Set(spotlightIds.filter(Boolean))
+  // Quem a cena pôs no quadro (humor, postura, sentimento), por id do card.
+  const sceneById = new Map((Array.isArray(sceneCast) ? sceneCast : [])
+    .filter((npc) => npc?.id)
+    .map((npc) => [npc.id, npc]))
+  // Como no Voyage: o seu personagem primeiro, depois quem está na cena.
+  const isPlayerCard = (card) => (playerCardId ? card.id === playerCardId : Boolean(card.player_username))
   const present = cards.filter((card) => {
     if (card.type !== 'character') return false
-    if (!card.portrait?.id) return false // sem retrato, o rosto já aparece na barra da cena
+    if (isPlayerCard(card) || sceneById.has(card.id)) return true
     const visual = mergedVisual(card, visualHints) || visualStateOf(card)
-    const player = Boolean(card.player_username)
-    if (player) return Boolean(visual && (visual.emotion || visual.pose || visual.action))
     if (spotlight.has(card.id) || seqMatches(visual, beatSeqs)) return true
     return mentionsNpc(storyText, [card.title, ...(card.triggers || [])])
-  })
+  }).sort((a, b) => Number(isPlayerCard(b)) - Number(isPlayerCard(a)))
 
-  // Um speaker por dock: fala sempre pelo primeiro retrato visível (índice 0
-  // da lista `present`). O registro é estável — lê o Map de refs na hora.
+  // Um speaker por dock: a narração sai pelo primeiro NPC da cena; o seu
+  // cartão (que vem primeiro) só fala quando não há mais ninguém. O registro é
+  // estável — lê o Map de refs na hora.
+  const voiceId = (present.find((card) => !isPlayerCard(card)) || present[0])?.id || null
   useEffect(() => {
-    if (present.length === 0) return undefined
-    const firstId = present[0].id
+    if (!voiceId) return undefined
     return registerSpeaker({
-      speak: (args) => avatarRefs.current.get(firstId)?.speak(args),
-      stop: () => avatarRefs.current.get(firstId)?.stop(),
+      speak: (args) => avatarRefs.current.get(voiceId)?.speak(args),
+      stop: () => avatarRefs.current.get(voiceId)?.stop(),
     })
-  }, [present.length > 0 ? present[0].id : null]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [voiceId])
 
   if (present.length === 0) return null
 
   return (
     <aside
-      aria-label="Retratos da cena"
-      className={`play-portrait-rail z-20 flex min-h-0 min-w-0 shrink-0 flex-row items-end gap-2 overflow-x-auto border-t border-subtle bg-canvas/95 px-2 py-1 max-sm:max-h-40 max-sm:w-full sm:max-w-[22%] sm:flex-col sm:items-center sm:gap-1 sm:overflow-x-hidden sm:overflow-y-auto sm:overscroll-y-contain sm:border-l sm:border-t-0 sm:px-1.5 sm:py-2 ${collapsed ? 'sm:w-auto' : 'sm:w-[6.75rem]'}`}
+      aria-label="Quem está na cena"
+      className="play-portrait-rail z-20 w-full min-w-0 shrink-0 border-b border-subtle/60 bg-canvas px-3 py-2"
     >
-      <button
-        onClick={() => setCollapsed((c) => !c)}
-        title={collapsed ? 'Mostrar retratos dos NPCs' : 'Esconder retratos dos NPCs'}
-        className="shrink-0 rounded-md border border-subtle bg-surface px-2 py-1 text-[10px] text-secondary hover:text-primary"
-      >
-        {collapsed ? `NPCs (${present.length})` : 'Ocultar'}
-      </button>
-      {!collapsed && (
-        <div className="flex w-max min-w-0 max-w-full flex-row gap-2 sm:w-full sm:min-h-0 sm:flex-col sm:overflow-x-hidden sm:overflow-y-auto">
-          {present.map((c) => (
-            <DockAvatar
-              key={c.id}
-              adventureId={adventureId}
-              card={c}
-              voice={voiceLabel(c.voice, clonedNames)}
-              visual={mergedVisual(c, visualHints)}
-              avatarRef={(el) => {
-                if (el) avatarRefs.current.set(c.id, el)
-                else avatarRefs.current.delete(c.id)
-              }}
-            />
-          ))}
-        </div>
-      )}
+      <div className={`mx-auto flex w-full min-w-0 items-start gap-2 ${widthClass || 'max-w-[880px]'}`}>
+        {!collapsed && (
+          <div className="flex min-w-0 flex-1 items-start gap-2 overflow-x-auto overscroll-x-contain pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {present.map((c) => (
+              <DockAvatar
+                key={c.id}
+                adventureId={adventureId}
+                card={c}
+                voice={voiceLabel(c.voice, clonedNames)}
+                visual={mergedVisual(c, visualHints)}
+                vitals={cardVitals(c, hud, playerCardId)}
+                isPlayer={isPlayerCard(c)}
+                onOpen={onOpenCard}
+                scene={sceneById.get(c.id)}
+                avatarRef={(el) => {
+                  if (el) avatarRefs.current.set(c.id, el)
+                  else avatarRefs.current.delete(c.id)
+                }}
+              />
+            ))}
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setCollapsed((c) => !c)}
+          title={collapsed ? 'Mostrar quem está na cena' : 'Esconder os retratos'}
+          className={`shrink-0 rounded-full border border-subtle bg-surface px-2.5 py-1 text-[10px] text-secondary transition hover:text-primary ${collapsed ? '' : 'self-center'}`}
+        >
+          {collapsed ? `Retratos (${present.length})` : 'Ocultar'}
+        </button>
+      </div>
     </aside>
   )
 }

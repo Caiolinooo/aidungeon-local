@@ -232,27 +232,30 @@ export default function SceneBackdrop({
   }
 
   return (
-    <section className="play-scene relative min-h-0 shrink overflow-hidden border-b border-subtle bg-black max-md:max-h-[22svh] max-sm:[html.kb-open_&]:h-16 max-sm:[html.kb-open_&]:max-h-16">
+    <section className="play-scene relative min-h-0 shrink overflow-hidden border-b border-subtle bg-black max-md:max-h-[28svh] max-sm:[html.kb-open_&]:h-16 max-sm:[html.kb-open_&]:max-h-16">
       <div className="play-media-frame relative flex min-h-0 w-full max-h-full items-center justify-center bg-black">
+      {backdropUrl && (
+        <img src={backdropUrl} alt="" aria-hidden="true" className="play-scene-fill" />
+      )}
       {playingClip ? (
         <video
           key={sceneClip.clip.id}
           src={sceneClip.clip.url}
           {...videoProps}
           onError={sceneClip.failPlayback}
-          className="play-scene-media h-auto max-h-full w-full bg-black object-contain object-center max-md:max-h-[22svh] md:max-h-[min(34vh,18rem)]"
+          className="play-scene-media relative h-auto max-h-full w-full object-contain object-center max-md:max-h-[28svh] md:max-h-[min(40vh,26rem)]"
         />
       ) : backdropUrl ? (
         <img
           src={backdropUrl}
           alt={place || 'Cenário da cena'}
-          className={`play-scene-media h-auto max-h-full w-full bg-black object-contain object-center max-md:max-h-[22svh] md:max-h-[min(34vh,18rem)] transition-all duration-700 ${filters} ${
+          className={`play-scene-media relative h-auto max-h-full w-full object-contain object-center max-md:max-h-[28svh] md:max-h-[min(40vh,26rem)] transition-all duration-700 ${filters} ${
             reacting ? 'scene-react' : ''
           }`}
         />
       ) : null}
       <div className={`play-scene-chrome pointer-events-none absolute inset-0 bg-gradient-to-t max-sm:[html.kb-open_&]:hidden ${
-        playingClip ? 'from-canvas/35 via-transparent to-canvas/20' : 'from-canvas via-canvas/55 to-transparent'
+        playingClip ? 'from-canvas/35 via-transparent to-canvas/20' : 'from-canvas via-canvas/10 via-45% to-transparent'
       }`} />
 
       <div className="play-scene-chrome pointer-events-none absolute inset-0 flex min-h-0 flex-col px-4 py-3 max-sm:[html.kb-open_&]:hidden">

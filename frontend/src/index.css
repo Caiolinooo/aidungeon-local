@@ -257,17 +257,6 @@ body {
   font-feature-settings: 'kern' 1, 'liga' 1;
 }
 
-/* Prosa do narrador: capitular na primeira letra de cada turno. */
-.prose-turn::first-letter {
-  font-size: 2.7em;
-  float: left;
-  line-height: 0.82;
-  padding-right: 0.1em;
-  margin-top: 0.04em;
-  font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
-  color: rgb(var(--accent-primary-rgb));
-}
-
 /* Filete de separação entre turnos (o container verde saiu de cena). */
 .turn-rule {
   height: 1px;

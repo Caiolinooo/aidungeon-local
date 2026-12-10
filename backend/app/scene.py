@@ -727,7 +727,10 @@ def _prompt(title: str, entry: str, style: str, atmosphere: str,
             clause,
             headcount,
             state_line,
-            f"wide cinematic shot of {title}, only the characters named above, {keep}. "
+            # Plano médio, como no Voyage: o plano aberto deixava os rostos
+            # minúsculos e a cena parecia vista de longe.
+            f"medium shot in {title}, the characters near the camera with large clear faces, "
+            f"only the characters named above, {keep}. "
             f"{_alone_there(len(cast), beasts)}",
             indoor,
             f"atmosphere: {atmosphere}",

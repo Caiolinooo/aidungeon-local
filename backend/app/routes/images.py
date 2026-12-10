@@ -1402,9 +1402,10 @@ def _build_final_prompt(adv: dict, actions: list[dict], body: SeeRequest,
             )
             lead_bits.append(crowd + assignments)
     if _is_interaction(moment, names) and not explicit:
-        lead_bits.append("wide shot of that action, people clothed, not a close-up portrait"
+        # Plano médio: perto o bastante para ver os rostos, sem virar busto.
+        lead_bits.append("medium shot of that action, people clothed, faces clear, not a close-up of one face"
                          if beasts else
-                         "wide shot of that action, clothes on, not a close-up portrait")
+                         "medium shot of that action, clothes on, faces clear, not a close-up of one face")
     suffix = re.sub(r"(?i)\b(?:nude|naked)\b", "", img_cfg["style_suffix"] or "")
     suffix = " ".join(suffix.replace(", ,", ",").split()).strip(" ,")
     # Só quando todos são bichos: com um lobo entre três pessoas, "not human

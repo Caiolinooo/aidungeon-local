@@ -3,12 +3,12 @@ import {
   ScrollText, ShowerHead, Skull, Sparkles, Swords, Toilet, UserRound, Users, Utensils,
 } from 'lucide-react'
 import { NEED_LABEL } from './lifeView.js'
-import { endedSeal, faceHint, hudWhen, presentHud } from './turnResultView.js'
+import { endedSeal, hudWhen, presentHud } from './turnResultView.js'
 
-// Barra da cena, no alto da partida (como no Voyage): onde você está, a hora
-// e o clima, e quem está por perto à esquerda; vida, corpo, nível, ouro,
-// combate e missão à direita; e os atalhos Personagem, Diário e Mapa. Itens
-// soltos, sem caixa em volta.
+// Barra da cena, no alto da partida (como no Voyage): os atalhos Personagem,
+// Diário e Mapa em pílulas, depois a hora, o clima e o lugar; vida, corpo,
+// nível, ouro, combate e missão à direita. Quem está na cena fica na fileira
+// de cartões logo abaixo (ChatAvatarDock).
 
 function parseSheet(sheet) {
   if (!sheet) return {}
@@ -98,37 +98,6 @@ function Bar({ pct, className }) {
   )
 }
 
-function initials(name) {
-  const words = String(name || '').trim().split(/\s+/).filter(Boolean)
-  if (words.length === 0) return '?'
-  return words.slice(0, 2).map((word) => word[0].toUpperCase()).join('')
-}
-
-function NpcFace({ npc, onOpen }) {
-  const label = faceHint(npc) || npc.title
-  return (
-    <button
-      type="button"
-      onClick={onOpen ? () => onOpen(npc) : undefined}
-      title={onOpen ? `${label}. Abrir NPCs` : label}
-      aria-label={label}
-      className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full sm:h-8 sm:w-8 ${npc.stepped ? 'npc-react' : ''}`}
-    >
-      {npc.portrait ? (
-        <img
-          src={npc.portrait}
-          alt=""
-          className={`h-full w-full rounded-full border-2 bg-canvas object-cover object-top ${npc.ring || 'border-subtle'}`}
-        />
-      ) : (
-        <span className={`grid h-full w-full place-items-center rounded-full border-2 bg-elevated text-[10px] font-semibold text-primary ${npc.ring || 'border-subtle'}`}>
-          {initials(npc.title)}
-        </span>
-      )}
-    </button>
-  )
-}
-
 function Shortcut({ icon: Icon, label, title, onClick }) {
   if (!onClick) return null
   return (
@@ -137,7 +106,7 @@ function Shortcut({ icon: Icon, label, title, onClick }) {
       onClick={onClick}
       title={title}
       aria-label={title}
-      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium text-secondary transition hover:bg-elevated hover:text-primary sm:min-h-8 sm:min-w-0 sm:px-2.5"
+      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-subtle bg-elevated px-2 text-xs font-semibold text-primary shadow-sm transition hover:border-accent-pri/60 hover:bg-surface sm:min-h-8 sm:min-w-0 sm:px-3"
     >
       <Icon className="h-4 w-4 text-accent-pri" aria-hidden="true" />
       <span className="hidden sm:inline">{label}</span>
@@ -154,7 +123,6 @@ export default function MiniHud({
   onOpenCharacter,
   onOpenJournal,
   onOpenMap,
-  onOpenNpc,
 }) {
   const engine = presentHud(rawHud)
   const place = scene?.location || engine?.here || ''
@@ -165,9 +133,6 @@ export default function MiniHud({
   const placeNote = [when, painting ? 'pintando a cena…' : ''].filter(Boolean).join(' · ')
   const bodyView = engine?.body || null
   const bodyHint = (bodyView?.warnings || []).join('\n')
-  const npcs = (Array.isArray(scene?.cast) ? scene.cast : [])
-    .filter((npc) => npc && typeof npc.title === 'string' && npc.title.trim())
-    .slice(0, 6)
   const sheet = parseSheet(playerCard?.sheet)
   const body = sheet.body_state && typeof sheet.body_state === 'object'
     ? sheet.body_state
@@ -179,7 +144,7 @@ export default function MiniHud({
     .filter((stat) => !engineDuplicate(engine, stat.name))
   const hud = Array.isArray(state?._hud) ? state._hud : []
 
-  const hasScene = Boolean(place || placeNote) || npcs.length > 0
+  const hasScene = Boolean(place || placeNote)
   const hasStatus = Boolean(seal || engine?.hp || engine?.level || engine?.gold || engine?.quest || bodyView)
     || (engine?.foes.length ?? 0) > 0
     || stats.length > 0 || pain > 0 || conditions.length > 0 || hud.length > 0
@@ -196,41 +161,30 @@ export default function MiniHud({
 
   return (
     <div className="shrink-0 border-b border-subtle/60 bg-surface/60 px-3 py-1.5 backdrop-blur sm:px-4">
-      <div className="mx-auto flex w-full min-w-0 max-w-[1680px] flex-wrap items-center gap-x-5 gap-y-1 sm:flex-nowrap">
-        {hasScene && (
-          <div className="flex min-w-0 flex-1 items-center gap-3 sm:flex-none" role="group" aria-label="Onde você está">
-            {(place || placeNote) && (
-              <div className="min-w-0">
-                {place && (
-                  <h2 className="display-serif truncate text-[15px] font-semibold leading-tight text-primary" title={place}>
-                    {place}
-                  </h2>
-                )}
-                {placeNote && (
-                  <p
-                    className="truncate text-[10px] leading-tight text-muted"
-                    title={engine?.clock && when === engine.clock.label ? [engine.clock.full, engine.clock.weekday, engine.clock.season].filter(Boolean).join(' · ') : undefined}
-                  >
-                    {placeNote}
-                  </p>
-                )}
-              </div>
-            )}
-            {npcs.length > 0 && (
-              <div className="flex shrink-0 items-center gap-1" aria-label="Quem está na cena">
-                {npcs.map((npc) => (
-                  <NpcFace key={npc.id || npc.title} npc={npc} onOpen={onOpenNpc} />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
+      <div className="mx-auto flex w-full min-w-0 max-w-[1680px] flex-wrap items-center gap-x-4 gap-y-1 sm:flex-nowrap">
         {hasShortcuts && (
-          <div className={`flex shrink-0 items-center sm:order-last ${hasScene ? '' : 'max-sm:ml-auto'}`}>
+          <div className="flex shrink-0 items-center gap-1.5">
             <Shortcut icon={UserRound} label="Personagem" title="Personagem: ficha, atributos e inventário" onClick={onOpenCharacter} />
             <Shortcut icon={ScrollText} label="Diário" title="Diário: missões e regras" onClick={onOpenJournal} />
             <Shortcut icon={MapIcon} label="Mapa" title="Mapa e locais do mundo" onClick={onOpenMap} />
+          </div>
+        )}
+
+        {hasScene && (
+          <div className="flex min-w-0 flex-1 items-baseline gap-2 sm:flex-none" role="group" aria-label="Onde você está">
+            {placeNote && (
+              <span
+                className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-accent-pri"
+                title={engine?.clock && when === engine.clock.label ? [engine.clock.full, engine.clock.weekday, engine.clock.season].filter(Boolean).join(' · ') : undefined}
+              >
+                {placeNote}
+              </span>
+            )}
+            {place && (
+              <h2 className="display-serif min-w-0 truncate text-[15px] font-semibold leading-tight text-primary" title={place}>
+                {place}
+              </h2>
+            )}
           </div>
         )}
 

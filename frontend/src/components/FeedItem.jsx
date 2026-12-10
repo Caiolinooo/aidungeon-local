@@ -28,7 +28,7 @@ import {
   STOP_EVENT as STOP_LIVE_NARRATION,
 } from '../liveNarration.js'
 import { emotionForLine, splitNarration } from '../ttsText.js'
-import { loosenProse } from '../prose.js'
+import { loosenProse, proseBlocks } from '../prose.js'
 import { Edit2, Volume2, Square, Loader2, Eye, EyeOff } from 'lucide-react'
 
 // Trechos para falar, na ordem: o narrador (voice null, o back usa a voz do
@@ -87,7 +87,7 @@ function playerBody(type, text, actor) {
   return base
 }
 
-export default function FeedItem({ action, onEdit, disabled, isLatest = false, adventureId = '' }) {
+export default function FeedItem({ action, onEdit, disabled, isLatest = false, adventureId = '', speakers = [] }) {
   const { type, text, edited_at } = action
   const actor = (action.actor || '').trim()
   const isPlayer = type === 'do' || type === 'say'
@@ -99,9 +99,8 @@ export default function FeedItem({ action, onEdit, disabled, isLatest = false, a
   return (
     <div
       id={`action-${action.id}`}
-      className={`group relative px-1 pb-7 pt-1 ${
-        isLatest ? 'border-l-2 border-accent-pri/55 pl-4' : ''
-      }`}
+      data-latest={isLatest ? 'true' : undefined}
+      className="group relative px-1 pb-7 pt-1"
     >
       <button
         onClick={() => onEdit(action)}
@@ -128,18 +127,39 @@ export default function FeedItem({ action, onEdit, disabled, isLatest = false, a
           </p>
         </blockquote>
       ) : (
-        <p
-          className={`prose-turn whitespace-pre-wrap font-prose ${
-            type === 'story' ? 'italic text-secondary' : 'text-primary'
-          }`}
-        >
-          {shown}
-        </p>
+        <StoryProse text={text} speakers={speakers} muted={type === 'story'} fallback={shown} />
       )}
 
       {edited_at && (
         <div className="mt-1 text-[10px] uppercase tracking-wide text-muted">edited</div>
       )}
+    </div>
+  )
+}
+
+// Narração no estilo Voyage: parágrafo corrido e, nas falas, o nome de quem
+// fala em destaque com a fala em itálico ao lado de uma linha fina.
+function StoryProse({ text, speakers, muted, fallback }) {
+  const blocks = proseBlocks(text, speakers)
+  if (blocks.length === 0) {
+    return <p className="whitespace-pre-wrap font-prose text-primary">{fallback}</p>
+  }
+  return (
+    <div className={`flex flex-col gap-4 font-prose ${muted ? 'italic text-secondary' : 'text-primary'}`}>
+      {blocks.map((block, index) => (
+        block.kind === 'dialogue' ? (
+          <div key={index} className="border-l-2 border-warn-400/60 pl-4">
+            {block.speaker && (
+              <div className="mb-1 font-sans text-[11px] font-bold uppercase tracking-[0.16em] text-warn-300">
+                {block.speaker}
+              </div>
+            )}
+            <p className="whitespace-pre-wrap italic">{block.text}</p>
+          </div>
+        ) : (
+          <p key={index} className="whitespace-pre-wrap">{block.text}</p>
+        )
+      ))}
     </div>
   )
 }
@@ -529,7 +549,7 @@ function SeeImageCard({ action, adventureId = '' }) {
                   src={frameUrl}
                   {...videoProps}
                   onError={playingClip ? sceneClip.failPlayback : undefined}
-                  className="play-media h-auto max-h-[min(34vh,18rem)] w-full bg-black object-contain"
+                  className="play-media h-auto max-h-[min(40vh,26rem)] w-full bg-black object-contain"
                 />
               ) : (
                 <div className="flex h-48 items-center justify-center text-sm text-muted">
@@ -558,7 +578,7 @@ function SeeImageCard({ action, adventureId = '' }) {
               className="block w-full cursor-pointer overflow-hidden rounded-lg border border-subtle bg-elevated/60"
             >
               {objUrl ? (
-                <img src={objUrl} alt={displayCaption || 'Ilustração da cena'} className="play-media h-auto max-h-[min(34vh,18rem)] w-full bg-black object-contain" />
+                <img src={objUrl} alt={displayCaption || 'Ilustração da cena'} className="play-media h-auto max-h-[min(40vh,26rem)] w-full bg-black object-contain" />
               ) : (
                 <div className="flex h-48 items-center justify-center text-sm text-muted">
                   {failedCopy}

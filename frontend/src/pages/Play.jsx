@@ -351,7 +351,7 @@ function MenuItem({ icon: Icon, children, onClick, to, disabled = false, classNa
 }
 
 const StoryFeedItem = memo(function StoryFeedItem({
-  action, check, rules, beat, onEdit, disabled, isLatest, adventureId,
+  action, check, rules, beat, onEdit, disabled, isLatest, adventureId, speakers,
 }) {
   const turnView = useMemo(
     () => (isPlayerAction(action) ? presentTurn(rules) : null),
@@ -366,6 +366,7 @@ const StoryFeedItem = memo(function StoryFeedItem({
         disabled={disabled}
         isLatest={isLatest}
         adventureId={adventureId}
+        speakers={speakers}
       />
       {isPlayerAction(action) && check && <ActionCheckNote check={check} />}
       {isPlayerAction(action) && (rules || (action.quality_flags || []).length > 0) && (
@@ -1642,6 +1643,16 @@ export default function Play() {
     }
   }
 
+  // Quem pode falar na narração: o jogador, quem está na cena e o grupo do
+  // motor. Fala de alguém fora dessa lista fica sem rótulo, nunca com nome inventado.
+  const speakerKey = [
+    playerCard?.title,
+    ...(sceneInfo?.cast || []).map((npc) => npc?.title),
+    ...(simHud?.party || []).map((row) => row?.name),
+    ...(simHud?.foes || []).map((row) => row?.name),
+  ].filter((name) => typeof name === 'string' && name.trim()).join('\u0000')
+  const speakerNames = useMemo(() => (speakerKey ? [...new Set(speakerKey.split('\u0000'))] : []), [speakerKey])
+
   if (error) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center bg-canvas text-primary">
@@ -1918,15 +1929,39 @@ export default function Play() {
           state={uiState}
           playerCard={playerCard}
           hud={simHud}
-          scene={sceneInfo ? {
-            ...sceneInfo,
-            cast: (sceneInfo.cast || []).filter((npc) => !playerCard?.id || npc?.id !== playerCard.id),
-          } : null}
-          onOpenNpc={openNpcs}
+          scene={sceneInfo}
           onOpenCharacter={openCharacter}
           onOpenJournal={openJournal}
           onOpenMap={openMap}
         />
+
+        {/* Quem está na cena, como no Voyage: cartões em fileira acima da cena;
+            em tela larga eles descem para a margem desfocada ao lado da pintura. */}
+        <div className="play-stage relative flex min-h-0 shrink flex-col">
+        <Suspense fallback={null}>
+          <ChatAvatarDock
+            adventureId={id}
+            storyText={latestStoryText}
+            refreshKey={dockRefresh}
+            spotlightIds={[
+              ...spotlightIds(liveBeat),
+              ...spotlightIds(beatsBySeq[String(lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq)]),
+            ]}
+            beatSeqs={[
+              lastPlayer?.seq,
+              lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq,
+            ]}
+            visualHints={{
+              ...visualHints(beatsBySeq[String(lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq)]),
+              ...visualHints(liveBeat),
+            }}
+            hud={simHud}
+            playerCardId={playerCard?.id || ''}
+            onOpenCard={(card) => (playerCard?.id && card.id === playerCard.id ? openCharacter() : openNpcs())}
+            widthClass={colWidthCls}
+            sceneCast={sceneInfo?.cast || []}
+          />
+        </Suspense>
 
         {/* Scene Backdrop */}
         <SceneBackdrop
@@ -1936,6 +1971,7 @@ export default function Play() {
           playerAction={lastPlayer}
           onSceneChange={setSceneInfo}
         />
+        </div>
 
         {generating && (
           <div
@@ -1960,8 +1996,8 @@ export default function Play() {
           </div>
         )}
 
-        {/* Prosa no centro; retratos ocupam um trilho, sem cobrir o texto. */}
-        <div className="play-story-pane flex min-h-0 min-w-0 max-w-full flex-1 flex-col bg-canvas sm:flex-row">
+        {/* Prosa no centro; os retratos ficam na fileira de cima. */}
+        <div className="play-story-pane flex min-h-0 min-w-0 max-w-full flex-1 flex-col bg-canvas">
           <main
             ref={feedRef}
             onScroll={onFeedScroll}
@@ -2005,6 +2041,7 @@ export default function Play() {
                     disabled={generating}
                     isLatest={a.id === lastAiTextId}
                     adventureId={id}
+                    speakers={speakerNames}
                   />
                 )
               })}
@@ -2051,25 +2088,6 @@ export default function Play() {
             </div>
           </main>
 
-          <Suspense fallback={null}>
-            <ChatAvatarDock
-              adventureId={id}
-              storyText={latestStoryText}
-              refreshKey={dockRefresh}
-              spotlightIds={[
-                ...spotlightIds(liveBeat),
-                ...spotlightIds(beatsBySeq[String(lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq)]),
-              ]}
-              beatSeqs={[
-                lastPlayer?.seq,
-                lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq,
-              ]}
-              visualHints={{
-                ...visualHints(beatsBySeq[String(lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq)]),
-                ...visualHints(liveBeat),
-              }}
-            />
-          </Suspense>
         </div>
         {panelOpen && !isInspectorDocked && (
           <div
