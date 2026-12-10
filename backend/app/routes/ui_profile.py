@@ -248,14 +248,18 @@ def get_ui_profile(adventure_id: str,
         return {"profile": profile, "state": _visible_ui_state(adv, info.user, adv["ui_state"])}
 
 
-# Chaves de `ui_state` que só o servidor escreve.
-_SERVER_KEYS = ("scene_spot",)
+# Chaves de `ui_state` que só o servidor escreve (ponto da cena e o registro
+# pós-turno de consequências). O painel devolve o estado inteiro que carregou:
+# essas chaves vêm do banco e não contam no limite, senão o registro passava de
+# 16 KB e todo salvamento do painel levava 413.
+_SERVER_KEYS = ("scene_spot", "world_effects", "public_facts", "private_facts")
 
 
 @router.put("/{adventure_id}/ui-state")
 def put_ui_state(adventure_id: str, body: UiStateIn,
                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
-    serialized = json.dumps(body.state, ensure_ascii=False)
+    state = {key: value for key, value in body.state.items() if key not in _SERVER_KEYS}
+    serialized = json.dumps(state, ensure_ascii=False)
     if len(serialized.encode("utf-8")) > _MAX_STATE_BYTES:
         raise GameError(413, "state_too_large",
                         f"ui state exceeds {_MAX_STATE_BYTES} bytes")
@@ -263,21 +267,12 @@ def put_ui_state(adventure_id: str, body: UiStateIn,
         adv = db.get_adventure(conn, adventure_id)
         if not adv:
             raise GameError.not_found(f"adventure {adventure_id} not found")
-        state = dict(body.state)
         stored = adv.get("ui_state") if isinstance(adv.get("ui_state"), dict) else {}
-        # O painel manda o estado inteiro que carregou; o que o servidor grava
-        # no meio do caminho (ponto da cena, do registro pós-turno) não pode
-        # ser apagado nem voltar a uma versão antiga por esse PUT.
+        # O que o servidor grava no meio do caminho não pode ser apagado nem
+        # voltar a uma versão antiga por esse PUT.
         for key in _SERVER_KEYS:
             if key in stored:
                 state[key] = stored[key]
-            else:
-                state.pop(key, None)
-        if not db.is_adventure_owner(adv, info.user):
-            if "private_facts" in stored:
-                state["private_facts"] = stored["private_facts"]
-            else:
-                state.pop("private_facts", None)
         db.update_adventure_ui_state(conn, adventure_id, state)
         return {"state": _visible_ui_state(adv, info.user, state)}
 

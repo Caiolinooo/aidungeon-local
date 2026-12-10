@@ -230,6 +230,31 @@ def test_ui_state_put_roundtrip_and_limits(client):
         f"/api/adventures/{adv['id']}/ui-state", json=too_big).status_code == 413
 
 
+def test_ui_state_put_ignores_server_owned_keys_for_size_and_content(client):
+    """Efeitos e fatos que o servidor grava após o turno passavam de 16 KB e
+    o painel, que devolve o estado inteiro, levava 413 a cada salvamento."""
+    adv = make_adventure()
+    effects = [{"kind": "status", "target": f"t{i}", "summary": "s" * 400} for i in range(40)]
+    public = [f"fato público {i} " + "p" * 300 for i in range(30)]
+    private = [{"npc": "Vora", "fact": "segredo"}]
+    with db.session() as conn:
+        db.update_adventure_ui_state(conn, adv["id"], {
+            "world_effects": effects, "public_facts": public, "private_facts": private})
+    loaded = client.get(f"/api/adventures/{adv['id']}/ui-profile").json()["state"]
+    assert len(json.dumps(loaded, ensure_ascii=False).encode()) > ui_profile._MAX_STATE_BYTES
+    # O painel devolve o que carregou, com uma versão velha dos efeitos.
+    stale = {**loaded, "world_effects": effects[:1], "public_facts": [],
+             "inventory": [{"name": "Corda", "qty": 1}]}
+    resp = client.put(f"/api/adventures/{adv['id']}/ui-state", json={"state": stale})
+    assert resp.status_code == 200
+    with db.session() as conn:
+        stored = db.get_adventure(conn, adv["id"])["ui_state"]
+    assert stored["inventory"] == [{"name": "Corda", "qty": 1}]
+    assert stored["world_effects"] == effects
+    assert stored["public_facts"] == public
+    assert stored["private_facts"] == private
+
+
 def test_ui_profile_unknown_adventure_404(client):
     assert client.get("/api/adventures/nope/ui-profile").status_code == 404
     assert client.post("/api/adventures/nope/ui-profile").status_code == 404
