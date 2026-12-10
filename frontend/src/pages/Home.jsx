@@ -8,6 +8,7 @@ import { useToast } from '../components/Toast.jsx'
 import Modal from '../components/Modal.jsx'
 import GenerateAdventureModal from '../components/GenerateAdventureModal.jsx'
 import PublicationPlayModal from '../components/PublicationPlayModal.jsx'
+import WorldStartJourney from '../components/WorldStartJourney.jsx'
 import { getPublication, listPublications } from '../api/publications.js'
 import { adventuresByRecent, campaignCover, canManage, fallbackArt, initialOf, worldsForHome } from './homeEntry.js'
 import ReaderPreferencesModal from '../components/ReaderPreferencesModal.jsx'
@@ -402,7 +403,13 @@ export default function Home() {
           onScenariosChanged={loadWorlds}
         />
       )}
-      {worldTarget && <WorldStartModal scenario={worldTarget} onClose={() => setWorldTarget(null)} />}
+      {worldTarget && (
+        <WorldStartModal
+          scenario={worldTarget}
+          cover={worlds?.find((w) => w.kind === 'scenario' && w.id === worldTarget.id)?.cover}
+          onClose={() => setWorldTarget(null)}
+        />
+      )}
       {pubTarget && <PublicationPlayModal publication={pubTarget} onClose={() => setPubTarget(null)} />}
       {showImport && <ImportModal onClose={() => setShowImport(false)} onImported={load} />}
       {showGenerate && <GenerateAdventureModal onClose={() => setShowGenerate(false)} />}
@@ -634,78 +641,19 @@ function CreateTiles({ onBlank, blankBusy, onGenerate }) {
 }
 
 // ---------------------------------------------------------------------------
-// Começar a partir de um mundo da biblioteca: personagem/modo (StartingCharacter)
-// + começo da história → POST /api/adventures → /play/:id.
-function WorldStartModal({ scenario, onClose }) {
-  const toast = useToast()
-  const navigate = useNavigate()
-  const starts = storyStartsFromScenario(scenario)
-  const [hero, setHero] = useState({})
-  const [startId, setStartId] = useState(starts[0]?.id || '')
-  const [creating, setCreating] = useState(false)
-
-  const start = async () => {
-    setCreating(true)
-    try {
-      const adv = await api.createAdventure({
-        scenario_id: scenario.id,
-        ...hero,
-        ...(startId ? { start_id: startId } : {}),
-      })
-      navigate(`/play/${adv.id}`)
-    } catch (e) {
-      toast(e.message)
-      setCreating(false)
-    }
-  }
-
+// Começar a partir de um mundo da biblioteca: jornada em etapas (Modo → Começo →
+// Personagem → Pronto) com a capa do mundo → POST /api/adventures → /play/:id.
+function WorldStartModal({ scenario, cover, onClose }) {
   return (
-    <Modal title={scenario.title} onClose={onClose}>
-      <div className="flex flex-col gap-4">
-        {scenario.description && <p className="whitespace-pre-wrap text-sm text-secondary">{scenario.description}</p>}
-        <StartingCharacter summary={scenario.world_summary} value={hero} onChange={setHero} />
-        {starts.length > 0 && (
-          <fieldset className="flex flex-col gap-2">
-            <legend className="mb-2 text-sm font-semibold text-primary">Começo da história</legend>
-            {starts.map((item, i) => (
-              <label
-                key={item.id}
-                className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
-                  startId === item.id ? 'border-accent-pri bg-accent-950/20' : 'border-subtle'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="world-start"
-                  checked={startId === item.id}
-                  onChange={() => setStartId(item.id)}
-                  className="mt-1 accent-accent-600"
-                />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium text-primary">
-                    {item.title}
-                    {i === 0 ? ' · padrão' : ''}
-                  </span>
-                  <span className="line-clamp-3 text-xs text-muted">{item.text}</span>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-        )}
-        <div className="flex justify-end gap-2">
-          <button onClick={onClose} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-surface">
-            Cancelar
-          </button>
-          <button
-            onClick={start}
-            disabled={creating}
-            className="rounded-lg bg-accent-pri px-5 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50"
-          >
-            {creating ? 'Criando…' : 'Começar aventura'}
-          </button>
-        </div>
-      </div>
-    </Modal>
+    <WorldStartJourney
+      kind="scenario"
+      id={scenario.id}
+      source={scenario}
+      title={scenario.title || 'Sem título'}
+      description={scenario.description || ''}
+      cover={cover}
+      onClose={onClose}
+    />
   )
 }
 
