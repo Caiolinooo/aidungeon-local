@@ -1,0 +1,95 @@
+{
+  "retrieval_queries_before_choice": [
+    {
+      "description": "A patient keeper of a quiet river crossing in a fantasy village, guiding travelers with a warm, steady voice.",
+      "id": "emolia_c2164"
+    },
+    {
+      "description": "A patient ferryman in a moonlit fantasy village, a steadfast guide who speaks softly when the river fog arrives.",
+      "id": "emolia_c1759"
+    },
+    {
+      "description": "A river sprite, an old but friendly guardian offering directions at a forgotten stone bridge in a fairy tale.",
+      "id": "k200_age1_bg1"
+    }
+  ],
+  "description_en": "A river sprite, an old but friendly guardian offering directions at a forgotten stone bridge in a fairy tale.",
+  "emotion": "calm",
+  "emotion_strength": 0.5,
+  "voice_index_source": "LAION and TTS-AGI, CC BY 4.0; cached best-version audio globals",
+  "voice_index_id": "k200_age1_bg1",
+  "voice_index_score": 0.8322320580482483,
+  "voice_index_description": "**Crystalline Sprite Storyteller** (Female, 8 to 12 years old): A high-pitched, bell-like voice that radiates youthful wonder and shimmering clarity, featuring a high soprano with bright head resonance and a thin, pure tonal quality. Its primarily curious and optimistic, with a capacity for haunting fragility or breathless excitement delivery works best for roles like Forest Fae or Pixie, Holographic Child AI, The Prophet Child.",
+  "reference_en_text": "The river is quiet tonight. Keep your lantern low and wait here beside the old stone bridge.",
+  "voice_gen_init_s": 0.7578546688891947,
+  "preselection_and_encoder_load_s": 2.5613462280016392,
+  "generate_voice_s": 2.389363379916176,
+  "conditioning_duration_s": 4.8,
+  "velvet_en_first_chunk_s": 0.4905244770925492,
+  "velvet_en_synthesis_s": 1.1209887841250747,
+  "en_duration_s": 6.72,
+  "torch_seed": 42,
+  "torch_threads": 2,
+  "bundle": "mini",
+  "codec": "24k",
+  "device": "cpu",
+  "flow_gain": 1.0,
+  "chunk_frames": 4,
+  "synthesis_notes": "Um novo processo local de OmniVoice Q8 por frase, 4 threads GGML, seed 42, 16 passos. O tempo inclui iniciar processo, carregar modelo e codec, codificar a referência, sintetizar e gravar o arquivo WAV. Este modo CLI grava ao final e não instrumenta primeiro PCM. A duração da espera pelo lock da pesquisa está fora do relógio.",
+  "samples": [
+    {
+      "file": "ponte-pt-01.wav",
+      "input": "João, feche a porta. A poção azul está sobre a mesa.",
+      "wall_s": 96.78060734597966,
+      "duration_s": 3.09,
+      "frames": 74160,
+      "real_time_factor": 31.320584901611543,
+      "pcm_sha256": "eced799974bcf259e9b39d57909a8a9eae216034eafe22628448f8ebc1a5bcbc",
+      "model_forward_ms": 91495.58,
+      "wav_sha256": "88695e4c3fbbfca7b0a1934e211d4c67085287e6ffef6f84ef58422f2e86f613"
+    },
+    {
+      "file": "ponte-pt-02.wav",
+      "input": "Às oito e meia, a capitã Inês pagou vinte e três moedas pelo mapa.",
+      "wall_s": 117.63789240899496,
+      "duration_s": 4.22,
+      "frames": 101280,
+      "real_time_factor": 27.876277822036723,
+      "pcm_sha256": "f4b8b7e897724105e0b3d42911b5dd69b2a2fe531e3b6354423914fe2f172eb2",
+      "model_forward_ms": 110626.49,
+      "wav_sha256": "444207ec0b429dbf5856f4338c880f29a7ec5b0fe3161e349f11fc345995dc82"
+    },
+    {
+      "file": "ponte-pt-03.wav",
+      "input": "Não acenda a lanterna. Se a névoa voltar, corra até a ponte de São Miguel.",
+      "wall_s": 119.55036987597123,
+      "duration_s": 4.66,
+      "frames": 111840,
+      "real_time_factor": 25.654585810294254,
+      "pcm_sha256": "0dc58f2c125a74c192d8c2086bcd46342fa40f192e69c025a4f68cbe6792f58e",
+      "model_forward_ms": 111844.3,
+      "wav_sha256": "4dc900d79c319f1cb419353aca1e6e751dc9a1fa816f9f745f8f61dcb6637dbc"
+    }
+  ],
+  "date": "2026-12-09",
+  "hardware": "Intel Core i7-1255U, notebook do projeto; inferência CPU",
+  "velvet_code_rev": "5207936520146cd2501cfb238fc994652a57f8fc",
+  "velvet_weights_rev": "6f00ac82c9e6035f69c069e7031ad3013116f39a",
+  "omnivoice_code_rev": "886fc079838ca7400cb2b42b36e2a65aa1daabe8",
+  "ggml_code_rev": "f3bc6505c4e2ede83a193e0fb4695938ff3804fd",
+  "omnivoice_model": "omnivoice-base-Q8_0.gguf",
+  "omnivoice_codec": "omnivoice-tokenizer-Q8_0.gguf",
+  "omnivoice_ggml_threads": 4,
+  "omnivoice_steps": 16,
+  "omnivoice_seed": 42,
+  "language": "Portuguese",
+  "format": "RIFF/WAVE PCM16LE mono, 24000 Hz",
+  "design_preselection": "Apenas o terceiro perfil foi sintetizado. Os dois anteriores pertencem ao grupo emolia. O personagem escolhido faz parte da coleção sintética TTS-AGI/moss-character-reference-voices.",
+  "voice_index_entries": 6063,
+  "voice_index_profile_source": "https://huggingface.co/datasets/TTS-AGI/moss-character-reference-voices/blob/main/audio/k200_age1_bg1.mp3",
+  "reference_en_file": "ponte-referencia-en.wav",
+  "reference_trimmed_seconds": 5.82,
+  "reference_code_frames": 145,
+  "reference_codebooks": 8,
+  "reference_en_wav_sha256": "ea4149dd716ce4b93dc24909767b959dd48f8985bfd5831993cc4ddf80a9ea47"
+}

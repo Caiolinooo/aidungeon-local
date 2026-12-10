@@ -1,0 +1,131 @@
+{
+  "engine": "pocket-24l",
+  "configuration": {
+    "device": "cpu",
+    "torch_intra_threads": 2,
+    "torch_interop_threads": 1,
+    "affinity": [
+      0,
+      2
+    ],
+    "seed": 20261209,
+    "python_version": "3.12.15",
+    "torch_version": "2.15.0+cpu",
+    "pocket_tts_version": "4.0.1",
+    "hf_offline": true,
+    "cpu": "Intel Core i7-1255U",
+    "voice": "rafael",
+    "voice_language_upstream": "pt",
+    "voice_region_upstream": "Brazilian Portuguese, male",
+    "voice_source": "https://github.com/kyutai-labs/pocket-tts/blob/v4.0.1/pocket_tts/utils/utils.py",
+    "voice_raw_reference": "https://huggingface.co/kyutai/pocket-tts/blob/64ab7d24c479d736a83b8cc666c4a776fca30fda/g-Vi8PgmSY0-enhanced-v2.wav",
+    "reference_recording_separate_license": "unspecified in the cited voice listing",
+    "weights_license": "CC BY 4.0",
+    "warmup_prompt": "Olá, viajante.",
+    "audio": "WAVE RIFF mono PCM16 LE",
+    "time_unit": "s",
+    "rss": "process ru_maxrss KiB / 1024, cumulative per process, includes load",
+    "timing": "perf_counter stream entry until first nonempty PCM chunk and exhaustion, excludes WAV serialization and ASR",
+    "process_lock": "/tmp/aidl-pesquisa-tts-20261209.lock",
+    "language_setting": "portuguese_24l",
+    "code_license": "MIT",
+    "model_repository": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning",
+    "model_revision": "4e1e0a3e611c51c0b4ed8174fc10f32a54644303",
+    "model_config": "https://github.com/kyutai-labs/pocket-tts/blob/v4.0.1/pocket_tts/config/portuguese_24l.yaml",
+    "voice_embedding_revision": "a7056f505a4a8ca72d8b5fb1440071d6f1a35739",
+    "tokenizer_revision": "4e1e0a3e611c51c0b4ed8174fc10f32a54644303",
+    "cloning": false,
+    "transformer_layers": 24,
+    "temp": 0.3,
+    "sampler_decode_steps": 1,
+    "eos_threshold": -4.0,
+    "voice_region_source": {
+      "demo": "https://kyutai.org/blog/2026-05-04-pocket-tts-multilingual/",
+      "voice_list": "https://kyutai.org/_next/static/chunks/5040-cc2c36ad34f96a2d.js",
+      "label": "Rafael (Brazilian Portuguese, m)"
+    },
+    "verified_weight_files": {
+      "model.safetensors": {
+        "sha256": "ce7911fe914d055e55dcb8dcc973f735d9f51d09fe6fec4fe35d80ac2c9d9670",
+        "bytes": 672178676
+      },
+      "rafael.safetensors": {
+        "sha256": "a786e0035e6dd6655259164172e7feeb58a519bf072db83dd034a0d39c85433f",
+        "bytes": 24976728
+      }
+    },
+    "installation_test": [
+      "Isolated Python 3.12.15 uv venv, PyTorch CPU 2.15.0 via official CPU wheel index, pocket-tts 4.0.1 and soundfile via PyPI.",
+      "Inference offline after anonymous HTTP downloads, no game process or external service was used.",
+      "The public official no-cloning model, tokenizer and Rafael embedding were downloaded at the revisions pinned by pocket-tts 4.0.1 and placed in an isolated Hugging Face cache. API used TTSModel.load_model(language=...) and get_state_for_audio_prompt(\"rafael\")."
+    ],
+    "torch_context": "torch.no_grad()",
+    "process_cpu_affinity_detail": "taskset -c 0,2; separate P-cores on the measured i7-1255U",
+    "first_block_definition": "time until first nonempty decoded waveform tensor is returned; can include leading silence"
+  },
+  "load_including_imports_and_voice_s": 4.169904900016263,
+  "warmup": {
+    "text": "Olá, viajante.",
+    "first_block_s": 0.2806053808890283,
+    "first_block_samples": 1920,
+    "blocks": 20,
+    "samples": 38400,
+    "sample_rate_hz": 24000,
+    "audio_s": 1.6,
+    "wall_s": 2.057579103857279,
+    "rtf": 1.2859869399107993,
+    "rss_peak_mib": 2321.65234375
+  },
+  "measurements": [
+    {
+      "text": "João, feche a porta. A poção azul está sobre a mesa.",
+      "first_block_s": 0.3791432399302721,
+      "first_block_samples": 1920,
+      "blocks": 45,
+      "samples": 86400,
+      "sample_rate_hz": 24000,
+      "audio_s": 3.6,
+      "wall_s": 4.504136191913858,
+      "rtf": 1.251148942198294,
+      "rss_peak_mib": 2321.65234375,
+      "file": "pocket-24l-01.wav",
+      "sha256": "922dea827ccd5384306ffd7edee2356f1f534c2590c0820906793167e631c5f4"
+    },
+    {
+      "text": "Às oito e meia, a capitã Inês pagou vinte e três moedas pelo mapa.",
+      "first_block_s": 0.35628581210039556,
+      "first_block_samples": 1920,
+      "blocks": 44,
+      "samples": 84480,
+      "sample_rate_hz": 24000,
+      "audio_s": 3.52,
+      "wall_s": 4.755654174135998,
+      "rtf": 1.351038117652272,
+      "rss_peak_mib": 2321.65234375,
+      "file": "pocket-24l-02.wav",
+      "sha256": "61b4c6dd21e02f18dbc627ce6ed15683c3342af110eb82d7f85e201f1e064664"
+    },
+    {
+      "text": "Não acenda a lanterna. Se a névoa voltar, corra até a ponte de São Miguel.",
+      "first_block_s": 0.6496042069047689,
+      "first_block_samples": 1920,
+      "blocks": 55,
+      "samples": 105600,
+      "sample_rate_hz": 24000,
+      "audio_s": 4.4,
+      "wall_s": 8.805123738013208,
+      "rtf": 2.0011644859120925,
+      "rss_peak_mib": 2321.65234375,
+      "file": "pocket-24l-03.wav",
+      "sha256": "98cd6c9dbc1e7155d2bb63a43e0e0dd682e3886921128ac10dbad5ff2fc4203e"
+    }
+  ],
+  "peak_rss_mib": 2321.65234375,
+  "summary": {
+    "prompts": 3,
+    "total_audio_s": 11.52,
+    "total_stream_wall_s": 18.064914104063064,
+    "pooled_rtf": 1.5681349048665854,
+    "median_first_block_s": 0.3791432399302721
+  }
+}

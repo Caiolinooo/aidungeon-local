@@ -1,0 +1,132 @@
+{
+ "refs": {
+  "en": {
+   "file": "ponte-referencia-en.wav",
+   "name": "Guardiã · ref EN (Velvet)",
+   "sha": "ea4149dd716ce4b93dc24909767b959dd48f8985bfd5831993cc4ddf80a9ea47",
+   "text": "The river is quiet tonight. Keep your lantern low and wait here beside the old stone bridge.",
+   "voice_id": "cv_7ea37d28",
+   "seconds": 6.72,
+   "clone_s": 3.4
+  },
+  "br": {
+   "file": "guardia-referencia-br.wav",
+   "name": "Guardiã · ref PT-BR",
+   "sha": "2b7880608396dd80f4180fa2206ea38a1a392de6aec575533e91c16bf727f498",
+   "text": "João, feche a porta. A poção azul está sobre a mesa. Não acenda a lanterna. Se a névoa voltar, corra até a ponte de São Miguel.",
+   "voice_id": "cv_3521bc1c",
+   "seconds": 8.197,
+   "clone_s": 4.17
+  }
+ },
+ "plan": [
+  {
+   "text": "A névoa sobe do riacho e o espelho quebrado brilha.",
+   "voice": null,
+   "card_id": null,
+   "emotion": null
+  },
+  {
+   "text": "Boa noite, tia. Hoje é dia de festa: tem cuscuz, tapioca e muita gente cantando",
+   "voice": "cv_3521bc1c",
+   "card_id": "cc01a9c17ab649a091d7d9afd8351616",
+   "emotion": "joy"
+  },
+  {
+   "text": "diz a Fada dos Espelhos, sorrindo.",
+   "voice": null,
+   "card_id": null,
+   "emotion": null
+  }
+ ],
+ "turn_segments": [
+  {
+   "file": "partida-fada-02.wav",
+   "voice": "cv_3521bc1c",
+   "text": "Boa noite, tia. Hoje é dia de festa: tem cuscuz, tapioca e muita gente cantando",
+   "emotion": "neutral",
+   "first_100ms_pcm_s": 3.653,
+   "total_s": 3.657,
+   "whisper_pt": "Boa noite, tia. Hoje é dia de festa. Tem cuscuz, tapioca e muita gente cantando."
+  }
+ ],
+ "ab": [
+  {
+   "file": "ab-1-en.wav",
+   "voice": "cv_7ea37d28",
+   "text": "Boa noite, tia. Hoje é dia de festa: tem cuscuz, tapioca e muita gente cantando.",
+   "emotion": "neutral",
+   "first_100ms_pcm_s": 3.073,
+   "total_s": 3.083,
+   "reference": "en",
+   "whisper_pt": "Boa noite, tia. Hoje é dia de festa, tem cuscuz, tapioca e muita gente cantando."
+  },
+  {
+   "file": "ab-1-br.wav",
+   "voice": "cv_3521bc1c",
+   "text": "Boa noite, tia. Hoje é dia de festa: tem cuscuz, tapioca e muita gente cantando.",
+   "emotion": "neutral",
+   "first_100ms_pcm_s": 3.696,
+   "total_s": 3.701,
+   "reference": "br",
+   "whisper_pt": "Boa noite, tia. Hoje é dia de festa. Tem cuscuz, tapioca e muita gente cantando."
+  },
+  {
+   "file": "ab-2-en.wav",
+   "voice": "cv_7ea37d28",
+   "text": "Ô, menino, cê não viu a ponte? Tá logo ali, depois do coqueiro, pertinho da feira.",
+   "emotion": "neutral",
+   "first_100ms_pcm_s": 1.836,
+   "total_s": 3.99,
+   "reference": "en",
+   "whisper_pt": "Ô menino, cê não viu a ponte? Tá logo ali depois do coqueiro pertinho da feira."
+  },
+  {
+   "file": "ab-2-br.wav",
+   "voice": "cv_3521bc1c",
+   "text": "Ô, menino, cê não viu a ponte? Tá logo ali, depois do coqueiro, pertinho da feira.",
+   "emotion": "neutral",
+   "first_100ms_pcm_s": 2.041,
+   "total_s": 4.735,
+   "reference": "br",
+   "whisper_pt": "Ô menino, você não viu a ponte? Tá logo ali, depois do coqueiro, pertinho da feira."
+  }
+ ],
+ "busy_checks": [
+  {
+   "at": "17:39:31",
+   "hits": 0
+  },
+  {
+   "at": "17:39:34",
+   "hits": 0
+  },
+  {
+   "at": "17:39:39",
+   "hits": 0
+  },
+  {
+   "at": "17:39:42",
+   "hits": 0
+  },
+  {
+   "at": "17:39:45",
+   "hits": 0
+  },
+  {
+   "at": "17:39:49",
+   "hits": 0
+  },
+  {
+   "at": "17:39:53",
+   "hits": 0
+  }
+ ],
+ "listed_for_player": [
+  "cv_7ea37d28",
+  "cv_3521bc1c"
+ ],
+ "date": "2026-12-10",
+ "where": "staging (porta 2123) -> servidor de voz ABZ :8001 -> omnivoice-serve residente na L4, omnivoice-q8, 16 passos",
+ "note": "Os voice_id eram temporários: os dois clones foram apagados do staging e o card da Fada voltou a voice=''. O pedido de /tts/stream da sonda não mandou a emoção do plano (joy); o jogo manda."
+}

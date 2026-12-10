@@ -1,0 +1,46 @@
+{
+  "label": "Guardiã da Ponte · teste PT-BR",
+  "voice_id": "referencia-br",
+  "source": "OpenVoice V2 / Pocket TTS 24L Rafael pt-BR / Velvet Guardiã",
+  "reference_script": "João, feche a porta. A poção azul está sobre a mesa. Não acenda a lanterna. Se a névoa voltar, corra até a ponte de São Miguel.",
+  "reference_whisper": "João, feche a porta. A poção azul está sobre a mesa. Não acenda a lanterna. Se a névoa voltar, corra até a ponte de São Miguel.",
+  "reference_sha256": "2b7880608396dd80f4180fa2206ea38a1a392de6aec575533e91c16bf727f498",
+  "samples": [
+    {
+      "file": "guardia-original-1.wav",
+      "voice": "referencia-en",
+      "duration_s": 4.8,
+      "http_s": 0.032,
+      "text": "A névoa cobriu a ponte. João, traga a lanterna e siga a minha voz.",
+      "whisper": "A névoa cobriu a ponte. João traga a lanterna e siga a minha voz.",
+      "words_match": true
+    },
+    {
+      "file": "guardia-br-1.wav",
+      "voice": "referencia-br",
+      "duration_s": 3.93,
+      "http_s": 2.816,
+      "text": "A névoa cobriu a ponte. João, traga a lanterna e siga a minha voz.",
+      "whisper": "A névoa cobriu a ponte. João, traga a lanterna e siga minha voz.",
+      "words_match": false
+    },
+    {
+      "file": "guardia-original-2.wav",
+      "voice": "referencia-en",
+      "duration_s": 4.59,
+      "http_s": 2.242,
+      "text": "Amanhã de manhã, põe o pão de queijo na mesa e vem conversar com a gente.",
+      "whisper": "Amanhã de manhã, põe o pão de queijo na mesa e vem conversar com a gente.",
+      "words_match": true
+    },
+    {
+      "file": "guardia-br-2.wav",
+      "voice": "referencia-br",
+      "duration_s": 4.14,
+      "http_s": 2.718,
+      "text": "Amanhã de manhã, põe o pão de queijo na mesa e vem conversar com a gente.",
+      "whisper": "Amanhã de manhã, põe o pão de queijo na mesa e vem conversar com a gente.",
+      "words_match": true
+    }
+  ]
+}
