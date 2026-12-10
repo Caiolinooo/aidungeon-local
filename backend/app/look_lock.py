@@ -307,7 +307,7 @@ def _look_reply(llm_cfg: dict, messages: list[dict], *, transport=None) -> tuple
             timeout_s=240, transport=transport,
         ), llm_cfg
     except llm_client.LlmError as exc:
-        if llm_cfg.get("catalog_local") or "404" not in str(exc):
+        if llm_cfg.get("catalog_local") or not llm_cfg.get("allow_vision_fallback", True) or "404" not in str(exc):
             raise
         with db.session() as conn:
             fallback = provider_profiles.vision_llm_cfg(

@@ -39,6 +39,26 @@ def test_get_settings_defaults(client):
     assert "model_discovered" in data
 
 
+def test_vision_failure_respects_the_saved_provider_preference(client, monkeypatch):
+    from app import look_lock, provider_profiles
+
+    route = "/api/settings/llm"
+    assert client.get(route).json()["allow_vision_fallback"] is True
+    assert client.put(route, json={"allow_vision_fallback": False}).status_code == 200
+    assert client.get(route).json()["allow_vision_fallback"] is False
+    with db.session() as conn:
+        cfg = settings_store.effective_llm_settings(conn)
+
+    def unsupported(*args, **kwargs):
+        raise llm_client.LlmError("HTTP 404")
+
+    monkeypatch.setattr(llm_client, "chat_completion", unsupported)
+    monkeypatch.setattr(provider_profiles, "vision_llm_cfg",
+                        lambda *a, **kw: pytest.fail("consultou outro perfil de visão"))
+    with pytest.raises(llm_client.LlmError, match="404"):
+        look_lock._look_reply(cfg, [])
+
+
 def test_api_key_is_masked_and_never_plain(client):
     resp = client.put("/api/settings/llm", json={"api_key": "sk-secret-1234"})
     assert resp.status_code == 200

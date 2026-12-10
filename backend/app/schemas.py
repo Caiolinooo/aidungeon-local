@@ -268,6 +268,7 @@ class LlmSettingsUpdate(BaseModel):
     max_tokens: int | None = Field(default=None, ge=100, le=2048)
     streaming: bool | None = None
     disable_thinking: bool | None = None
+    allow_vision_fallback: bool | None = None
     timeout_seconds: int | None = None
     # sampler (persistidos como overrides sampler.*)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)

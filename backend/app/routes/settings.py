@@ -58,6 +58,7 @@ def _settings_response(conn, transport: Any = None) -> dict:
         "max_tokens": cfg["max_tokens"],
         "streaming": cfg["streaming"],
         "disable_thinking": cfg["disable_thinking"],
+        "allow_vision_fallback": cfg["allow_vision_fallback"],
         "timeout_seconds": cfg["timeout_seconds"],
         "temperature": cfg["temperature"],
         "top_p": cfg["top_p"],

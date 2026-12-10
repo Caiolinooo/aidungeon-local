@@ -5784,6 +5784,9 @@ components:
         streaming:
           type: boolean
           default: true
+        allow_vision_fallback:
+          type: boolean
+          description: Permitir que outro perfil salvo leia a imagem quando o modelo selecionado não aceita visão.
         disable_thinking:
           type: boolean
           default: true
@@ -5824,6 +5827,9 @@ components:
           maximum: 600
         streaming:
           type: boolean
+        allow_vision_fallback:
+          type: boolean
+          description: Permitir que outro perfil salvo leia a imagem quando o modelo selecionado não aceita visão.
         disable_thinking:
           type: boolean
         timeout_seconds:

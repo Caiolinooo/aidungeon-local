@@ -82,6 +82,7 @@ export default function Settings() {
     context_size: 65536,
     streaming: true,
     disable_thinking: true,
+    allow_vision_fallback: true,
     timeout_seconds: 180,
     ...LLM_DEFAULTS,
   })
@@ -1032,6 +1033,14 @@ export default function Settings() {
                             Desligar o raciocínio (Qwen3)
                             <span className="block text-xs text-muted">Desmarcado: só a narração pensa antes de escrever, ~15–20 s a mais por turno.</span>
                           </span>
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-secondary cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={llmForm.allow_vision_fallback}
+                            onChange={(e) => setLlmForm({ ...llmForm, allow_vision_fallback: e.target.checked })}
+                          />
+                          Usar outro perfil de IA para ler imagens se o modelo escolhido falhar
                         </label>
                       </div>
                     </div>

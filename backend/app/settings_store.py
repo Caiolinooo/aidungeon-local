@@ -32,7 +32,7 @@ _DEFAULT_COMFY_SIGMAS = (
 
 OVERRIDE_KEYS = (
     "llm.base_url", "llm.api_key", "llm.model_alias", "llm.context_size",
-    "llm.max_tokens", "llm.streaming", "llm.disable_thinking", "llm.timeout_seconds",
+    "llm.max_tokens", "llm.streaming", "llm.disable_thinking", "llm.timeout_seconds", "llm.allow_vision_fallback",
     # sampler (expostos em GET/PUT /api/settings/llm)
     "sampler.temperature", "sampler.top_p", "sampler.min_p",
     "sampler.repetition_penalty", "sampler.presence_penalty", "sampler.frequency_penalty",
@@ -272,6 +272,7 @@ def apply_llm_update(conn: sqlite3.Connection, update: dict) -> set[str]:
                        ("context_size", "llm.context_size"), ("max_tokens", "llm.max_tokens"),
                        ("streaming", "llm.streaming"),
                        ("disable_thinking", "llm.disable_thinking"),
+                       ("allow_vision_fallback", "llm.allow_vision_fallback"),
                        ("timeout_seconds", "llm.timeout_seconds"),
                        # sampler: overrides gravados como sampler.* (não llm.*)
                        ("temperature", "sampler.temperature"),
@@ -492,6 +493,7 @@ def effective_llm_settings(conn: sqlite3.Connection) -> dict:
         "max_tokens": int(ov("llm.max_tokens", sampler.get("max_tokens", 300))),
         "streaming": bool(ov("llm.streaming", llm.get("streaming", True))),
         "disable_thinking": bool(ov("llm.disable_thinking", llm.get("disable_thinking", True))),
+        "allow_vision_fallback": bool(ov("llm.allow_vision_fallback", llm.get("allow_vision_fallback", True))),
         "timeout_seconds": int(ov("llm.timeout_seconds", llm.get("timeout_seconds", 180))),
         # sampler efetivo (override sampler.* > settings.json sampler)
         "temperature": float(ov("sampler.temperature", sampler.get("temperature", 0.85))),
