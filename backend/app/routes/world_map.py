@@ -61,6 +61,26 @@ def post_travel(adventure_id: str, card_id: str,
         return result
 
 
+@router.post("/adventures/{adventure_id}/map/travel-link/{link_id}")
+def post_travel_link(adventure_id: str, link_id: str,
+                     info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Seguir uma saída ainda na névoa: o cliente só conhece o id da rota."""
+    from app import game_engine
+    with game_engine.appending(adventure_id) as conn:
+        _visible_adventure(conn, adventure_id, info.user)
+        try:
+            result = world_map.travel_link(conn, adventure_id, link_id, user=info.user)
+        except ValueError as exc:
+            if str(exc) == "realm_unknown":
+                raise GameError(409, "realm_unknown", "Esse lugar fica num reino que você ainda não conhece.") from exc
+            raise GameError(409, "travel_not_allowed", "Essa saída não parte daqui.") from exc
+        if result.get("travelled"):
+            events.record(conn, adventure_id, "travel_completed",
+                          {"from": result["from"]["id"], "to": result["location"]["id"]},
+                          entity_id=result["location"]["id"], actor=info.user)
+        return result
+
+
 class AreaRequest(BaseModel):
     name: str = Field(default="", max_length=80)
 

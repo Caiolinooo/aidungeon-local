@@ -9,6 +9,13 @@ export function coverSrc(value) {
   return ''
 }
 
+export function campaignCover(adventure, publications = []) {
+  if (!adventure) return ''
+  const publication = publications.find(p => p.id === adventure.publication_id) ||
+    publications.find(p => p.kind === 'scenario' && p.source_id && p.source_id === adventure.scenario_id)
+  return coverSrc(publication?.cover_image)
+}
+
 /** Espelha access.can_manage do backend: dono ou admin; sem sessão, ninguém. */
 export function canManage(session, owner) {
   if (!session) return false

@@ -908,6 +908,16 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
     ]
     cards = [db.attach_portrait(conn, card) for card in db.list_cards(conn, adventure_id)]
     memories = db.list_memories(conn, adventure_id)
+    # Uma viagem pelo mapa é um fato do motor, mesmo antes da próxima fala do narrador.
+    arrival = conn.execute(
+        "SELECT m.arrival_after_seq, c.title FROM map_state m JOIN story_cards c "
+        "ON c.id=m.current_card_id AND c.adventure_id=m.adventure_id "
+        "WHERE m.adventure_id=? AND m.arrival_after_seq IS NOT NULL", (adventure_id,),
+    ).fetchone()
+    if arrival:
+        anchor = arrival["arrival_after_seq"]
+        actions = [{"seq": anchor, "type": "start", "text": arrival["title"]},
+                   *(action for action in actions if action["seq"] > anchor)]
     assessment = world_facts.assess(adventure, actions, cards, memories)
     text = assessment.canon_blob
     if not text.strip():

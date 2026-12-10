@@ -11,3 +11,8 @@ export function travelTo(adventureId, cardId) {
 export function revealLocation(adventureId, cardId) {
   return request(`/adventures/${adventureId}/map/reveal/${cardId}`, { method: 'POST', body: {} })
 }
+
+// Saída na névoa: o cliente só conhece o id da rota, não o destino.
+export function travelByLink(adventureId, linkId) {
+  return request(`/adventures/${adventureId}/map/travel-link/${linkId}`, { method: 'POST', body: {} })
+}

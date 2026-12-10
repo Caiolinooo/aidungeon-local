@@ -8,12 +8,20 @@ Fog usa `location_links.discovered`: o payload mostra o local atual, locais
 sem link (mundos já existentes) e locais com link descoberto. O destino de um
 link novo não descoberto fica de fora, sem journal, imagem ou coordenada.
 Viajar, gerar ou revelar sobe `discovered` e não rebaixa progresso antigo.
+
+Território: cada local tem uma posição fixa no plano (km). Coordenada da
+ficha ({x, y} ou {lat, lng}) vence. Sem ela, o local ganha uma posição perto
+de um vizinho de rota ou da sua região, calculada uma vez e gravada em
+`map_positions`: locais novos não empurram os antigos. O payload só leva a
+posição de quem já está visível.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import math
 import re
 from typing import Any
 
@@ -137,6 +145,8 @@ def set_current_location(conn, adventure_id: str, card_id: str) -> dict:
     conn.execute(
         "INSERT INTO map_state(adventure_id,current_card_id,updated_at) VALUES(?,?,?) "
         "ON CONFLICT(adventure_id) DO UPDATE SET current_card_id=excluded.current_card_id,"
+        "arrival_after_seq=CASE WHEN map_state.current_card_id=excluded.current_card_id "
+        "THEN map_state.arrival_after_seq END,"
         "updated_at=excluded.updated_at",
         (adventure_id, card_id, db.utcnow()),
     )
@@ -307,6 +317,142 @@ def reveal_location(conn, adventure_id: str, card_id: str) -> dict:
     return card
 
 
+# ------------------------------------------------------------ território
+DEFAULT_SPACING_KM = 10.0
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def sheet_point(card: dict | None) -> tuple[float, float] | None:
+    """Ponto em km vindo da ficha. {x, y} direto; {lat, lng|lon} projetado.
+    Latitude ou longitude fora do globo é ignorada (dado de teste, lixo)."""
+    if not card:
+        return None
+    coords = location_hierarchy(card).get("coordinates") or {}
+    x, y = _number(coords.get("x")), _number(coords.get("y"))
+    if x is not None and y is not None:
+        return x, y
+    lat = _number(coords.get("lat"))
+    lng = _number(coords.get("lng") if "lng" in coords else coords.get("lon"))
+    if lat is None or lng is None or abs(lat) > 90 or abs(lng) > 180:
+        return None
+    # Norte para cima: y cresce para o sul, como na tela.
+    return lng * 111.32 * math.cos(math.radians(lat)), -lat * 110.57
+
+
+def _unit(*parts: str) -> float:
+    digest = hashlib.sha1(":".join(parts).encode("utf-8")).digest()
+    return int.from_bytes(digest[:6], "big") / float(1 << 48)
+
+
+def _spacing(points: list[tuple[float, float]]) -> float:
+    """Distância típica entre vizinhos da ficha; padrão sem ficha."""
+    if len(points) < 2:
+        return DEFAULT_SPACING_KM
+    nearest = sorted(
+        min(math.dist(a, b) for j, b in enumerate(points) if j != i)
+        for i, a in enumerate(points)
+    )
+    value = nearest[len(nearest) // 2]
+    return value if value > 0.01 else DEFAULT_SPACING_KM
+
+
+def map_positions(conn, adventure_id: str, *, cards: list[dict] | None = None,
+                  links: list[dict] | None = None) -> dict[str, dict]:
+    """Posição estável de todos os locais: {card_id: {x, y, source}}.
+
+    Ordem de criação decide quem é posicionado primeiro. Posição automática
+    é gravada e nunca recalculada, mesmo que vizinhos mudem depois.
+    """
+    cards = cards if cards is not None else _location_cards(conn, adventure_id)
+    links = links if links is not None else _link_rows(conn, adventure_id)
+    ordered = sorted(cards, key=lambda c: (str(c.get("created_at") or ""), c["id"]))
+    positions: dict[str, dict] = {}
+    for card in ordered:
+        point = sheet_point(card)
+        if point is not None:
+            positions[card["id"]] = {"x": point[0], "y": point[1], "source": "sheet"}
+    sheet_points = [(p["x"], p["y"]) for p in positions.values()]
+    for row in conn.execute(
+        "SELECT card_id, x, y FROM map_positions WHERE adventure_id=?", (adventure_id,),
+    ).fetchall():
+        if row["card_id"] not in positions:
+            positions[row["card_id"]] = {"x": float(row["x"]), "y": float(row["y"]),
+                                         "source": "auto"}
+    spacing = _spacing(sheet_points)
+    neighbours: dict[str, list[str]] = {}
+    for link in links:
+        a, b = link.get("from_card_id"), link.get("to_card_id")
+        if a and b:
+            neighbours.setdefault(a, []).append(b)
+            neighbours.setdefault(b, []).append(a)
+    rank = {card["id"]: i for i, card in enumerate(ordered)}
+    regions: dict[str, list[str]] = {}
+    for card in ordered:
+        place = location_hierarchy(card)
+        key = f"{place.get('world') or ''}|{place.get('region') or ''}"
+        regions.setdefault(key, []).append(card["id"])
+    fresh: list[tuple[str, float, float]] = []
+    for card in ordered:
+        card_id = card["id"]
+        if card_id in positions:
+            continue
+        placed = [(p["x"], p["y"]) for p in positions.values()]
+        linked = sorted((n for n in neighbours.get(card_id, []) if n in positions),
+                        key=lambda n: rank.get(n, 1 << 30))
+        place = location_hierarchy(card)
+        region_key = f"{place.get('world') or ''}|{place.get('region') or ''}"
+        same_region = [positions[n] for n in regions.get(region_key, [])
+                       if n in positions and region_key != "|"]
+        if not placed:
+            anchor, radius = (0.0, 0.0), 0.0
+        elif linked:
+            anchor, radius = (positions[linked[0]]["x"], positions[linked[0]]["y"]), spacing
+        elif same_region:
+            anchor = (sum(p["x"] for p in same_region) / len(same_region),
+                      sum(p["y"] for p in same_region) / len(same_region))
+            radius = spacing
+        else:
+            # Raiz nova (outra região, sem rota): fora do que já existe.
+            cx = sum(p[0] for p in placed) / len(placed)
+            cy = sum(p[1] for p in placed) / len(placed)
+            reach = max(math.dist((cx, cy), p) for p in placed)
+            anchor, radius = (cx, cy), reach + spacing * 2.2
+        base = _unit(adventure_id, card_id) * math.tau
+        point = anchor
+        if radius > 0:
+            point = None
+            for ring in range(8):
+                r = radius * (1 + 0.45 * ring)
+                for step in range(12):
+                    angle = base + step * 2.39996  # ângulo áureo
+                    candidate = (anchor[0] + math.cos(angle) * r,
+                                 anchor[1] + math.sin(angle) * r)
+                    if all(math.dist(candidate, p) >= spacing * 0.7 for p in placed):
+                        point = candidate
+                        break
+                if point:
+                    break
+            if point is None:
+                point = (anchor[0] + math.cos(base) * radius * 4,
+                         anchor[1] + math.sin(base) * radius * 4)
+        x, y = round(point[0], 3), round(point[1], 3)
+        positions[card_id] = {"x": x, "y": y, "source": "auto"}
+        fresh.append((card_id, x, y))
+    for card_id, x, y in fresh:
+        conn.execute(
+            "INSERT OR IGNORE INTO map_positions(adventure_id,card_id,x,y,created_at) "
+            "VALUES(?,?,?,?,?)",
+            (adventure_id, card_id, x, y, db.utcnow()),
+        )
+    return positions
+
+
 def _public_links(conn, adventure_id: str, card_id: str,
                   revealed: set[str]) -> list[dict]:
     """Saída conhecida leva título e destino. Saída na névoa não leva
@@ -359,6 +505,10 @@ def travel(conn, adventure_id: str, to_card_id: str, user: str = "") -> dict:
         raise ValueError("realm_unknown")
     reveal_location(conn, adventure_id, to_card_id)
     destination = set_current_location(conn, adventure_id, to_card_id)
+    conn.execute(
+        "UPDATE map_state SET arrival_after_seq=(SELECT COALESCE(MAX(seq),0) FROM actions "
+        "WHERE adventure_id=?) WHERE adventure_id=?", (adventure_id, adventure_id),
+    )
     from app.sim import travel as sim_travel
     trip = sim_travel.after_travel(conn, adventure_id, current, destination, user=user or "")
     trip["traveler"] = user or ""
@@ -379,16 +529,42 @@ def travel(conn, adventure_id: str, to_card_id: str, user: str = "") -> dict:
     }
 
 
+def travel_link(conn, adventure_id: str, link_id: str, user: str = "") -> dict:
+    """Viaja por uma saída do local atual sem que o cliente saiba o destino.
+
+    Saída na névoa só expõe o id da rota. Rota que não sai daqui falha com o
+    mesmo erro de rota inexistente, sem dizer para onde iria.
+    """
+    current = current_location(conn, adventure_id)
+    if current is None:
+        raise ValueError("no_current_location")
+    row = conn.execute(
+        "SELECT * FROM location_links WHERE adventure_id=? AND id=?",
+        (adventure_id, link_id),
+    ).fetchone()
+    target = None
+    if row:
+        if row["from_card_id"] == current["id"]:
+            target = row["to_card_id"]
+        elif row["to_card_id"] == current["id"] and int(row["bidirectional"] or 0):
+            target = row["from_card_id"]
+    if not target:
+        raise ValueError("location_not_connected")
+    return travel(conn, adventure_id, target, user=user)
+
+
 def map_payload(conn, adventure_id: str, *, viewer: str | None = None) -> dict:
     adventure = db.get_adventure(conn, adventure_id) or {}
     cards = _location_cards(conn, adventure_id)
     current = current_location(conn, adventure_id)
     current_id = current["id"] if current else None
+    links = _link_rows(conn, adventure_id)
     revealed = _revealed_ids(
-        cards, _link_rows(conn, adventure_id), current_id,
+        cards, links, current_id,
         include_unlinked=_viewer_sees_unlinked(adventure, viewer),
     )
     revealed_cards = [card for card in cards if card["id"] in revealed]
+    positions = map_positions(conn, adventure_id, cards=cards, links=links)
     from app.sim import realms, state as sim_state
     sim = sim_state.load(adventure)
     nodes = []
@@ -405,6 +581,11 @@ def map_payload(conn, adventure_id: str, *, viewer: str | None = None) -> dict:
             "image": image,
             "links": _public_links(conn, adventure_id, card["id"], revealed),
             "hierarchy": place,
+            "position": {
+                "x": round(positions[card["id"]]["x"], 2),
+                "y": round(positions[card["id"]]["y"], 2),
+                "source": positions[card["id"]]["source"],
+            },
         })
     player = db.player_character(conn, adventure_id, adventure.get("owner") or "")
     from app import progression
@@ -426,6 +607,8 @@ def map_payload(conn, adventure_id: str, *, viewer: str | None = None) -> dict:
         "npc_relations": progression.relationship_context(revealed_cards),
         "area": (realms.current_area(sim, current_id) or {}).get("name") or "",
         "realms": realms.public(sim),
+        # Semente do terreno desenhado: deriva só do id da aventura.
+        "terrain_seed": int(_unit("terrain", adventure_id) * 2_147_483_647),
     }
 
 

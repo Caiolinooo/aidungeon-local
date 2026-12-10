@@ -1072,6 +1072,7 @@ def list_adventure_summaries(conn: sqlite3.Connection) -> list[dict]:
             "turn_user": adv.get("turn_user") or "",
             "dm_mode": bool(adv.get("dm_mode")),
             "action_count": count,
+            "scenario_id": adv["scenario_id"], "publication_id": adv["publication_id"],
             "last_excerpt": excerpt, "updated_at": adv["updated_at"],
         })
     return out

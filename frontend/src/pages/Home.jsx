@@ -9,10 +9,11 @@ import Modal from '../components/Modal.jsx'
 import GenerateAdventureModal from '../components/GenerateAdventureModal.jsx'
 import PublicationPlayModal from '../components/PublicationPlayModal.jsx'
 import { getPublication, listPublications } from '../api/publications.js'
-import { adventuresByRecent, canManage, fallbackArt, initialOf, worldsForHome } from './homeEntry.js'
+import { adventuresByRecent, campaignCover, canManage, fallbackArt, initialOf, worldsForHome } from './homeEntry.js'
 import ReaderPreferencesModal from '../components/ReaderPreferencesModal.jsx'
 import { fmtDate } from '../utils.js'
 import { useConfirm } from '../confirm.jsx'
+import { downloadPackage, duplicateAdventure, importAnyBackup, importSummary } from '../api/portability.js'
 import {
   Upload,
   Download,
@@ -29,6 +30,8 @@ import {
   ShieldCheck,
   Play,
   Feather,
+  Copy,
+  Package,
 } from 'lucide-react'
 
 // Tela 1 — Home: entrada do jogo. Primeiro a tarefa do jogador — continuar a
@@ -181,6 +184,7 @@ export default function Home() {
       onClose={() => setMenuOpenId(null)}
       onRename={() => setRenaming(a)}
       onDelete={() => setDeleting(a)}
+      onDuplicated={load}
       toast={toast}
     />
   )
@@ -215,7 +219,7 @@ export default function Home() {
         </a>
       </div>
 
-      <FeaturedAdventure adventure={featured} session={session} menu={cardMenu(featured)} />
+      <FeaturedAdventure cover={campaignCover(featured, publications)} adventure={featured} session={session} menu={cardMenu(featured)} />
 
       {others.length > 0 && (
         <div>
@@ -370,7 +374,7 @@ export default function Home() {
               Nova aventura (lista completa)
             </ToolButton>
             <ToolButton onClick={() => setShowImport(true)} icon={<Upload className="h-4 w-4" />}>
-              Importar backup do AI Dungeon
+              Importar backup ou pacote
             </ToolButton>
             <ToolButton
               onClick={backupAll}
@@ -474,13 +478,13 @@ function AdventureBadges({ adventure: a, session }) {
   )
 }
 
-function FeaturedAdventure({ adventure: a, session, menu }) {
+function FeaturedAdventure({ adventure: a, cover, session, menu }) {
   return (
     <Link
       to={`/play/${a.id}`}
       className={`group relative grid overflow-hidden rounded-3xl border border-subtle bg-elevated shadow-lg shadow-canvas/40 transition hover:border-accent-pri/60 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] ${focusRing}`}
     >
-      <CoverArt seed={a.title} className="h-20 sm:h-full sm:min-h-56" />
+      <CoverArt key={cover} src={cover} seed={a.title} className="h-20 sm:h-full sm:min-h-56" />
       <div className="flex min-w-0 flex-col gap-3 p-5 sm:p-7">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
@@ -975,7 +979,7 @@ function ImportModal({ onClose, onImported }) {
     if (!file) return
     setImporting(true)
     try {
-      const r = await api.importBackup(file)
+      const r = await importAnyBackup(file)
       setReport(r)
       onImported?.()
     } catch (e) {
@@ -986,14 +990,15 @@ function ImportModal({ onClose, onImported }) {
   }
 
   return (
-    <Modal title="Importar backup do AI Dungeon" onClose={onClose}>
+    <Modal title="Importar backup ou pacote" onClose={onClose}>
       {!report ? (
         <div className="flex flex-col gap-4">
           <p className="text-sm text-secondary">
             Escolha o <code className="text-secondary">.zip</code> exportado do AI Dungeon
-            (contém <code className="text-secondary">metadata.json</code> +{' '}
-            <code className="text-secondary">actions-*.json</code>). A história continua do
-            ponto exato em que parou.
+            (<code className="text-secondary">metadata.json</code> +{' '}
+            <code className="text-secondary">actions-*.json</code>) ou um pacote completo
+            salvo aqui (<code className="text-secondary">.aidl.zip</code>, com estado do motor,
+            memórias dos NPCs e mídias incluídas). Você verá o que foi restaurado antes de abrir a história.
           </p>
           <button
             onClick={() => fileRef.current?.click()}
@@ -1023,7 +1028,7 @@ function ImportModal({ onClose, onImported }) {
               disabled={!file || importing}
               className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50"
             >
-              {importing ? 'Importing…' : 'Import'}
+              {importing ? 'Importando…' : 'Importar'}
             </button>
           </div>
         </div>
@@ -1034,13 +1039,13 @@ function ImportModal({ onClose, onImported }) {
             <>
               <div className="rounded-lg border border-accent-900 bg-accent-950/40 p-4">
                 <h3 className="font-semibold text-accent-pri">
-                  Import complete — {report.imported} adventure{report.imported === 1 ? '' : 's'} imported
+                  Importação concluída · {report.imported} {report.imported === 1 ? 'aventura' : 'aventuras'}
                 </h3>
                 <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
                   {(report.results || []).map((r, i) => (
                     <li key={r.adventure_id ?? i} className="flex items-baseline justify-between gap-2 rounded bg-surface/60 px-2 py-1 text-sm">
                       <span className="truncate text-primary">{r.title}</span>
-                      <span className="shrink-0 text-xs text-muted">{r.actions_imported ?? 0} actions</span>
+                      <span className="shrink-0 text-xs text-muted">{r.actions_imported ?? 0} ações</span>
                     </li>
                   ))}
                 </ul>
@@ -1053,7 +1058,7 @@ function ImportModal({ onClose, onImported }) {
                 return warnings.length > 0 ? (
                   <div className="rounded-lg border border-warn-900 bg-warn-950/40 p-3">
                     <h4 className="mb-1 text-sm font-semibold text-warn-300">
-                      Warnings ({warnings.length})
+                      Avisos ({warnings.length})
                     </h4>
                     <ul className="max-h-40 list-disc overflow-y-auto pl-5 text-xs text-warn-200/80">
                       {warnings.map((w, i) => (
@@ -1069,59 +1074,61 @@ function ImportModal({ onClose, onImported }) {
                   onClick={onClose}
                   className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov"
                 >
-                  Done
+                  Concluir
                 </button>
               </div>
             </>
           ) : (
-            <>
-              <div className="rounded-lg border border-accent-900 bg-accent-950/40 p-4">
-                <h3 className="font-semibold text-accent-pri">Import complete — “{report.title}”</h3>
-            <ul className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
-              <li className="rounded bg-surface/60 p-2">
-                <div className="text-xl font-bold text-primary">{report.actions_imported ?? 0}</div>
-                <div className="text-xs text-muted">ações</div>
-              </li>
-              <li className="rounded bg-surface/60 p-2">
-                <div className="text-xl font-bold text-primary">{report.cards_imported ?? 0}</div>
-                <div className="text-xs text-muted">fichas</div>
-              </li>
-              <li className="rounded bg-surface/60 p-2">
-                <div className="text-xl font-bold text-primary">{report.memories_imported ?? 0}</div>
-                <div className="text-xs text-muted">memórias</div>
-              </li>
-            </ul>
-          </div>
-
-          {report.warnings?.length > 0 && (
-            <div className="rounded-lg border border-warn-900 bg-warn-950/40 p-3">
-              <h4 className="mb-1 text-sm font-semibold text-warn-300">
-                Warnings ({report.warnings.length})
-              </h4>
-              <ul className="max-h-40 list-disc overflow-y-auto pl-5 text-xs text-warn-200/80">
-                {report.warnings.map((w, i) => (
-                  <li key={i}>{w}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2">
-            <button onClick={onClose} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-surface">
-              Fechar
-            </button>
-            <button
-              onClick={() => navigate(`/play/${report.adventure_id}`)}
-              className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov"
-            >
-              ▶ Open adventure
-            </button>
-          </div>
-            </>
+            <SingleImportReport summary={importSummary(report)} onClose={onClose} navigate={navigate} />
           )}
         </div>
       )}
     </Modal>
+  )
+}
+
+// Resumo de uma aventura importada (ZIP do AI Dungeon ou pacote nativo).
+function SingleImportReport({ summary, onClose, navigate }) {
+  if (!summary) return null
+  return (
+    <>
+      <div className="rounded-lg border border-accent-900 bg-accent-950/40 p-4">
+        <h3 className="font-semibold text-accent-pri">Importação concluída — “{summary.title}”</h3>
+        <ul className="mt-2 grid grid-cols-2 gap-2 text-center text-sm sm:grid-cols-4">
+          {summary.stats.map(([label, value]) => (
+            <li key={label} className="rounded bg-surface/60 p-2">
+              <div className="text-xl font-bold text-primary">{value}</div>
+              <div className="text-xs text-muted">{label}</div>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {summary.warnings.length > 0 && (
+        <div className="rounded-lg border border-warn-900 bg-warn-950/40 p-3">
+          <h4 className="mb-1 text-sm font-semibold text-warn-300">
+            Avisos ({summary.warnings.length})
+          </h4>
+          <ul className="max-h-40 list-disc overflow-y-auto pl-5 text-xs text-warn-200/80">
+            {summary.warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="flex justify-end gap-2">
+        <button onClick={onClose} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-surface">
+          Fechar
+        </button>
+        <button
+          onClick={() => navigate(`/play/${summary.adventureId}`)}
+          className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov"
+        >
+          ▶ Abrir aventura
+        </button>
+      </div>
+    </>
   )
 }
 
@@ -1130,8 +1137,9 @@ function ImportModal({ onClose, onImported }) {
 // um <Link> para /play/:id, então TODO clique aqui dentro precisa de
 // preventDefault + stopPropagation para não navegar. Fecha ao clicar fora
 // (mousedown no document) ou no Esc.
-function AdventureMenu({ adventure, open, onToggle, onClose, onRename, onDelete, toast }) {
+function AdventureMenu({ adventure, open, onToggle, onClose, onRename, onDelete, onDuplicated, toast }) {
   const rootRef = useRef(null)
+  const [busy, setBusy] = useState('')
 
   useEffect(() => {
     if (!open) return
@@ -1165,6 +1173,35 @@ function AdventureMenu({ adventure, open, onToggle, onClose, onRename, onDelete,
     }
   }
 
+  // Pacote completo: estado do motor, memórias de NPC, imagens, referências e vozes.
+  const savePackage = async () => {
+    onClose()
+    setBusy('package')
+    try {
+      const blob = await downloadPackage(adventure.id)
+      downloadBlob(blob, `${slugify(adventure.title)}.aidl.zip`)
+    } catch (e) {
+      toast(e.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  // Ramo independente: a cópia tem ids, arquivos e estado próprios.
+  const duplicate = async () => {
+    onClose()
+    setBusy('duplicate')
+    try {
+      const copy = await duplicateAdventure(adventure.id)
+      toast(`Cópia criada: “${copy.title}”`)
+      onDuplicated?.(copy)
+    } catch (e) {
+      toast(e.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
   const itemCls =
     'block w-full px-3 py-2 text-left text-sm text-secondary hover:bg-surface hover:text-primary'
 
@@ -1179,7 +1216,7 @@ function AdventureMenu({ adventure, open, onToggle, onClose, onRename, onDelete,
         <MoreVertical className="w-4 h-4" />
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-30 mt-1 w-44 overflow-hidden rounded-xl border border-subtle bg-surface py-1 shadow-xl">
+        <div className="absolute right-0 top-full z-30 mt-1 w-56 overflow-hidden rounded-xl border border-subtle bg-surface py-1 shadow-xl">
           <button
             className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-secondary hover:bg-elevated hover:text-primary transition"
             onClick={() => {
@@ -1195,7 +1232,24 @@ function AdventureMenu({ adventure, open, onToggle, onClose, onRename, onDelete,
             onClick={exportZip}
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Exportar .zip</span>
+            <span>Exportar .zip (AI Dungeon)</span>
+          </button>
+          <button
+            className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-secondary hover:bg-elevated hover:text-primary transition disabled:opacity-50"
+            onClick={savePackage}
+            disabled={!!busy}
+            title="Estado do motor, memórias dos NPCs, imagens, referências e vozes"
+          >
+            <Package className="w-3.5 h-3.5" />
+            <span>Salvar pacote completo</span>
+          </button>
+          <button
+            className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-secondary hover:bg-elevated hover:text-primary transition disabled:opacity-50"
+            onClick={duplicate}
+            disabled={!!busy}
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Duplicar</span>
           </button>
           <button
             className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-danger-400 hover:bg-danger-950/40 hover:text-danger-300 transition"

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  adventuresByRecent, canManage, coverSrc, fallbackArt, initialOf, worldsForHome,
+  adventuresByRecent, campaignCover, canManage, coverSrc, fallbackArt, initialOf, worldsForHome,
 } from '../src/pages/homeEntry.js'
 
 test('capa aceita só http(s) ou caminho local, nunca protocolo-relativo', () => {
@@ -65,4 +65,14 @@ test('arte de fallback é estável e inicial respeita acentos', () => {
   assert.notEqual(fallbackArt('Vale'), fallbackArt('Ilha'))
   assert.equal(initialOf('  élfico'), 'É')
   assert.equal(initialOf(''), '✦')
+})
+
+test('retomada usa a publicação exata ou a origem do cenário', () => {
+  const pubs = [
+    { id: 'p1', source_id: 'w1', kind: 'scenario', cover_image: '/mundos/a.webp' },
+    { id: 'p2', source_id: 'w2', kind: 'scenario', cover_image: '/mundos/b.webp' },
+  ]
+  assert.equal(campaignCover({ publication_id: 'p2', scenario_id: 'w1' }, pubs), '/mundos/b.webp')
+  assert.equal(campaignCover({ scenario_id: 'w1' }, pubs), '/mundos/a.webp')
+  assert.equal(campaignCover({ title: 'w1' }, pubs), '')
 })

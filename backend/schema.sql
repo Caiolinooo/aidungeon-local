@@ -362,9 +362,19 @@ CREATE TABLE IF NOT EXISTS location_links(
 CREATE INDEX IF NOT EXISTS idx_location_links_adventure
   ON location_links(adventure_id, discovered);
 
+CREATE TABLE IF NOT EXISTS map_positions(
+  adventure_id TEXT NOT NULL REFERENCES adventures(id) ON DELETE CASCADE,
+  card_id TEXT NOT NULL REFERENCES story_cards(id) ON DELETE CASCADE,
+  x REAL NOT NULL,
+  y REAL NOT NULL,
+  created_at TEXT,
+  PRIMARY KEY(adventure_id, card_id)
+);
+
 CREATE TABLE IF NOT EXISTS map_state(
   adventure_id TEXT PRIMARY KEY REFERENCES adventures(id) ON DELETE CASCADE,
   current_card_id TEXT REFERENCES story_cards(id) ON DELETE SET NULL,
+  arrival_after_seq INTEGER,
   updated_at TEXT
 );
 
