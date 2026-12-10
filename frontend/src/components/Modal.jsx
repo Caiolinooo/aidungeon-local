@@ -39,7 +39,10 @@ export default function Modal({
         className="fixed inset-0 z-40 flex items-end justify-center bg-canvas/70 p-3 sm:items-center sm:p-4"
         style={isMinimized ? { display: 'none' } : undefined}
         onPointerDown={(e) => {
-          if (e.target === e.currentTarget) onClose?.()
+          if (e.target === e.currentTarget) {
+            e.preventDefault()
+            onClose?.()
+          }
         }}
       >
         <div

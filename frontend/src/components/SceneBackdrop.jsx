@@ -43,6 +43,7 @@ function namedIn(text, title) {
 export default function SceneBackdrop({
   adventureId,
   storyText,
+  refreshKey,
   generating,
   playerAction,
   onSceneChange,
@@ -98,7 +99,7 @@ export default function SceneBackdrop({
       dead = true
       window.clearTimeout(timer)
     }
-  }, [adventureId, storyText, generating])
+  }, [adventureId, storyText, refreshKey, generating])
 
   // Fundo e retrato prontos: um sync, sem esperar o poll de 4s. O poll segue como fallback.
   useEffect(() => {

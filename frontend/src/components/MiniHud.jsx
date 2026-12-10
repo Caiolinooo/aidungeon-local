@@ -1,12 +1,12 @@
 import {
-  Activity, Bandage, BatteryLow, Coins, Dna, Flag, Frown, GlassWater, Heart, HeartPulse, Map as MapIcon,
+  Activity, Bandage, BatteryLow, Clapperboard, Coins, Dna, Flag, Frown, GlassWater, Heart, HeartPulse, Map as MapIcon,
   ScrollText, ShowerHead, Skull, Sparkles, Swords, Toilet, UserRound, Users, Utensils,
 } from 'lucide-react'
 import { NEED_LABEL } from './lifeView.js'
 import { endedSeal, hudWhen, presentHud } from './turnResultView.js'
 
 // Barra da cena, no alto da partida (como no Voyage): os atalhos Personagem,
-// Diário e Mapa em pílulas, depois a hora, o clima e o lugar; vida, corpo,
+// Diário, Mapa e Cena (leitura cinematográfica) em pílulas, depois a hora, o clima e o lugar; vida, corpo,
 // nível, ouro, combate e missão à direita. Quem está na cena fica na fileira
 // de cartões logo abaixo (ChatAvatarDock).
 
@@ -98,7 +98,7 @@ function Bar({ pct, className }) {
   )
 }
 
-function Shortcut({ icon: Icon, label, title, onClick }) {
+function Shortcut({ icon: Icon, label, title, onClick, pressed }) {
   if (!onClick) return null
   return (
     <button
@@ -106,6 +106,7 @@ function Shortcut({ icon: Icon, label, title, onClick }) {
       onClick={onClick}
       title={title}
       aria-label={title}
+      aria-pressed={pressed}
       className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-subtle bg-elevated px-2 text-xs font-semibold text-primary shadow-sm transition hover:border-accent-pri/60 hover:bg-surface sm:min-h-8 sm:min-w-0 sm:px-3"
     >
       <Icon className="h-4 w-4 text-accent-pri" aria-hidden="true" />
@@ -123,6 +124,8 @@ export default function MiniHud({
   onOpenCharacter,
   onOpenJournal,
   onOpenMap,
+  onOpenNovel,
+  novelOpen,
 }) {
   const engine = presentHud(rawHud)
   const place = scene?.location || engine?.here || ''
@@ -148,7 +151,7 @@ export default function MiniHud({
   const hasStatus = Boolean(seal || engine?.hp || engine?.level || engine?.gold || engine?.quest || bodyView)
     || (engine?.foes.length ?? 0) > 0
     || stats.length > 0 || pain > 0 || conditions.length > 0 || hud.length > 0
-  const hasShortcuts = Boolean(onOpenCharacter || onOpenJournal || onOpenMap)
+  const hasShortcuts = Boolean(onOpenCharacter || onOpenJournal || onOpenMap || onOpenNovel)
   if (!hasScene && !hasStatus && !hasShortcuts) return null
 
   const conditionText = conditions
@@ -167,6 +170,13 @@ export default function MiniHud({
             <Shortcut icon={UserRound} label="Personagem" title="Personagem: ficha, atributos e inventário" onClick={onOpenCharacter} />
             <Shortcut icon={ScrollText} label="Diário" title="Diário: missões e regras" onClick={onOpenJournal} />
             <Shortcut icon={MapIcon} label="Mapa" title="Mapa e locais do mundo" onClick={onOpenMap} />
+            <Shortcut
+              icon={Clapperboard}
+              label="Cena"
+              title="Cena: leitura cinematográfica e replay, sem sair da partida"
+              onClick={onOpenNovel}
+              pressed={onOpenNovel ? Boolean(novelOpen) : undefined}
+            />
           </div>
         )}
 

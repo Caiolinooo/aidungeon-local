@@ -75,11 +75,12 @@
   object-position: center top;
 }
 
+/* Sem imagem, o rótulo do lugar fica no alto, longe dos retratos e da caixa. */
 .vn-plate {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 0.4rem;
   padding: 2rem;
   text-align: center;
@@ -463,4 +464,20 @@
   .vn-person.is-speaker {
     transform: none;
   }
+}
+
+/* Replay por cima da partida (Play → Cena): cobre a tela e não desmonta o jogo. */
+.vn-embedded {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.vn-link-btn {
+  cursor: pointer;
+}
+
+.vn-root :focus-visible {
+  outline: 2px solid rgb(var(--accent-primary-rgb));
+  outline-offset: 2px;
 }

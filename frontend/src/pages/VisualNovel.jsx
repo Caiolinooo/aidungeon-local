@@ -2,7 +2,12 @@
 // Param de produção: `id` ou `adventureId` via useParams. Sem props de mock.
 // Replay navega o registro. A resposta própria só sai no beat mais recente,
 // pelo POST /action (stream). Escolhas do replay não enviam ação nova.
+// Dentro da partida (Play → "Cena"), o mesmo replay abre por cima do jogo
+// (`embedded`): agir volta ao compositor do Play, que é o único caminho da
+// ação ali, e o replay retoma no beat em que o jogador parou.
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDialog } from '../hooks/useDialog.js'
+import { loadNovelSpot, resumeCursor, saveNovelSpot } from '../components/sceneTalk.js'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../api.js'
 import {
@@ -39,7 +44,13 @@ const REPLY_TYPES = [
 
 export default function VisualNovel() {
   const params = useParams()
-  const adventureId = String(params.adventureId || params.id || '').trim()
+  return <VisualNovelView adventureId={String(params.adventureId || params.id || '').trim()} />
+}
+
+// embedded: camada sobre o Play. onExit fecha (Esc também); onAct fecha e
+// leva o foco ao compositor da partida.
+export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }) {
+  const dialogRef = useDialog(embedded, onExit)
   const [reloadToken, setReloadToken] = useState(0)
   const [status, setStatus] = useState(adventureId ? 'loading' : 'missing')
   const [error, setError] = useState(null)
@@ -84,7 +95,7 @@ export default function VisualNovel() {
     loadVisualNovel(adventureId, { signal: controller.signal })
       .then((next) => {
         setModel(next)
-        setCursor(initialCursor())
+        setCursor(resumeCursor(loadNovelSpot(adventureId), next.beats))
         setStatus('ready')
       })
       .catch((err) => {
@@ -106,6 +117,17 @@ export default function VisualNovel() {
   const stageBeat = beat && turnBeats.length > 1
     ? { ...beat, cast: mergeCast(turnBeats) }
     : beat
+
+  // Lembra onde parou (pelo beat, não pelo índice) para retomar amanhã.
+  useEffect(() => {
+    if (status !== 'ready' || beats.length === 0) return
+    const at = viewIndex(cursor, beats.length)
+    saveNovelSpot(adventureId, at >= beats.length - 1 ? null : beats[at])
+  }, [status, beats, cursor, adventureId])
+
+  const actHere = embedded && onAct
+    ? <ActHere onAct={onAct} />
+    : null
 
   const imageIds = useMemo(() => {
     const ids = new Set()
@@ -134,7 +156,9 @@ export default function VisualNovel() {
       })
       if (!command) return
       event.preventDefault()
-      setCursor((current) => reduceNovel(current, command, beats.length))
+      // End leva ao último trecho, onde se age; não ao "fim do registro".
+      const next = command.type === 'end' ? { type: 'jump', index: beats.length - 1 } : command
+      setCursor((current) => reduceNovel(current, next, beats.length))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -205,10 +229,18 @@ export default function VisualNovel() {
     )
   }
 
+  const Root = embedded ? 'div' : 'main'
+  const rootProps = embedded
+    ? { ref: dialogRef, role: 'dialog', 'aria-modal': 'true', 'aria-label': `Cena: ${model?.title || 'replay'}`, className: 'vn-root vn-embedded' }
+    : { className: 'vn-root' }
   return (
-    <main className="vn-root">
+    <Root {...rootProps}>
       <header className="vn-bar">
-        <Link className="vn-link" to={`/play/${encodeURIComponent(adventureId)}`}>Jogo</Link>
+        {embedded ? (
+          <button type="button" className="vn-link vn-link-btn" onClick={onExit}>Voltar ao jogo</button>
+        ) : (
+          <Link className="vn-link" to={`/play/${encodeURIComponent(adventureId)}`}>Jogo</Link>
+        )}
         <h1 className="vn-title">{model?.title || 'Visual novel'}</h1>
         <p className="vn-position" aria-live="polite">
           {status === 'ready' ? positionLabel(cursor.index, beats.length) : '…'}
@@ -238,7 +270,11 @@ export default function VisualNovel() {
             <button type="button" className="vn-btn vn-btn-primary" onClick={() => setReloadToken((value) => value + 1)}>
               Tentar de novo
             </button>
-            <Link className="vn-link" to={`/play/${encodeURIComponent(adventureId)}`}>Voltar ao jogo</Link>
+            {embedded ? (
+              <button type="button" className="vn-link vn-link-btn" onClick={onExit}>Voltar ao jogo</button>
+            ) : (
+              <Link className="vn-link" to={`/play/${encodeURIComponent(adventureId)}`}>Voltar ao jogo</Link>
+            )}
           </div>
         </section>
       )}
@@ -246,8 +282,8 @@ export default function VisualNovel() {
       {status === 'ready' && beats.length === 0 && (
         <section className="vn-center vn-center-start">
           <h1>{model?.title || 'Aventura sem ações'}</h1>
-          <p>Nenhuma ação foi registrada ainda. O replay não inventa cenas. A primeira resposta abaixo é enviada de verdade.</p>
-          <ReplyForm
+          <p>Nenhuma ação foi registrada ainda. O replay não inventa cenas.{actHere ? '' : ' A primeira resposta abaixo é enviada de verdade.'}</p>
+          {actHere || <ReplyForm
             type={replyType}
             draft={draft}
             phase={phase}
@@ -257,7 +293,7 @@ export default function VisualNovel() {
             onType={setReplyType}
             onDraft={setDraft}
             onSubmit={sendReply}
-          />
+          />}
         </section>
       )}
 
@@ -269,7 +305,10 @@ export default function VisualNovel() {
             {stageBeat.cast.length > 0 && <Cast beat={stageBeat} images={images} />}
             <div className="vn-box">
               {ended ? (
-                <EndPanel onRestart={() => setCursor(initialCursor())} />
+                <EndPanel
+                  onRestart={() => setCursor(initialCursor())}
+                  onLast={actHere ? () => setCursor({ index: beats.length - 1, rejected: '' }) : null}
+                />
               ) : (
                 <div aria-live="polite">
                   {turnBeats.map((item, itemIndex) => (
@@ -283,10 +322,15 @@ export default function VisualNovel() {
                   ))}
                 </div>
               )}
-              {!writable && !busy && (
-                <p className="vn-note">Para continuar a história, volte ao último beat e escreva a resposta. O meio do replay não envia ação.</p>
+              {!writable && !busy && !ended && (
+                <p className="vn-note">
+                  {actHere
+                    ? 'Você está revendo um trecho. End leva à cena atual, onde se age; o meio do replay não envia ação.'
+                    : 'Para continuar a história, volte ao último beat e escreva a resposta. O meio do replay não envia ação.'}
+                </p>
               )}
-              {showReply && (
+              {showReply && actHere}
+              {showReply && !actHere && (
                 <ReplyForm
                   type={replyType}
                   draft={draft}
@@ -324,12 +368,29 @@ export default function VisualNovel() {
                   Do início
                 </button>
               </nav>
-              <p className="vn-hint">Setas, Home e End navegam o replay. No último beat, Enter ou Ctrl+Enter envia. Shift+Enter quebra a linha.</p>
+              <p className="vn-hint">
+                {actHere
+                  ? 'Setas, Home e End navegam o replay. Esc volta ao jogo no mesmo ponto.'
+                  : 'Setas, Home e End navegam o replay. No último beat, Enter ou Ctrl+Enter envia. Shift+Enter quebra a linha.'}
+              </p>
             </div>
           </div>
         </section>
       )}
-    </main>
+    </Root>
+  )
+}
+
+// No replay embutido, agir volta ao compositor da partida: um só caminho
+// para a ação, com o rascunho e a vez que já estavam lá.
+function ActHere({ onAct }) {
+  return (
+    <div className="vn-reply">
+      <button type="button" className="vn-btn vn-btn-primary" onClick={onAct}>
+        Agir nesta cena
+      </button>
+      <p className="vn-hint">Volta ao campo de ação do jogo, com o que você já tinha escrito.</p>
+    </div>
   )
 }
 
@@ -547,13 +608,18 @@ function ReplyForm({
   )
 }
 
-function EndPanel({ onRestart }) {
+function EndPanel({ onRestart, onLast }) {
   return (
     <div>
       <p className="vn-speaker">Fim do registro</p>
       <p className="vn-text">Não há ações depois desta. Volte ao último beat para escrever a próxima resposta.</p>
       <div className="vn-nav">
-        <button type="button" className="vn-btn vn-btn-primary" onClick={onRestart}>
+        {onLast && (
+          <button type="button" className="vn-btn vn-btn-primary" onClick={onLast}>
+            Voltar à cena atual
+          </button>
+        )}
+        <button type="button" className={onLast ? 'vn-btn' : 'vn-btn vn-btn-primary'} onClick={onRestart}>
           Rever do início
         </button>
       </div>

@@ -37,6 +37,7 @@ from app.routes import (actions, adventure_scripts, adventures, assistant, cards
                         voice, runtimes)
 from app.routes import auth as auth_routes
 from app.routes import character_catalog as character_catalog_routes
+from app.routes import coop as coop_routes
 from app.routes import events as events_routes
 from app.routes import likeness as likeness_routes
 from app.routes import models as models_routes
@@ -221,6 +222,10 @@ app.include_router(voice.router, prefix="/api", tags=["voice"],
 app.include_router(health.router, prefix="/api", tags=["health"],
                    dependencies=_protected)
 app.include_router(world_map_routes.router, prefix="/api", tags=["world-map"],
+                   dependencies=_protected)
+app.include_router(coop_routes.router, prefix="/api/adventures", tags=["coop"],
+                   dependencies=_protected)
+app.include_router(coop_routes.join_router, prefix="/api/coop", tags=["coop"],
                    dependencies=_protected)
 
 # --- Grok (G4): eventos em SSE. Fora do _protected porque o EventSource do

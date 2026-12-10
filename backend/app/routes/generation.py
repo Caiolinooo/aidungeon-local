@@ -18,7 +18,7 @@ from typing import Any, AsyncIterator, Callable, Iterator
 from fastapi import APIRouter, Depends, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app import auth, db, events, game_engine
+from app import auth, coop, db, events, game_engine
 from app.deps import get_http_transport
 from app.errors import GameError
 from app.schemas import ActionRequest
@@ -136,6 +136,9 @@ async def post_action(adventure_id: str, body: ActionRequest,
         adv = db.get_adventure(conn, adventure_id)
         if not adv or not db.can_access_adventure(conn, adv, info.user):
             raise GameError.not_found(f"adventure {adventure_id} not found")
+        if coop.enabled(conn, adventure_id):
+            raise GameError.conflict(
+                "coop_round", "a mesa está em rodada simultânea: envie sua intenção da rodada")
         if adv.get("dm_mode") and not db.is_adventure_owner(adv, info.user):
             _require_character(conn, adv, info.user)
             intent = db.insert_intent(

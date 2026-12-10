@@ -3,6 +3,7 @@ import { ArrowUp, Dices, Globe, Mic, Square, X } from 'lucide-react'
 import { startLiveDictation } from '../liveDictation.js'
 import { api } from '../api.js'
 import { useToast } from './Toast.jsx'
+import { loadDraft, saveDraft } from './sceneTalk.js'
 
 const TABS = [
   { id: 'do', label: 'Ação', placeholder: 'O que você faz?' },
@@ -36,7 +37,7 @@ const DEFAULT_TABS = TABS
 export default function InputBar({
   disabled, disabledTurn = false, onSend, onTextChange,
   tabs = DEFAULT_TABS, inject = null, storyActions = [],
-  panelAvailable = false, panelOpen = false, onTogglePanel,
+  panelAvailable = false, panelOpen = false, onTogglePanel, draftKey = '',
 }) {
   const toast = useToast()
   const normTabs = (tabs && tabs.length ? tabs : DEFAULT_TABS).map((t) => ({
@@ -44,7 +45,9 @@ export default function InputBar({
     id: t.id || t.type || 'do',
   }))
   const [tab, setTab] = useState(normTabs[0]?.id ?? 'do')
-  const [text, setText] = useState('')
+  // draftKey (id da aventura): o rascunho sobrevive a recarregar, ao replay
+  // e a fechar a aba; some quando a ação é enviada.
+  const [text, setText] = useState(() => loadDraft(draftKey))
   const [recording, setRecording] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
   const [micHint, setMicHint] = useState('')
@@ -58,6 +61,23 @@ export default function InputBar({
   const stopLiveRef = useRef(null)
 
   const active = normTabs.find((t) => t.id === tab) ?? normTabs[0] ?? DEFAULT_TABS[0]
+
+  const draftKeyRef = useRef(draftKey)
+  useEffect(() => {
+    if (draftKeyRef.current !== draftKey) {
+      draftKeyRef.current = draftKey
+      const restored = loadDraft(draftKey)
+      setText(restored)
+      onTextChange?.(restored)
+      return
+    }
+    saveDraft(draftKey, text)
+  }, [draftKey, text, onTextChange])
+  useEffect(() => {
+    if (text) onTextChange?.(text)
+    // só no primeiro render: avisa o Play do rascunho restaurado
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Tabs dinâmicas: se a tab atual sumiu do manifesto, volta p/ a primeira.
   useEffect(() => {
@@ -82,12 +102,22 @@ export default function InputBar({
 
   const inputLocked = disabled || disabledTurn
 
-  const submit = () => {
+  const submitting = useRef(false)
+  const currentText = useRef(text)
+  currentText.current = text
+  const submit = async () => {
     const t = text.trim()
-    if (!t || inputLocked) return
-    onSend(tab, t, { webSearch: webOn })
-    setText('')
-    onTextChange?.('')
+    if (!t || inputLocked || submitting.current) return
+    submitting.current = true
+    try {
+      const accepted = await onSend(tab, t, { webSearch: webOn, fromComposer: true })
+      if (accepted && currentText.current === text && draftKeyRef.current === draftKey) {
+        setText('')
+        onTextChange?.('')
+      }
+    } finally {
+      submitting.current = false
+    }
   }
 
   // Para a gravação, cancela a transcrição e limpa stream/recorder no unmount.
@@ -277,6 +307,7 @@ export default function InputBar({
         }`}>
           <textarea
             ref={areaRef}
+            data-composer="true"
             value={text}
             onChange={(e) => {
               setText(e.target.value)

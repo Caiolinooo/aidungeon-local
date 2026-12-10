@@ -29,6 +29,7 @@ import { mentionsNpc } from './emotionDetect.js'
 import { UserRound } from 'lucide-react'
 import { mergedVisual, parseSheet, visualStateOf } from './avatarMotion.js'
 import { cardVitals } from './castCards.js'
+import { castCardAction, castCardLabel } from '../sceneTalk.js'
 import { faceHint } from '../turnResultView.js'
 
 // Selo da voz: as prontas pelo código (M1, F2…), um clone pelo nome.
@@ -39,10 +40,11 @@ function voiceLabel(voice, clonedNames) {
 }
 
 // Cartão no estilo Voyage: retrato 3:4, barra de vida quando o motor sabe a
-// vida, nome em maiúsculas embaixo. O clique abre a aba de NPCs.
+// vida, nome em maiúsculas embaixo. O clique num NPC abre a conversa; no
+// seu cartão, a ficha.
 const BAR_TONE = { good: 'bg-green-500', low: 'bg-warn-400', foe: 'bg-danger-500' }
 
-function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPlayer, onOpen, scene }) {
+function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPlayer, onOpen, scene, playerCardId }) {
   const status = parseSheet(card)?.status || ''
   const marked = status === 'dead' || status === 'missing' || status === 'injured'
   const caption = [visual?.emotion, visual?.action].filter(Boolean).join(' · ')
@@ -61,13 +63,17 @@ function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPla
     marked ? status : '',
     voice ? `Voz: ${voice}` : '',
   ].filter(Boolean).join(' · ')
+  // Mesma regra do clique no Play: sem o id da sua ficha, nenhum cartão é "você".
+  const action = castCardAction(card, playerCardId)
+  const label = [castCardLabel(card, action), tip === name ? '' : tip].filter(Boolean).join('. ')
   return (
     <button
       type="button"
       onClick={onOpen ? () => onOpen(card) : undefined}
-      title={tip}
-      aria-label={tip}
-      className="group flex w-[3.25rem] shrink-0 flex-col items-center gap-1 text-left sm:w-[4.25rem] xl:w-[4.75rem]"
+      title={action === 'talk' ? `${tip}\nClique para conversar (não gasta turno)` : tip}
+      aria-label={label}
+      data-cast-action={action}
+      className="group flex w-[3.25rem] shrink-0 flex-col items-center gap-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-pri focus-visible:ring-offset-2 focus-visible:ring-offset-canvas sm:w-[4.25rem] xl:w-[4.75rem]"
     >
       <div className={`relative aspect-[3/4] w-full overflow-hidden rounded-lg border-2 bg-surface shadow-md transition group-hover:border-accent-pri ${ring} ${scene?.stepped ? 'npc-react' : ''}`}>
         <PortraitAvatar2D
@@ -204,6 +210,7 @@ export default function ChatAvatarDock({
                 visual={mergedVisual(c, visualHints)}
                 vitals={cardVitals(c, hud, playerCardId)}
                 isPlayer={isPlayerCard(c)}
+                playerCardId={playerCardId}
                 onOpen={onOpenCard}
                 scene={sceneById.get(c.id)}
                 avatarRef={(el) => {
@@ -217,6 +224,7 @@ export default function ChatAvatarDock({
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
+          aria-expanded={!collapsed}
           title={collapsed ? 'Mostrar quem está na cena' : 'Esconder os retratos'}
           className={`shrink-0 rounded-full border border-subtle bg-surface px-2.5 py-1 text-[10px] text-secondary transition hover:text-primary ${collapsed ? '' : 'self-center'}`}
         >

@@ -384,6 +384,7 @@ export default function Home() {
             >
               {backingUp ? 'Exportando…' : 'Baixar backup (.zip)'}
             </ToolButton>
+            <ToolLink to="/entrar" icon={<UsersIcon className="h-4 w-4" />}>Entrar em uma mesa</ToolLink>
             <ToolLink to="/catalog" icon={<BookOpen className="h-4 w-4" />}>Catálogo</ToolLink>
             <ToolLink to="/users" icon={<UsersIcon className="h-4 w-4" />} className="sm:hidden">Contas e senha</ToolLink>
             {session?.admin && (

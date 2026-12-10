@@ -22,6 +22,8 @@ import ShareModal from '../components/ShareModal.jsx'
 import PublicationModal from '../components/PublicationModal.jsx'
 import ModsModal from '../components/ModsModal.jsx'
 import DmTray from '../components/DmTray.jsx'
+import CoopPanel, { useCoopTable } from '../components/CoopTable.jsx'
+import { shouldAutoResolve } from '../components/coopTable.js'
 import CharacterModal from '../components/CharacterModal.jsx'
 import GamePanel from '../components/GamePanel.jsx'
 import Drawer, { InspectorPane } from '../components/Drawer.jsx'
@@ -32,6 +34,8 @@ import GenerationPreferences from '../components/GenerationPreferences.jsx'
 import LiveFeed from '../components/LiveFeed.jsx'
 import MiniHud from '../components/MiniHud.jsx'
 import TurnResultCard from '../components/TurnResultCard.jsx'
+import SceneConversation from '../components/SceneConversation.jsx'
+import { castCardAction } from '../components/sceneTalk.js'
 import {
   ADVENTURE_ENDED_TEXT, adventureClosed, mergeTurnRules, presentTurn,
 } from '../components/turnResultView.js'
@@ -68,6 +72,8 @@ import {
 
 // Dock de retratos 2D, carregado sob demanda.
 const ChatAvatarDock = lazy(() => import('../components/avatar/ChatAvatarDock.jsx'))
+// Leitura cinematográfica (replay da visual novel) por cima da partida.
+const VisualNovelView = lazy(() => import('./VisualNovel.jsx').then((m) => ({ default: m.VisualNovelView })))
 
 function unwrapCharacter(res) {
   if (!res || typeof res !== 'object') return null
@@ -448,6 +454,10 @@ export default function Play() {
   const [simVersion, setSimVersion] = useState(0)
   const [pendingCheck, setPendingCheck] = useState(null)
   const [mapOpen, setMapOpen] = useState(false)
+  // Conversa aberta pelo retrato da cena (card do NPC) e o replay por cima do jogo.
+  const [talkCard, setTalkCard] = useState(null)
+  const [novelOpen, setNovelOpen] = useState(false)
+  const focusComposerRef = useRef(false)
   const closeMap = useCallback(() => setMapOpen(false), [])
   const mapDialogRef = useDialog(mapOpen, closeMap)
 
@@ -480,6 +490,7 @@ export default function Play() {
   const turnPhasesRef = useRef([])
   const narratingRef = useRef(false)
   const generating = gen !== null
+  const coop = useCoopTable(id, { enabled: !!id })
   const currentUser = session?.user || ''
   genRef.current = gen
   currentUserRef.current = currentUser
@@ -516,7 +527,7 @@ export default function Play() {
     && !(dmMode && isDm)
     && currentUser !== (adventure?.turn_user || '')
   )
-  const actionLocked = queuesIntent ? false : turnBlocked
+  const actionLocked = queuesIntent || coop.active ? false : turnBlocked
 
   useEffect(() => {
     if (!id || !dmMode) {
@@ -901,6 +912,9 @@ export default function Play() {
       if (!data?.id) return
       setIntents((prev) => prev.filter((item) => item.id !== data.id))
     }
+    const notifyCoop = () => window.dispatchEvent(new CustomEvent('aidl:coop-sync', { detail: id }))
+    es.addEventListener('coop_changed', notifyCoop)
+    es.addEventListener('ready', notifyCoop)
     es.addEventListener('intent_pending', onIntentPending)
     es.addEventListener('intent_approved', onIntentClosed)
     es.addEventListener('intent_rejected', onIntentClosed)
@@ -1014,6 +1028,31 @@ export default function Play() {
   const openJournal = useCallback(() => openInspectorTab('sim'), [openInspectorTab])
   const openNpcs = useCallback(() => openInspectorTab('npcs'), [openInspectorTab])
   const openMap = useCallback(() => setMapOpen(true), [])
+  const openNovel = useCallback(() => setNovelOpen(true), [])
+  const closeNovel = useCallback(() => setNovelOpen(false), [])
+  // "Agir nesta cena" no replay: fecha e põe o foco no compositor (depois que
+  // o diálogo devolve o foco ao botão que o abriu).
+  const actFromNovel = useCallback(() => {
+    focusComposerRef.current = true
+    setNovelOpen(false)
+  }, [])
+  const novelWasOpen = useRef(false)
+  useEffect(() => {
+    if (novelOpen) { novelWasOpen.current = true; return }
+    if (!novelWasOpen.current) return
+    novelWasOpen.current = false
+    if (focusComposerRef.current) {
+      focusComposerRef.current = false
+      document.querySelector('textarea[data-composer="true"]')?.focus()
+    } else if (document.activeElement === document.body) {
+      // Aberto pelo menu ⋯ (que já sumiu): o foco vai para o atalho Cena.
+      document.querySelector('button[aria-label^="Cena:"]')?.focus()
+    }
+  }, [novelOpen])
+  useEffect(() => {
+    setTalkCard(null)
+    setNovelOpen(false)
+  }, [id])
 
   const openCharacter = useCallback(async () => {
     setCharacterOpen(true)
@@ -1196,6 +1235,7 @@ export default function Play() {
         liveBeatRef.current = null
         setLiveBeat(null)
       }
+      let refused = false
       const fail = (msg, meta) => {
         if (abortRef.current !== ctrl) return
         stopLive()
@@ -1282,6 +1322,7 @@ export default function Play() {
             }
           }
           if (name === 'refused') {
+            refused = true
             stopLive()
             turnPhasesRef.current = []
             narratingRef.current = false
@@ -1292,7 +1333,7 @@ export default function Play() {
               livePlayerIdsRef.current.delete(actionId)
             }
             const sent = sentTextRef.current
-            if (sent) setInject({ text: sent, nonce: Date.now() })
+            if (sent && !streamMetaRef.current.fromComposer) setInject({ text: sent, nonce: Date.now() })
           }
         },
         onDone: (data) => {
@@ -1380,7 +1421,7 @@ export default function Play() {
       const pending = openStream
         ? openStream(streamOptions)
         : streamGeneration(path, { body, ...streamOptions })
-      Promise.resolve(pending).catch((e) => {
+      return Promise.resolve(pending).then((result) => Boolean(result?.done) && !refused).catch((e) => {
         if (e?.name === 'AbortError') return
         fail(e)
       })
@@ -1404,6 +1445,19 @@ export default function Play() {
       toast(ADVENTURE_ENDED_TEXT)
       return
     }
+    if (coop.active) {
+      // Rodada simultânea: a intenção espera a mesa; uma só narração resolve todas.
+      try {
+        const view = await coop.submit(type, text)
+        if (shouldAutoResolve(view, { iJustSubmitted: true })) resolveRound(view.round.id)
+        else toast('Intenção pronta. Esperando a mesa.')
+        return true
+      } catch (e) {
+        if (isCharacterRequired(e, e)) promptCharacter()
+        else toast(e.message || 'Não foi possível enviar a intenção')
+      }
+      return
+    }
     if (queuesIntent) {
       try {
         const res = await api.postAction(id, {
@@ -1418,6 +1472,7 @@ export default function Play() {
           ))
         }
         toast('Intenção enviada ao mestre')
+        return true
       } catch (e) {
         if (isCharacterRequired(e, e)) {
           promptCharacter()
@@ -1428,7 +1483,7 @@ export default function Play() {
       return
     }
     if (turnBlocked) return
-    streamMetaRef.current = { type }
+    streamMetaRef.current = { type, fromComposer: Boolean(opts?.fromComposer) }
     if (type === 'do' || type === 'say' || type === 'story') {
       awaitingCheckRef.current = true
       awaitingBaselineRef.current = lastPlayerAction(actionsRef.current)?.id ?? null
@@ -1440,6 +1495,11 @@ export default function Play() {
       ...(opts?.webSearch ? { web_search: true } : {}),
     }, applyStreamedAction)
   }
+
+  const resolveRound = (roundId) => runStream(
+    'action', `/adventures/${id}/coop/resolve`, { round_id: roundId },
+    (prev, data) => { coop.refresh(); return applyStreamedAction(prev, data) },
+  )
 
   const approveIntent = (intent) => {
     if (!intent?.id || generating) return
@@ -1897,8 +1957,8 @@ export default function Play() {
                 <MenuItem icon={Type} onClick={() => { setMobileMenuOpen(false); setShowReaderModal(true) }}>
                   Tipografia e tema
                 </MenuItem>
-                <MenuItem icon={BookOpen} to={`/adventures/${id}/novel`} onClick={() => setMobileMenuOpen(false)}>
-                  Visual Novel
+                <MenuItem icon={BookOpen} onClick={() => { setMobileMenuOpen(false); openNovel() }}>
+                  Cena (visual novel)
                 </MenuItem>
                 <MenuItem icon={SettingsIcon} to="/settings" onClick={() => setMobileMenuOpen(false)}>
                   Configurações
@@ -1933,6 +1993,8 @@ export default function Play() {
           onOpenCharacter={openCharacter}
           onOpenJournal={openJournal}
           onOpenMap={openMap}
+          onOpenNovel={openNovel}
+          novelOpen={novelOpen}
         />
 
         {/* Quem está na cena, como no Voyage: cartões em fileira acima da cena;
@@ -1957,7 +2019,14 @@ export default function Play() {
             }}
             hud={simHud}
             playerCardId={playerCard?.id || ''}
-            onOpenCard={(card) => (playerCard?.id && card.id === playerCard.id ? openCharacter() : openNpcs())}
+            onOpenCard={(card) => {
+              // Como no Voyage: um clique no retrato de um NPC abre a conversa
+              // na própria cena; o seu cartão abre a ficha.
+              const action = castCardAction(card, playerCard?.id || '')
+              if (action === 'character') openCharacter()
+              else if (action === 'talk') setTalkCard(card)
+              else openNpcs()
+            }}
             widthClass={colWidthCls}
             sceneCast={sceneInfo?.cast || []}
           />
@@ -1966,6 +2035,7 @@ export default function Play() {
         {/* Scene Backdrop */}
         <SceneBackdrop
           adventureId={id}
+          refreshKey={dockRefresh}
           storyText={latestStoryText}
           generating={generating}
           playerAction={lastPlayer}
@@ -2001,7 +2071,9 @@ export default function Play() {
           <main
             ref={feedRef}
             onScroll={onFeedScroll}
-            className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 py-6"
+            tabIndex={0}
+            aria-label="História. Setas, Page Up, Page Down, Home e End rolam o texto."
+            className="outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-pri/60 min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 py-6"
           >
             <div
               className={`mx-auto flex w-full min-w-0 flex-col gap-6 pb-14 sm:pb-4 transition-all duration-150 ${colWidthCls} ${fontFamilyCls}`}
@@ -2181,6 +2253,8 @@ export default function Play() {
         )}
 
 
+        <CoopPanel coop={coop} busy={generating} onResolve={resolveRound} />
+
         <DmTray
           enabled={dmMode}
           isDm={isDm}
@@ -2221,6 +2295,7 @@ export default function Play() {
           disabled={generating}
           disabledTurn={actionLocked || needsCharacter || adventureOver}
           onSend={sendAction}
+          draftKey={id}
           onTextChange={(t) => setInputDirty(t.trim().length > 0)}
           tabs={uiProfile?.tabs}
           inject={inject}
@@ -2357,6 +2432,19 @@ export default function Play() {
           }}
         />
       )}
+      {talkCard && (
+        <SceneConversation
+          adventureId={id}
+          card={talkCard}
+          onClose={() => setTalkCard(null)}
+          onOpenSheet={() => { setTalkCard(null); openNpcs() }}
+        />
+      )}
+      {novelOpen && (
+        <Suspense fallback={null}>
+          <VisualNovelView adventureId={id} embedded onExit={closeNovel} onAct={actFromNovel} />
+        </Suspense>
+      )}
       {mapOpen && (
         <div
           className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm"
@@ -2370,9 +2458,16 @@ export default function Play() {
             aria-modal="true"
             aria-label="Mapa, locais e journal do mundo"
             tabIndex={-1}
-            className="h-full min-h-0 w-[min(40rem,calc(100%-0.5rem))] min-w-0 max-w-full overflow-x-hidden border-l border-subtle bg-canvas shadow-2xl outline-none"
+            className="h-full min-h-0 w-full md:w-[min(72rem,calc(100%-0.5rem))] min-w-0 max-w-full overflow-x-hidden border-l border-subtle bg-canvas shadow-2xl outline-none"
           >
-            <WorldMap adventure={adventure} open={mapOpen} onClose={closeMap} />
+            <WorldMap adventure={adventure} open={mapOpen} onClose={closeMap}
+              onTravelled={() => {
+                refreshAdventure()
+                refreshPlayer()
+                setSimVersion((value) => value + 1)
+                setDockRefresh((value) => value + 1)
+              }}
+            />
           </div>
         </div>
       )}
