@@ -1,0 +1,159 @@
+.st-root {
+  position: relative;
+  display: inline-flex;
+}
+
+.st-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2rem;
+}
+
+.st-toggle.is-on {
+  border-color: rgb(var(--accent-primary-rgb) / 0.7);
+}
+
+.st-toggle.is-blocked {
+  border-style: dashed;
+}
+
+.st-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: rgb(var(--text-secondary-rgb));
+}
+
+.st-dot.is-live {
+  background: rgb(var(--accent-primary-rgb));
+  animation: st-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes st-pulse {
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-dot.is-live { animation: none; }
+}
+
+.st-panel {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  right: 0;
+  z-index: 20;
+  width: min(20rem, calc(100vw - 2rem));
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.8rem;
+  border-radius: 0.75rem;
+  border: 1px solid rgb(var(--border-subtle-rgb));
+  background: rgb(var(--bg-elevated-rgb));
+  color: rgb(var(--text-primary-rgb));
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+  font-size: 0.85rem;
+}
+
+.st-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.st-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.3rem;
+}
+
+.st-switch input {
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: rgb(var(--accent-primary-rgb));
+}
+
+.st-panel input[type="range"] {
+  width: 100%;
+  accent-color: rgb(var(--accent-primary-rgb));
+}
+
+.st-panel select {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgb(var(--border-subtle-rgb));
+  background: rgb(var(--bg-canvas-rgb));
+  color: rgb(var(--text-primary-rgb));
+  max-width: 100%;
+}
+
+.st-file-input {
+  display: none;
+}
+
+.st-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.st-file-actions .vn-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.st-note {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: rgb(var(--text-secondary-rgb));
+  overflow-wrap: anywhere;
+}
+
+.st-warn {
+  color: rgb(var(--accent-gold-rgb));
+}
+
+.st-status {
+  color: rgb(var(--text-primary-rgb));
+}
+
+@media (max-width: 640px) {
+  .st-toggle-text {
+    display: none;
+  }
+
+  .st-toggle {
+    position: relative;
+    width: 2.4rem;
+    min-height: 2.4rem;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .st-toggle .st-dot {
+    position: absolute;
+    top: 0.3rem;
+    right: 0.3rem;
+  }
+
+  /* Celular: folha presa embaixo, com área de toque folgada. */
+  .st-panel {
+    position: fixed;
+    top: auto;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+    width: auto;
+    max-height: 70vh;
+    overflow: auto;
+  }
+
+  .st-panel select,
+  .st-file-actions .vn-btn {
+    min-height: 2.5rem;
+  }
+}

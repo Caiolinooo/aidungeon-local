@@ -275,6 +275,25 @@ export function resetPcmPlaybackForTests() {
 
 if (typeof window !== 'undefined') prewarmPcmPlayback()
 
+// Voz tocando agora (narração ou NPC, qualquer player PCM). A trilha musical
+// escuta VOICE_EVENT para abaixar o volume enquanto alguém fala.
+export const VOICE_EVENT = 'aidl:voice-activity'
+let voicesPlaying = 0
+
+export function voicesActive() {
+  return voicesPlaying
+}
+
+function voiceChange(delta) {
+  const before = voicesPlaying > 0
+  voicesPlaying = Math.max(0, voicesPlaying + delta)
+  const after = voicesPlaying > 0
+  if (before === after || typeof window === 'undefined' || typeof CustomEvent === 'undefined') return
+  try {
+    window.dispatchEvent(new CustomEvent(VOICE_EVENT, { detail: { active: after } }))
+  } catch { /* ouvinte da trilha */ }
+}
+
 export function createPcmPlayer({ onEnded } = {}) {
   let ctx = null
   let node = null
@@ -283,8 +302,13 @@ export function createPcmPlayer({ onEnded } = {}) {
   let pending = []
   let pendingFinish = false
   let session = 0
+  let voiced = false
 
   const emitEnded = () => {
+    if (voiced) {
+      voiced = false
+      voiceChange(-1)
+    }
     if (ended) return
     ended = true
     try { onEnded?.() } catch { /* callback do chamador */ }
@@ -333,6 +357,10 @@ export function createPcmPlayer({ onEnded } = {}) {
       if (stopped || id !== session) {
         dropNode()
         return
+      }
+      if (!voiced) {
+        voiced = true
+        voiceChange(1)
       }
       for (const buf of pending) {
         node.port.postMessage({ type: 'audio', data: buf }, [buf])

@@ -28,6 +28,7 @@ import {
   submitNovelAction,
   viewIndex,
 } from '../api/visualNovel.js'
+import SoundtrackControl from '../components/soundtrack/SoundtrackControl.jsx'
 import './VisualNovel.css'
 
 const KIND_LABEL = {
@@ -245,6 +246,7 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }
         <p className="vn-position" aria-live="polite">
           {status === 'ready' ? positionLabel(cursor.index, beats.length) : '…'}
         </p>
+        <SoundtrackControl campaignId={adventureId} />
         <button
           type="button"
           className="vn-btn"
