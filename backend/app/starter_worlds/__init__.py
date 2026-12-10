@@ -17,7 +17,7 @@ def load_all() -> list[dict]:
     return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(HERE.glob("*.json"))]
 
 
-def seed(conn, owner: str) -> list[dict]:
+def seed(conn, owner: str, *, missing_only: bool = False) -> list[dict]:
     """Cria/atualiza e publica cada mundo. Devolve [{title, scenario_id, publication_id, version, created}]."""
     from app import db, publications
     from app.sim import world
@@ -30,12 +30,29 @@ def seed(conn, owner: str) -> list[dict]:
         if errors:
             raise ValueError(f"{fields['title']}: mundo inválido: {'; '.join(errors[:5])}")
         current = mine.get(fields["title"])
+        cover = entry.get("cover_image")
+        publication = None
+        if current:
+            publication = conn.execute(
+                "SELECT id, cover_image FROM publications "
+                "WHERE owner=? AND kind='scenario' AND source_id=?", (owner, current["id"]),
+            ).fetchone()
+        if publication and cover and not publication["cover_image"]:
+            if not missing_only or all(
+                current.get(key) == fields.get(key) for key in ("description", "ai_instructions")
+            ):
+                conn.execute("UPDATE publications SET cover_image=? WHERE id=?",
+                             (cover, publication["id"]))
+        if missing_only and current:
+            # A instalação pode ter editado ou despublicado o mundo.
+            continue
         if current is None:
             scenario = db.insert_scenario(conn, owner=owner, **fields)
         else:
             scenario = db.update_scenario(conn, current["id"], **fields)
         db.set_scenario_world(conn, scenario["id"], config)
-        result = publications.publish(conn, actor=owner, kind="scenario", source_id=scenario["id"])
+        result = publications.publish(conn, actor=owner, kind="scenario", source_id=scenario["id"],
+                                      cover_image=None if publication else cover)
         out.append({
             "title": fields["title"], "scenario_id": scenario["id"], "publication_id": result["id"],
             "version": result["selected_version"], "created": bool(result.get("created")),

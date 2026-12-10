@@ -45,6 +45,24 @@ def test_seed_publishes_once_and_the_catalog_marks_worlds(client):
     assert summary["rules"] == "d20" and len(summary["premade"]) >= 3 and summary["places"] >= 5
 
 
+def test_install_missing_keeps_drafts_and_custom_covers(client):
+    with db.session() as conn:
+        fields = {**starter_worlds.load_all()[2]["scenario"], "description": "Rascunho do autor"}
+        draft = db.insert_scenario(conn, owner=TEST_AUTH_USER, **fields)
+        keep, empty = starter_worlds.seed(conn, TEST_AUTH_USER, missing_only=True)
+        conn.execute("UPDATE publications SET cover_image='/minha-arte.webp' WHERE id=?",
+                     (keep["publication_id"],))
+        conn.execute("UPDATE publications SET cover_image='' WHERE id=?", (empty["publication_id"],))
+
+        assert starter_worlds.seed(conn, TEST_AUTH_USER, missing_only=True) == []
+        assert db.get_scenario(conn, draft["id"])["description"] == "Rascunho do autor"
+        assert not conn.execute("SELECT id FROM publications WHERE source_id=?",
+                                (draft["id"],)).fetchone()
+        covers = dict(conn.execute("SELECT id, cover_image FROM publications"))
+        assert covers[keep["publication_id"]] == "/minha-arte.webp"
+        assert covers[empty["publication_id"]].startswith("/mundos/")
+
+
 def test_world_json_stays_hidden_from_other_players(client):
     with db.session() as conn:
         rows = starter_worlds.seed(conn, "autora")
