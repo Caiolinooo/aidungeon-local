@@ -131,4 +131,4 @@ Antes disso, convém aceitar dois custos e cuidar de uma migração:
   - uma de embeddings na porta 8091.
 - **O que não foi feito:** nenhum serviço reiniciado, nenhuma configuração ou fila alterada, nenhuma chamada à Nous, à Voyage ou à Latitude, nenhum Colab, commit ou push. A chave do narrador foi lida do processo dentro da VM e não saiu de lá.
 - **Alcance das amostras:** uma de cada. Não houve comparação de qualidade com a Voyage nem teste de vários jogadores ao mesmo tempo.
-- **Fontes anteriores:** [deploy/vm/README.md](../../deploy/vm/README.md), [config/settings.json](../../config/settings.json), [pesquisa de voz de 9/12](../pesquisas/2026-12-09-voz-e-video/README.md) e [testes de voz em pt](../pesquisas/2026-12-09-voz-e-video/testes-pt/README.md).
+- **Fontes anteriores:** [deploy/vm/README.md](../../deploy/vm/README.md), [config/settings.json](../../config/settings.json), [pesquisa de voz de 9/12](../pesquisas/2026-12-09-voz-e-video/testes-pt/ponte-reproducao.md) e [testes de voz em pt](../pesquisas/2026-12-09-voz-e-video/testes-pt/README.md).
