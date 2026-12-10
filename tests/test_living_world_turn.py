@@ -307,6 +307,11 @@ def test_world_turn_without_rules_keeps_a_lean_record(tmp_db):
 # --- 13: o desfazer com pacote devolve NPCs e eventos -----------------------------
 
 def test_rules_turn_undo_restores_npcs_and_events(tmp_db, monkeypatch):
+    # Personalidades e encontros usam as IDs e a semente do mundo. Este cenário
+    # precisa produzir um evento para exercitar sua remoção durante o desfazer.
+    from itertools import count
+    ids_do_teste = count(1)
+    monkeypatch.setattr(db, "new_id", lambda: f"{next(ids_do_teste):032x}")
     _intent(monkeypatch, kind="none", activity="sleep", minutes=300)
     adv = _adv(pack="d20", sede=80, minute=17 * 60)
     with db.session() as conn:
@@ -318,6 +323,10 @@ def test_rules_turn_undo_restores_npcs_and_events(tmp_db, monkeypatch):
                      "relations": {ids[other]: {"trust": 70, "fear": 0, "affinity": 85}},
                      "feelings": [{"kind": "paixao", "intensity": 80, "toward": ids[other], "since": 0, "updated": 0}]}
             db.update_card(conn, adv["id"], ids[name], {"sheet": json.dumps(sheet)})
+    with db.session() as conn:
+        configured = db.get_adventure(conn, adv["id"])["sim_state"]
+        configured["rng"] = {"seed": 1, "counter": 0}
+        db.set_sim_state(conn, adv["id"], configured)
     life_before = _sim(adv["id"])["life"]
     _turn(adv["id"], "Durmo no quarto alugado", "O porto dorme.")
     moved = _sim(adv["id"])["life"]
