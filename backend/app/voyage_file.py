@@ -1,0 +1,189 @@
+"""Importa um arquivo JSON de mundo do Voyage (V38) sem chave e sem rede.
+
+Usa o mesmo conversor da Creator API (`voyage_creator.convert`), mas em vez de
+recusar o mundo inteiro devolve um relatório: o que entra, o que fica só no
+JSON integral, avisos e erros. O cenário criado é novo, do usuário que importou,
+e nunca sobrescreve outro.
+"""
+from __future__ import annotations
+
+from collections import Counter
+
+from app import db, voyage_creator
+from app.errors import GameError
+from app.sim import world
+
+MAX_FILE_BYTES = 16 * 1024 * 1024
+MAX_ERRORS = 20
+_MAX_STARTS = 30
+_START_TITLE, _START_TEXT = 200, 50000
+_TITLE = 200  # ScenarioUpdate.title: o editor precisa conseguir salvar
+
+# Seções nativas contadas no resumo, com o rótulo que a tela mostra.
+_CONFIG_LISTS = ("quests", "triggers", "items", "premade_characters", "factions", "game_modes",
+                 "traits", "trait_categories", "powers", "regions", "realms", "npc_types", "resources")
+_CONFIG_FLAGS = ("item_settings", "death", "narrator", "character_creation")
+
+
+def unwrap(raw) -> tuple[dict | None, list[str]]:
+    """Aceita {data:{world}}, {world:{initialGameState}}, {initialGameState} ou {entities}."""
+    if not isinstance(raw, dict):
+        return None, ["O arquivo precisa ser um objeto JSON."]
+    if isinstance(raw.get("data"), dict) and "world" in raw["data"]:
+        raw = raw["data"]
+    if isinstance(raw.get("world"), dict):
+        source = raw["world"]
+    elif "initialGameState" in raw:
+        source = raw
+    elif "entities" in raw:
+        source = {"initialGameState": raw}
+    else:
+        return None, ["Não encontrei world.initialGameState nem initialGameState neste arquivo."]
+    state = source.get("initialGameState")
+    if not isinstance(state, dict):
+        return None, ["initialGameState precisa ser um objeto."]
+    entities = state.get("entities", {})
+    errors = []
+    if not isinstance(entities, dict):
+        errors.append("initialGameState.entities precisa ser um objeto {id: entidade}.")
+        entities = {}
+    for entity_id, entity in entities.items():
+        if not isinstance(entity, dict) or not isinstance(entity.get("components"), dict):
+            errors.append(f"entities.{entity_id}: falta o objeto components.")
+        if len(errors) >= MAX_ERRORS:
+            break
+    for key in ("storySettings", "characterCreationSettings", "itemSettings"):
+        if key in state and not isinstance(state[key], dict):
+            errors.append(f"initialGameState.{key} precisa ser um objeto.")
+    title = source.get("title")
+    title = " ".join(title.split())[:_TITLE] if isinstance(title, str) else ""
+    description = source.get("description") if isinstance(source.get("description"), str) else ""
+    tags = [t[:40] for t in source.get("tags") or [] if isinstance(t, str) and t.strip()][:20] \
+        if isinstance(source.get("tags"), list) else []
+    world_doc = {**source, "title": title or "Mundo importado", "description": description,
+                 "tags": tags, "initialGameState": state}
+    return {"world": world_doc}, errors
+
+
+def _ignored(state: dict) -> list[str]:
+    out = [key for key in state if key not in voyage_creator.READ_SECTIONS]
+    story = state.get("storySettings")
+    if isinstance(story, dict):
+        out += [f"storySettings.{key}" for key in story if key != "worldBackground"]
+    return sorted(out)
+
+
+def _duplicates(scenario: dict, config: dict) -> list[str]:
+    notes = []
+    groups: dict[tuple, list[dict]] = {}
+    for card in scenario["story_cards"]:
+        groups.setdefault((card["type"], card["title"].casefold()), []).append(card)
+    for (kind, _), same in sorted(groups.items()):
+        if len(same) > 1:
+            ids = ", ".join(c["sheet"]["voyage_id"] for c in same)
+            notes.append(f"{len(same)} fichas '{same[0]['title']}' ({kind}) ficam separadas pelo ID: {ids}.")
+    for section, label in (("items", "itens"), ("premade_characters", "personagens prontos")):
+        names = Counter(str(row.get("name", "")).casefold() for row in config.get(section) or [])
+        for name, n in names.items():
+            if n > 1:
+                notes.append(f"{n} {label} com o nome '{name}': gatilhos por nome usam o primeiro.")
+    starts = Counter(s["title"].casefold() for s in scenario["story_starts"])
+    notes += [f"{n} inícios chamados '{t}'." for t, n in starts.items() if n > 1]
+    return notes
+
+
+def _fit_starts(starts: list[dict], warnings: list[str]) -> list[dict]:
+    if len(starts) > _MAX_STARTS:
+        warnings.append(f"{len(starts)} inícios: só os {_MAX_STARTS} primeiros entram.")
+        starts = starts[:_MAX_STARTS]
+    out, seen = [], set()
+    for row in starts:
+        title, text = row["title"].strip(), row["text"]
+        if not isinstance(text, str) or not text.strip():
+            warnings.append(f"Início '{title[:60]}' sem texto válido ficou de fora.")
+            continue
+        text = text.strip()
+        if len(title) > _START_TITLE or len(text) > _START_TEXT:
+            warnings.append(f"Início '{title[:60]}' foi encurtado ao limite local.")
+        start_id = str(row["id"])[:80]
+        if start_id in seen:
+            start_id = ""  # o banco gera uma ID nova em vez de recusar a repetida
+        seen.add(start_id)
+        out.append({"id": start_id, "title": title[:_START_TITLE], "text": text[:_START_TEXT]})
+    return out
+
+
+def _unique_title(conn, owner: str, title: str) -> str:
+    taken = {row[0].casefold() for row in conn.execute("SELECT title FROM scenarios WHERE owner=?", (owner,))}
+    if title.casefold() not in taken:
+        return title
+    n = 2
+    while True:
+        suffix = f" ({n})"
+        candidate = title[:_TITLE - len(suffix)] + suffix
+        if candidate.casefold() not in taken:
+            return candidate
+        n += 1
+
+
+def build(conn, owner: str, raw) -> dict:
+    """Relatório completo; `ok` diz se dá para criar. Não grava nada."""
+    report = {"ok": False, "title": "", "final_title": "", "preserved": {}, "skipped": {},
+              "ignored_sections": [], "duplicates": [], "warnings": [], "errors": []}
+    document, errors = unwrap(raw)
+    report["errors"] += errors
+    if document is None or errors:
+        return report
+    try:
+        scenario, config, skipped = voyage_creator.convert(document)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        report["errors"].append(f"Formato inesperado no mundo: {type(exc).__name__} {exc}"[:300])
+        return report
+    warnings = report["warnings"]
+    scenario["story_starts"] = _fit_starts(scenario["story_starts"], warnings)
+    clean, problems, notes = world.validate(config)
+    report["errors"] += [f"Regras do mundo: {p}" for p in problems[:MAX_ERRORS]]
+    warnings += notes
+    by_type = Counter(card["type"] for card in scenario["story_cards"])
+    preserved = {"story_cards." + kind: n for kind, n in sorted(by_type.items())}
+    preserved["story_starts"] = len(scenario["story_starts"])
+    for key in _CONFIG_LISTS:
+        if clean.get(key):
+            preserved[key] = len(clean[key])
+    preserved.update({key: 1 for key in _CONFIG_FLAGS if clean.get(key)})
+    if scenario.get("plot_essentials"):
+        preserved["plot_essentials"] = 1
+    state = document["world"]["initialGameState"]
+    title = document["world"]["title"]
+    report.update(title=title, final_title=_unique_title(conn, owner, title), preserved=preserved,
+                  skipped=skipped, ignored_sections=_ignored(state),
+                  duplicates=_duplicates(scenario, config),
+                  ok=not report["errors"], voyage_ids={
+                      "cards": sum(1 for c in scenario["story_cards"] if c.get("sheet", {}).get("voyage_id")),
+                      "starts": len(scenario["story_starts"])})
+    if report["final_title"] != title:
+        warnings.append(f"Você já tem um cenário '{title}'; o novo se chamará '{report['final_title']}'.")
+    report["_scenario"], report["_config"] = scenario, clean
+    return report
+
+
+def public(report: dict) -> dict:
+    return {k: v for k, v in report.items() if not k.startswith("_")}
+
+
+def create(conn, owner: str, raw) -> dict:
+    """Cria um cenário novo e editável. Recusa com a lista de erros se houver algum."""
+    report = build(conn, owner, raw)
+    if not report["ok"]:
+        raise GameError(422, "invalid_world_file", "; ".join(report["errors"][:8]) or "Arquivo inválido.")
+    # Duas confirmações concorrentes devem produzir títulos distintos.
+    conn.execute("BEGIN IMMEDIATE")
+    report["final_title"] = _unique_title(conn, owner, report["title"])
+    fields = dict(report["_scenario"], title=report["final_title"])
+    fields["tags"] = list(dict.fromkeys([*fields.get("tags", []), "Voyage"]))
+    try:
+        scenario = db.insert_scenario(conn, owner=owner, **fields)
+    except ValueError as exc:
+        raise GameError(422, "invalid_world_file", str(exc)) from exc
+    db.set_scenario_world(conn, scenario["id"], report["_config"])
+    return {"id": scenario["id"], **public(report)}

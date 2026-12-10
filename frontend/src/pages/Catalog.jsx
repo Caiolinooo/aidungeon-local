@@ -15,6 +15,7 @@ import {
   unlikePublication,
 } from '../api/publications.js'
 import VoyageStudioCatalog from '../components/VoyageStudioCatalog.jsx'
+import VoyageFileImport from '../components/VoyageFileImport.jsx'
 import PublicationPlayModal from '../components/PublicationPlayModal.jsx'
 import { useToast } from '../components/Toast.jsx'
 
@@ -302,6 +303,7 @@ export default function Catalog({ onPlay, onRemix }) {
         <span className="shrink-0 text-emerald-400">Abrir →</span>
       </Link>
       <VoyageStudioCatalog />
+      <VoyageFileImport />
 
       <form onSubmit={applySearch} className="grid gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-4 sm:grid-cols-[1fr_10rem_9rem_auto]">
         <input

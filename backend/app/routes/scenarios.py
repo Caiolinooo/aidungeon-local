@@ -7,7 +7,7 @@ import re
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app import access, auth, db, voyage_creator
@@ -229,6 +229,45 @@ def import_creator_world(short_id: str, key: str | None = Header(None, alias="X-
         scenario = db.insert_scenario(conn, owner=info.user, **fields)
         db.set_scenario_world(conn, scenario["id"], config)
     return {"id": scenario["id"], "skipped": skipped}
+
+
+class WorldFileBody(BaseModel):
+    document: Any
+
+
+_WORLD_FILE_SCHEMA = {"requestBody": {"required": True, "content": {
+    "application/json": {"schema": WorldFileBody.model_json_schema()},
+}}}
+
+
+async def _bounded_world_file(request: Request) -> WorldFileBody:
+    from app import voyage_file
+    limit = voyage_file.MAX_FILE_BYTES + len(b'{"document": }')
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > limit:
+            raise GameError(413, "world_file_too_large", "Arquivo acima do limite de 16 MiB.")
+        data.extend(chunk)
+    try:
+        return WorldFileBody.model_validate_json(data)
+    except ValueError as exc:
+        raise GameError(422, "invalid_world_file", "Envie um documento JSON válido.") from exc
+
+
+@router.post("/world/import-file/preview", openapi_extra=_WORLD_FILE_SCHEMA)
+def preview_world_file(body: WorldFileBody = Depends(_bounded_world_file), info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Resumo de um JSON V38 local: sem chave, sem rede e sem gravar nada."""
+    from app import voyage_file
+    with db.session() as conn:
+        return voyage_file.public(voyage_file.build(conn, info.user, body.document))
+
+
+@router.post("/world/import-file", status_code=201, openapi_extra=_WORLD_FILE_SCHEMA)
+def import_world_file(body: WorldFileBody = Depends(_bounded_world_file), info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Cria um cenário novo do usuário a partir do mesmo arquivo, depois da prévia."""
+    from app import voyage_file
+    with db.session() as conn:
+        return voyage_file.create(conn, info.user, body.document)
 
 
 class PublicOption(BaseModel):

@@ -74,6 +74,21 @@ def _trigger(entity_id, row, quest_ids, items):
 
 
 def adapt(document):
+    """Converte e valida; recusa inteiro o que não cabe (rota da Creator API)."""
+    scenario, config, skipped = convert(document)
+    clean, errors, _ = world.validate(config)
+    if errors or len(scenario["story_starts"]) > 30:
+        raise GameError(422, "unsupported_world", "Este mundo excede o formato local. Baixe o JSON integral.")
+    return scenario, clean, skipped
+
+
+# Chaves de initialGameState que convert() lê; o resto fica só no JSON integral.
+READ_SECTIONS = ("entities", "itemSettings", "death", "characterCreationSettings",
+                 "narratorStyle", "storySettings")
+
+
+def convert(document):
+    """Documento V38 -> (campos do cenário, world_config ainda sem validar, descartes)."""
     source = document["world"]
     state = source["initialGameState"]
     config = {"rules": "d20"}
@@ -102,7 +117,8 @@ def adapt(document):
         if "Archived" in components:
             continue
         for kind, row in components.items():
-            if kind in ("Order", "Template"):
+            if kind in ("Order", "Template", "Area", "Objective"):
+                # Áreas e objetivos entram pelo local e pela missão que os citam.
                 continue
             if kind in ("QuestTrigger", "TriggerDefinition"):
                 trigger = _trigger(entity_id, row, quest_ids, item_names)
@@ -138,18 +154,19 @@ def adapt(document):
                     quest["xp"] = row["xp"]
                 config.setdefault("quests", []).append(quest)
             elif kind in kinds:
-                card = {"title": name, "type": kinds[kind], "entry": desc, "triggers": [name]}
+                # O ID da entidade fica na ficha: dois homônimos continuam distinguíveis.
+                card = {"title": name, "type": kinds[kind], "entry": desc, "triggers": [name],
+                        "sheet": {"voyage_id": entity_id}}
                 if kind == "Location":
                     areas = []
                     for area_id in row.get("areas") or {}:
                         child = entities.get(area_id, {}).get("components", {})
                         area = child.get("Area") or {}
-                        if area.get("name") and "Archived" not in child:
-                            areas.append({"name": area["name"], "description": area.get("description") or ""})
-                    card["sheet"] = {"areas": areas}
+                        if isinstance(area.get("name"), str) and area["name"].strip() and "Archived" not in child:
+                            about = area.get("description")
+                            areas.append({"name": area["name"], "description": about if isinstance(about, str) else ""})
+                    card["sheet"]["areas"] = areas
                 cards.append(card)
-            elif kind == "Area":
-                continue
             elif kind == "StoryStart" and (desc or row.get("storyStart")):
                 starts.append({"id": entity_id, "title": name, "text": row.get("storyStart") or desc})
             elif kind == "PremadeCharacter":
@@ -200,12 +217,9 @@ def adapt(document):
         config["character_creation"] = {"custom_allowed": state.get("characterCreationSettings", {}).get("customizationEnabled", True)}
     if isinstance(state.get("narratorStyle"), str) and state["narratorStyle"]:
         config["narrator"] = state["narratorStyle"]
-    clean, errors, _ = world.validate(config)
-    if errors or len(starts) > 30:
-        raise GameError(422, "unsupported_world", "Este mundo excede o formato local. Baixe o JSON integral.")
     scenario = {"title": source["title"], "description": source.get("description") or "",
                 "tags": source.get("tags") or [], "story_starts": starts, "story_cards": cards}
     background = (state.get("storySettings") or {}).get("worldBackground")
     if isinstance(background, str):
         scenario["plot_essentials"] = background
-    return scenario, clean, dict(skipped)
+    return scenario, config, dict(skipped)
