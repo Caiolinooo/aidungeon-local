@@ -15,7 +15,7 @@ export async function downloadPackage(id, { media = true, voices = true } = {}) 
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
   } catch {
-    throw new ApiError(0, 'network_error', 'Cannot reach the backend server.')
+    throw new ApiError(0, 'network_error', 'Não foi possível conectar ao servidor do jogo.')
   }
   if (!res.ok) {
     if (res.status === 401) notifyUnauthorized()

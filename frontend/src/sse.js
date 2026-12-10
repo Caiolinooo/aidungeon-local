@@ -28,7 +28,7 @@ export async function streamGeneration(path, { body, signal, onToken, onDone, on
     })
   } catch (e) {
     if (e.name === 'AbortError') return { aborted: true }
-    onError?.('Cannot reach the backend server.')
+    onError?.('Não foi possível conectar ao servidor do jogo.')
     return { aborted: false }
   }
 
@@ -63,7 +63,7 @@ export async function streamGeneration(path, { body, signal, onToken, onDone, on
       onDone?.(ev.data)
     } else if (ev.event === 'error') {
       terminal = true
-      onError?.(ev.data?.message ?? 'Generation failed', {
+      onError?.(ev.data?.message ?? 'Falha ao gerar a narração', {
         status: ev.data?.status,
         code: typeof ev.data?.code === 'string' ? ev.data.code : '',
       })
@@ -95,14 +95,14 @@ export async function streamGeneration(path, { body, signal, onToken, onDone, on
     }
     if (!terminal) {
       terminal = true
-      onError?.('Generation stream ended before completion.')
+      onError?.('A conexão terminou antes de a narração ficar pronta.')
     }
   } catch (e) {
     if (e.name === 'AbortError') {
       result.aborted = true
       return result
     }
-    if (!terminal) onError?.('Stream interrupted.')
+    if (!terminal) onError?.('A conexão com o narrador foi interrompida.')
   }
   return result
 }

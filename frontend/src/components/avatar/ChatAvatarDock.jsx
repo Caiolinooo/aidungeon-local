@@ -20,6 +20,7 @@
 //   onOpenCard   — clique num cartão (ficha do jogador ou aba de NPCs)
 //   widthClass   — largura da coluna de leitura, para alinhar com o texto
 //   sceneCast    — elenco da cena (humor, postura, sentimento) vindo do SceneBackdrop
+import { emotionLabel } from '../adjudicationView.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { useSceneClip } from '../useSceneClip.js'
@@ -42,12 +43,14 @@ function voiceLabel(voice, clonedNames) {
 // Cartão no estilo Voyage: retrato 3:4, barra de vida quando o motor sabe a
 // vida, nome em maiúsculas embaixo. O clique num NPC abre a conversa; no
 // seu cartão, a ficha.
+const STATUS_LABEL = { dead: 'morto', missing: 'desaparecido', injured: 'ferido' }
+
 const BAR_TONE = { good: 'bg-green-500', low: 'bg-warn-400', foe: 'bg-danger-500' }
 
 function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPlayer, onOpen, scene, playerCardId }) {
   const status = parseSheet(card)?.status || ''
   const marked = status === 'dead' || status === 'missing' || status === 'injured'
-  const caption = [visual?.emotion, visual?.action].filter(Boolean).join(' · ')
+  const caption = [emotionLabel(visual?.emotion), visual?.action].filter(Boolean).join(' · ')
   const portraitId = card.portrait?.id || ''
   const { clip } = useSceneClip({ adventureId, sourceImageId: portraitId })
   const name = card.title || 'Sem título'
@@ -60,7 +63,7 @@ function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPla
     scene ? faceHint(scene) || name : name,
     caption,
     vitals ? `Vida ${vitals.hp}/${vitals.max}` : '',
-    marked ? status : '',
+    marked ? STATUS_LABEL[status] : '',
     voice ? `Voz: ${voice}` : '',
   ].filter(Boolean).join(' · ')
   // Mesma regra do clique no Play: sem o id da sua ficha, nenhum cartão é "você".
@@ -101,7 +104,7 @@ function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPla
         {short}
       </span>
       {marked && (
-        <span className="text-[9px] uppercase tracking-wide text-red-400">{status}</span>
+        <span className="text-[9px] uppercase tracking-wide text-red-400">{STATUS_LABEL[status]}</span>
       )}
     </button>
   )

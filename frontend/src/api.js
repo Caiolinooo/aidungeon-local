@@ -71,7 +71,7 @@ async function postTts(path, text, voice, extra) {
     })
   } catch (e) {
     if (e.name === 'AbortError') throw e
-    throw new ApiError(0, 'network_error', 'Cannot reach the backend server.')
+    throw new ApiError(0, 'network_error', 'Não foi possível conectar ao servidor do jogo.')
   }
 }
 
@@ -141,7 +141,7 @@ export async function request(path, { method = 'GET', body, signal, headers } = 
       })
     } catch (e) {
       if (e.name === 'AbortError') throw e
-      throw new ApiError(0, 'network_error', 'Cannot reach the backend server.')
+      throw new ApiError(0, 'network_error', 'Não foi possível conectar ao servidor do jogo.')
     }
     if (attempt >= RESTART_WAITS_MS.length || !serverRestarting(res, method)) break
     await pause(RESTART_WAITS_MS[attempt], signal)
@@ -284,7 +284,7 @@ export const api = {
     try {
       res = await fetch(`${API_BASE}/api/adventures/${id}/export`, { headers: authHeaders() })
     } catch {
-      throw new ApiError(0, 'network_error', 'Cannot reach the backend server.')
+      throw new ApiError(0, 'network_error', 'Não foi possível conectar ao servidor do jogo.')
     }
     if (!res.ok) {
       if (res.status === 401) notifyUnauthorized()
@@ -298,7 +298,7 @@ export const api = {
     try {
       res = await fetch(`${API_BASE}/api/adventures/export`, { headers: authHeaders() })
     } catch {
-      throw new ApiError(0, 'network_error', 'Cannot reach the backend server.')
+      throw new ApiError(0, 'network_error', 'Não foi possível conectar ao servidor do jogo.')
     }
     if (!res.ok) {
       if (res.status === 401) notifyUnauthorized()
@@ -477,7 +477,7 @@ export const api = {
       const origin = encodeURIComponent(window.location.origin)
       res = await fetch(`${API_BASE}/api/runtime/notebook?project_url=${origin}`, { headers: authHeaders() })
     } catch {
-      throw new ApiError(0, 'network_error', 'Cannot reach the backend server.')
+      throw new ApiError(0, 'network_error', 'Não foi possível conectar ao servidor do jogo.')
     }
     if (!res.ok) {
       if (res.status === 401) notifyUnauthorized()
@@ -612,7 +612,7 @@ export const api = {
     try {
       res = await fetch(`${API_BASE}/api/images/${imageId}`, { headers: authHeaders() })
     } catch {
-      throw new ApiError(0, 'network_error', 'Cannot reach the backend server.')
+      throw new ApiError(0, 'network_error', 'Não foi possível conectar ao servidor do jogo.')
     }
     if (!res.ok) {
       if (res.status === 401) notifyUnauthorized()
@@ -628,7 +628,7 @@ export const api = {
         { headers: authHeaders() },
       )
     } catch {
-      throw new ApiError(0, 'network_error', 'Cannot reach the backend server.')
+      throw new ApiError(0, 'network_error', 'Não foi possível conectar ao servidor do jogo.')
     }
     if (!res.ok) {
       if (res.status === 401) notifyUnauthorized()

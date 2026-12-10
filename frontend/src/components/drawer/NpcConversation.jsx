@@ -56,7 +56,11 @@ export default function NpcConversation({ adventureId, card, embedded = false })
       setLines(previous => [...previous, data.text])
       setMessage('')
       retry.current = null
-    } catch (err) { setError(err.message) }
+    } catch (err) {
+      setError(err.status >= 500
+        ? 'O narrador não conseguiu responder agora. Sua mensagem continua no campo de texto.'
+        : err.message)
+    }
     finally { setBusy(false) }
   }
 
