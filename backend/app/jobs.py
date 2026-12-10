@@ -466,6 +466,11 @@ def enqueue_portrait(conn, adventure_id: str, card_id: str,
     o botão, passado o prazo, ainda tenta. A cena, no teto, para.
     """
     card = db.get_card(conn, adventure_id, card_id)
+    if (card and not card.get("portrait_image_id") and not replace and not force_reference
+            and not variant_key):
+        from app import starter_portraits
+        if starter_portraits.attach_card(conn, adventure_id, card):
+            return None  # NPC de mundo original: rosto pronto, sem GPU
     if card and not variant_key:
         variant_key = _portrait_request_state(
             conn, adventure_id, card, force_reference=force_reference)
