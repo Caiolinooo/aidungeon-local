@@ -106,3 +106,16 @@ def test_station_without_climate_reaches_the_world_state():
     sim = state.empty()
     world.install(sim, station["world"])
     assert world.section(sim, "climate") == "nenhum"
+
+
+def test_missing_only_keeps_playable_publication_whose_draft_was_removed(client):
+    with db.session() as conn:
+        rows = starter_worlds.seed(conn, TEST_AUTH_USER)
+        selected = rows[0]
+        conn.execute("UPDATE publications SET cover_image='' WHERE id=?", (selected["publication_id"],))
+        db.delete_scenario(conn, selected["scenario_id"])
+        assert starter_worlds.seed(conn, TEST_AUTH_USER, missing_only=True) == []
+        matches = conn.execute("SELECT id,cover_image FROM publications WHERE title=?", (selected["title"],)).fetchall()
+        assert len(matches) == 1 and matches[0]["id"] == selected["publication_id"]
+        assert matches[0]["cover_image"].startswith("/mundos/")
+        assert db.get_scenario(conn, selected["scenario_id"]) is None

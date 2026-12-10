@@ -37,6 +37,29 @@ def seed(conn, owner: str, *, missing_only: bool = False) -> list[dict]:
                 "SELECT id, cover_image FROM publications "
                 "WHERE owner=? AND kind='scenario' AND source_id=?", (owner, current["id"]),
             ).fetchone()
+        if missing_only and not current:
+            # A publicação continua jogável quando o autor apaga o rascunho.
+            # Use sua versão imutável para reconhecer o mundo sem recriar a origem.
+            archived = conn.execute(
+                "SELECT p.id, p.cover_image, v.snapshot FROM publications p "
+                "JOIN publication_versions v ON v.publication_id=p.id AND v.version=p.latest_version "
+                "WHERE p.owner=? AND p.kind='scenario' AND p.title=?",
+                (owner, fields["title"]),
+            )
+            found = False
+            for row in archived:
+                try:
+                    snapshot = json.loads(row["snapshot"])
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(snapshot, dict) and all(
+                    snapshot.get(key) == fields.get(key) for key in ("description", "ai_instructions")
+                ):
+                    found = True
+                    if cover and not row["cover_image"]:
+                        conn.execute("UPDATE publications SET cover_image=? WHERE id=?", (cover, row["id"]))
+            if found:
+                continue
         if publication and cover and not publication["cover_image"]:
             if not missing_only or all(
                 current.get(key) == fields.get(key) for key in ("description", "ai_instructions")
