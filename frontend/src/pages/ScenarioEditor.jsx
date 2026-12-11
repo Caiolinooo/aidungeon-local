@@ -22,6 +22,8 @@ import { ScenarioMediaQueue } from '../components/ScenarioCardMedia.jsx'
 import { useScenarioMedia } from '../components/useScenarioMedia.js'
 import { applyCardImage } from '../components/scenarioMediaView.js'
 import ScenarioDraftTools from '../components/ScenarioDraftTools.jsx'
+import { duplicateScenario } from '../api/scenarioDrafts.js'
+import { duplicatedNote } from '../components/scenarioPackage.js'
 import PlaytestPanel from '../components/PlaytestPanel.jsx'
 import WorldAssistant from '../components/WorldAssistant.jsx'
 import ScenarioNotes from '../components/ScenarioNotes.jsx'
@@ -422,8 +424,9 @@ export default function ScenarioEditor() {
     opRef.current = true
     setPending('copy')
     try {
-      const created = await api.createScenario({ ...payload(), title: `${form.title.trim()} (cópia)` })
-      toast('Cenário duplicado.', 'ok')
+      // Cópia no servidor: leva o mundo, o arquivo de origem, a arte, a capa e a trilha.
+      const created = await duplicateScenario(id, { fields: payload() })
+      toast(duplicatedNote(created), 'ok')
       navigate(`/scenarios/${created.id}/edit`)
     } catch (e) {
       toast(e.message)

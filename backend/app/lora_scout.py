@@ -381,7 +381,9 @@ def _apply(kind: str, target_id: str, entry: dict) -> None:
         except ValueError:
             current = []
         config["image_loras"] = _attach(current, entry)
-        db.set_scenario_world(conn, target_id, config)
+        from app import scenario_store
+        with scenario_store.recorded(conn, target_id):
+            db.set_scenario_world(conn, target_id, config)
 
 
 # ------------------------------------------------------------------ a escolha

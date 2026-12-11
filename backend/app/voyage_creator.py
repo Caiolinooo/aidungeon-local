@@ -8,7 +8,10 @@ nada.
 
 Não há arquivo de exemplo do Voyage neste repositório: os nomes de campo vêm
 das fontes públicas (docs/paridade-voyage/fontes.md) e cada leitor aceita o
-nome documentado e as variações óbvias.
+nome documentado e as variações óbvias. A estrutura (armazém de entidades,
+componentes, `Order`, versão) foi conferida com o contrato da Creator API
+1.5.0-preview; o que ele não descreve está listado em
+docs/paridade-voyage/studio.md e continua sendo suposição.
 """
 from collections import Counter
 from hashlib import sha256
@@ -17,7 +20,11 @@ import unicodedata
 
 import httpx
 
+from app import voyage_version
 from app.errors import GameError
+
+# Bloco de extensão deste jogo dentro de initialGameState (voyage_extension.py).
+EXTENSION_KEY = "aidungeonLocal"
 
 
 def fetch(path, key, params=None):
@@ -46,6 +53,8 @@ READ_SECTIONS = (
     "attributeSettings", "locationSettings", "encounterElements", "nameFilterSettings", "aiInstructions",
     "imagePromptConfiguration", "randomNames", "characterArchetypes", "locationArchetypes",
     "regionArchetypes", "authorSeeds", "tipSettings",
+    # Marcadores de versão (voyage_version.py) e o bloco de extensão deste jogo.
+    *voyage_version.MARKERS, EXTENSION_KEY,
 )
 # storySettings: o que é lido; o resto aparece como "storySettings.<chave>".
 READ_STORY_SETTINGS = ("worldBackground", "questGenerationGuidance")
@@ -61,7 +70,8 @@ SECTION_OF = {
     "NarrativeEvent": "events", "WorldVoice": "voices",
 }
 _CARD_KINDS = {"NPC": "character", "Location": "location", "WorldLore": "other", "Skill": "skill"}
-_STRUCTURAL = ("Order", "Template", "Area", "Objective", "Archived")
+# `Template` e `Archived` são marcas do servidor; grupo e personagem de jogador também são dele.
+_STRUCTURAL = ("Order", "Template", "Area", "Objective", "Archived", *voyage_version.SERVER_MANAGED)
 
 # Tarefa de IA do Voyage -> tarefa nativa (world.ai_tasks). As demais ficam no documento.
 AI_TASKS = {
@@ -467,6 +477,8 @@ def convert_report(document):
     starts, cards = [], []
     skipped, found, notes = Counter(), Counter(), []
     dropped_triggers, partial_triggers = [], []
+    if source.get("isMod") is True:
+        notes.append("O arquivo é de um mod (isMod), não de um mundo: foi importado como mundo.")
 
     def live(entity_id, kind):
         components = entities.get(entity_id, {}).get("components", {}) if isinstance(entity_id, str) else {}
@@ -484,9 +496,10 @@ def convert_report(document):
         return ""
 
     def order(entity):
-        value = entity.get("components", {}).get("Order", {})
-        value = value.get("order", 0) if isinstance(value, dict) else 0
-        return value if type(value) in (int, float) else 0
+        # Registro sem `Order` vem depois dos ordenados, na ordem em que está.
+        value = entity.get("components", {}).get("Order")
+        value = value.get("order") if isinstance(value, dict) else None
+        return (0, value) if type(value) in (int, float) else (1, 0)
 
     ordered = [(key, e) for key, e in sorted(entities.items(), key=lambda pair: order(pair[1]))
                if "Archived" not in e.get("components", {})]
@@ -570,7 +583,9 @@ def convert_report(document):
                 # Áreas e objetivos entram pelo local e pela missão; gatilhos, no fim.
                 continue
             found[kind] += 1
-            name = _s(row, "name", "properName", "title") if isinstance(row, dict) else ""
+            # A voz do mundo tem `label` no lugar de `name`.
+            names = ("label", "name") if kind == "WorldVoice" else ("name", "properName", "title")
+            name = _s(row, *names) if isinstance(row, dict) else ""
             if not name:
                 skipped[kind] += 1
                 continue

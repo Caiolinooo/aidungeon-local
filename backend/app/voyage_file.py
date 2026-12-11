@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 
-from app import db, scenario_store, voyage_creator
+from app import db, scenario_store, voyage_creator, voyage_version
 from app.errors import GameError
 from app.sim import world, world_ids
 
@@ -41,6 +41,7 @@ def unwrap(raw) -> tuple[dict | None, list[str]]:
     """Aceita {data:{world}}, {world:{initialGameState}}, {initialGameState} ou {entities}."""
     if not isinstance(raw, dict):
         return None, ["O arquivo precisa ser um objeto JSON."]
+    engine = voyage_version.read(raw)
     if isinstance(raw.get("data"), dict) and "world" in raw["data"]:
         raw = raw["data"]
     if isinstance(raw.get("world"), dict):
@@ -54,6 +55,8 @@ def unwrap(raw) -> tuple[dict | None, list[str]]:
     state = source.get("initialGameState")
     if not isinstance(state, dict):
         return None, ["initialGameState precisa ser um objeto."]
+    # Mundo antigo: as listas do topo viram entidades, só nesta leitura.
+    state, engine["converted"] = voyage_version.upgrade(state)
     entities = state.get("entities", {})
     errors = []
     if not isinstance(entities, dict):
@@ -74,7 +77,7 @@ def unwrap(raw) -> tuple[dict | None, list[str]]:
         if isinstance(source.get("tags"), list) else []
     world_doc = {**source, "title": title or "Mundo importado", "description": description,
                  "tags": tags, "initialGameState": state}
-    return {"world": world_doc}, errors
+    return {"world": world_doc, "engine": engine}, errors
 
 
 def _ignored(state: dict) -> list[str]:
@@ -173,13 +176,18 @@ def _unique_title(conn, owner: str, title: str) -> str:
         n += 1
 
 
-def _convert(document: dict, warnings: list[str], errors: list[str]):
+def _convert(document: dict, warnings: list[str], errors: list[str], *, extension: bool = True):
     """Documento já desembrulhado -> (cenário, mundo convertido, mundo limpo, relatório, tamanho).
 
     Sem banco e sem acaso: a exportação refaz esta conta sobre o documento
-    guardado para saber o que o autor mudou depois.
+    guardado para saber o que o autor mudou depois. `extension=False` lê só a
+    parte V38, sem o bloco de seções próprias (voyage_extension.py).
     """
     scenario, config, converted = voyage_creator.convert_report(document)
+    engine = document.get("engine")
+    if engine:
+        # Versão mais nova, mais antiga ou não declarada: avisa, nunca recusa.
+        warnings += voyage_version.warnings(engine, engine.get("converted") or {})
     warnings += converted["notes"]
     scenario["story_starts"] = _fit_starts(scenario["story_starts"], warnings)
     kept_starts = {start["id"] for start in scenario["story_starts"]}
@@ -197,19 +205,46 @@ def _convert(document: dict, warnings: list[str], errors: list[str]):
             setup["quests"] = [quest for quest in setup["quests"] if quest in quest_ids]
     clean["format_version"] = world_ids.FORMAT_VERSION
     world_ids.ensure_ids(clean, scenario["story_cards"])
+    block = document["world"]["initialGameState"].get(voyage_creator.EXTENSION_KEY)
+    if extension and block is not None:
+        clean = _with_extension(block, scenario, clean, converted, warnings, errors)
     size = _fit_size(clean, warnings)
     if size > world.MAX_CHARS:
         errors.append(f"O mundo convertido tem {size} caracteres; o limite de gravação é {world.MAX_CHARS}.")
     return scenario, config, clean, converted, size
 
 
-def baseline(raw) -> tuple[dict, dict] | None:
-    """(cenário, mundo) como a importação os gravou a partir de `raw`."""
+def _with_extension(block, scenario: dict, clean: dict, converted: dict, warnings: list[str],
+                    errors: list[str]) -> dict:
+    """O mundo com as seções próprias do bloco por cima, validado de novo."""
+    from app import voyage_extension
+    result = voyage_extension.apply(block, scenario, clean, warnings)
+    if result is None:
+        return clean
+    merged, applied = result
+    # O bloco vem de um arquivo: passa pelos mesmos cortes e pela mesma validação.
+    merged, trimmed = world_ids.fit_lists(merged)
+    warnings += trimmed
+    _clean, problems, notes = world.validate(merged)
+    errors += [f"Regras do mundo: {p}" for p in problems[:MAX_ERRORS]]
+    warnings += [note for note in notes if note not in warnings]
+    world_ids.ensure_card_ids(scenario["story_cards"])
+    world_ids.ensure_ids(merged, scenario["story_cards"])
+    converted["extension"] = applied
+    return merged
+
+
+def baseline(raw, *, extension: bool = True) -> tuple[dict, dict] | None:
+    """(cenário, mundo) como a importação os gravou a partir de `raw`.
+
+    `extension=False` lê só a parte V38, sem o bloco de seções próprias: é
+    contra essa leitura que a exportação decide o que o bloco precisa levar.
+    """
     document, errors = unwrap(raw)
     if document is None or errors:
         return None
     try:
-        scenario, _config, clean, _converted, _size = _convert(document, [], errors)
+        scenario, _config, clean, _converted, _size = _convert(document, [], errors, extension=extension)
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
     return (scenario, clean) if not errors else None
@@ -247,8 +282,10 @@ def build(conn, owner: str, raw) -> dict:
                   dropped_triggers=converted["dropped_triggers"][:200],
                   partial_triggers=converted["partial_triggers"][:200],
                   size={"chars": size, "limit": world.MAX_CHARS},
-                  source={"format": "voyage-v38", "engine_version": scenario_store.engine_version(document)},
+                  source={"format": "voyage-v38", "engine_version": document["engine"]["label"],
+                          "version_status": document["engine"]["status"]},
                   duplicates=_duplicates(scenario, config),
+                  extension=converted.get("extension"),
                   ok=not report["errors"], voyage_ids={
                       "cards": sum(1 for c in scenario["story_cards"] if c.get("sheet", {}).get("voyage_id")),
                       "starts": len(scenario["story_starts"])})
@@ -271,7 +308,9 @@ def create(conn, owner: str, raw) -> dict:
     conn.execute("BEGIN IMMEDIATE")
     report["final_title"] = _unique_title(conn, owner, report["title"])
     fields = dict(report["_scenario"], title=report["final_title"])
-    fields["tags"] = list(dict.fromkeys([*fields.get("tags", []), "Voyage"]))
+    # Mundo feito aqui, exportado e trazido de volta: não ganha a etiqueta de importado do Voyage.
+    if (report.get("extension") or {}).get("origin") != "native":
+        fields["tags"] = list(dict.fromkeys([*fields.get("tags", []), "Voyage"]))
     try:
         scenario = db.insert_scenario(conn, owner=owner, **fields)
     except ValueError as exc:

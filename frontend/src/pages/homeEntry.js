@@ -62,7 +62,8 @@ export function worldsForHome({ scenarios = [], publications = [], session = nul
       title: s.title || 'Sem título',
       description: s.description || '',
       tags: Array.isArray(s.tags) ? s.tags : [],
-      cover: coverBySource.get(s.id) || '',
+      // Sem publicação com capa, vale a capa do próprio cenário (pacote restaurado, cópia).
+      cover: coverBySource.get(s.id) || coverSrc(s.cover_image),
       hasWorld: Boolean(s.has_world),
       starts: startsCount(s),
       premade: summary?.premade?.length || 0,

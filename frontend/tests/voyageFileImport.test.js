@@ -61,3 +61,36 @@ test('exportação V38: resumo diz o que mudou e o que não tem lugar no formato
   assert.match(EXPORT_INCLUDES, /gatilhos/)
   assert.match(EXPORT_EXCLUDES, /lojas/)
 })
+
+test('exportação V38: o texto e o resumo acompanham o bloco de seções próprias e a versão', async () => {
+  const { exportNote, exportSummary, extensionLine, versionLine, EXPORT_INCLUDES } =
+    await import('../src/components/voyageFileImport.js')
+  // Ligado: as seções vão num bloco à parte. Desligado: ficam de fora.
+  assert.ok(exportNote(true).startsWith(EXPORT_INCLUDES))
+  assert.match(exportNote(true), /bloco à parte/)
+  assert.match(exportNote(true), /pacote do cenário/)
+  assert.doesNotMatch(exportNote(true), /Ficam de fora:/)
+  assert.match(exportNote(false), /Ficam de fora: lojas/)
+  assert.doesNotMatch(exportNote(false), /bloco à parte/)
+
+  const report = {
+    mode: 'native', changed: [], added: [], removed: [], sections: [], not_exported: [], notes: ['Nota.'],
+    extension: { key: 'aidungeonLocal', world: ['shops', 'map', 'chave_nova'], mapped: ['quests'], scenario: ['ai_instructions'], cards: 2 },
+    version: { heroesVersion: 38, compatibilityRevision: 4, label: '38.4', status: 'current' },
+  }
+  assert.equal(extensionLine(report),
+    'No bloco deste jogo: lojas, rotas do mapa, chave_nova, Missões, 2 ficha(s), instruções do cenário.')
+  assert.equal(versionLine(report), 'Versão declarada no arquivo: V38 revisão 4.')
+  assert.deepEqual(exportSummary(report), [
+    'Mundo criado aqui: saiu um documento V38 completo.',
+    'No bloco deste jogo: lojas, rotas do mapa, chave_nova, Missões, 2 ficha(s), instruções do cenário.',
+    'Versão declarada no arquivo: V38 revisão 4.',
+    'Nota.',
+  ])
+  assert.equal(extensionLine({ extension: null }), '')
+  assert.equal(versionLine({}), '')
+  assert.equal(versionLine({ version: { heroesVersion: 37, compatibilityRevision: null, label: '37' } }),
+    'Versão declarada no arquivo: V37.')
+  assert.equal(versionLine({ version: { heroesVersion: null, label: '' } }),
+    'O arquivo não declara a versão do motor (o de origem também não).')
+})

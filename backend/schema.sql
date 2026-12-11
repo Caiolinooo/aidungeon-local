@@ -920,3 +920,5 @@ CREATE INDEX IF NOT EXISTS idx_world_assist_scenario ON world_assist_log(scenari
 -- do servidor continua em `voice`; por este id a fala sai na velocidade que o
 -- autor declarou. Vazio: voz escolhida à mão.
 ALTER TABLE story_cards ADD COLUMN world_voice_id TEXT DEFAULT '';
+-- 057: capa do próprio cenário (pacote restaurado e cópia conservam a capa).
+ALTER TABLE scenarios ADD COLUMN cover_image TEXT DEFAULT '';

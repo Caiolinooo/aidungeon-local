@@ -420,13 +420,15 @@ def _scenario_mods(scenario: dict) -> list[dict]:
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
-def _save_scenario_mods(conn, scenario: dict, rows: list[dict]) -> dict:
+def _save_scenario_mods(conn, scenario: dict, rows: list[dict], author: str = "") -> dict:
     config = dict(scenario.get("world_config") or {})
     if rows:
         config["mods"] = mod_catalog.clean_world_mods(rows)
     else:
         config.pop("mods", None)
-    db.set_scenario_world(conn, scenario["id"], config)
+    from app import scenario_store
+    with scenario_store.recorded(conn, scenario["id"], author):
+        db.set_scenario_world(conn, scenario["id"], config)
     return {"mods": mod_catalog.world_mods_view(conn, config.get("mods"))}
 
 
@@ -446,7 +448,7 @@ def post_scenario_mod(scenario_id: str, body: ModApplyBody,
         scenario = _managed_scenario(conn, scenario_id, info.user)
         entry = mod_catalog.world_mod_entry(conn, body.mod_version_id, info.user)
         try:
-            return _save_scenario_mods(conn, scenario, _with_entry(conn, _scenario_mods(scenario), entry))
+            return _save_scenario_mods(conn, scenario, _with_entry(conn, _scenario_mods(scenario), entry), info.user)
         except ValueError as exc:
             raise GameError.bad_request("too_many_mods", str(exc)) from exc
 
@@ -492,7 +494,7 @@ def post_scenario_reorder(scenario_id: str, body: ModOrderBody,
         wanted = [item for item in dict.fromkeys(body.order) if item in rows]
         if set(wanted) != set(rows):
             raise GameError.bad_request("invalid_order", "a ordem precisa listar todos os mods do mundo")
-        return _save_scenario_mods(conn, scenario, [rows[item] for item in wanted])
+        return _save_scenario_mods(conn, scenario, [rows[item] for item in wanted], info.user)
 
 
 def _swap_scenario_version(conn, scenario: dict, version_id: str, target_id: str | None, username: str) -> dict:
@@ -520,7 +522,7 @@ def _swap_scenario_version(conn, scenario: dict, version_id: str, target_id: str
     if entry["mod_id"] != (current.get("mod_id") or entry["mod_id"]):
         raise GameError.bad_request("invalid_package", "a versão é de outro mod")
     current["mod_id"] = entry["mod_id"]
-    return _save_scenario_mods(conn, scenario, _with_entry(conn, rows, entry))
+    return _save_scenario_mods(conn, scenario, _with_entry(conn, rows, entry), username)
 
 
 @router.post("/scenarios/{scenario_id}/mods/{version_id}/update")
@@ -551,4 +553,4 @@ def delete_scenario_mod(scenario_id: str, version_id: str,
     with db.session() as conn:
         scenario = _managed_scenario(conn, scenario_id, info.user)
         rows = [row for row in _scenario_mods(scenario) if row.get("version_id") != version_id]
-        return _save_scenario_mods(conn, scenario, rows)
+        return _save_scenario_mods(conn, scenario, rows, info.user)

@@ -264,7 +264,7 @@ def post_world_assist_undo(scenario_id: str, entry_id: str,
                            info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
         scenario = _managed_scenario(conn, scenario_id, info.user)
-        out = world_assist.undo(conn, scenario, entry_id)
+        out = world_assist.undo(conn, scenario, entry_id, info.user)
         out["entries"] = world_assist.entries(conn, db.get_scenario(conn, scenario_id))
         return out
 

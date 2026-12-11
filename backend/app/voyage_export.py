@@ -9,15 +9,21 @@ registro novo entra com id novo. O que a importação não lê nunca é tocado.
 Mundo nativo: a base é um documento vazio e todo registro é "novo", então sai
 um documento completo pelo mesmo caminho.
 
-O que o formato nativo tem e o V38 não (`NOT_EXPORTED`) fica de fora e é dito
-no relatório.
+O que o formato nativo tem e o V38 não vai num bloco de extensão
+(`initialGameState.aidungeonLocal`, ver voyage_extension.py), para voltar
+inteiro ao importar aqui. Com `extension=False` o bloco não é escrito e o
+relatório diz o que ficou de fora.
+
+A versão escrita é a do contrato conferido (voyage_version.CURRENT). Documento
+de origem mais antigo: sem edição nenhuma sai como veio; com edição, as listas
+antigas viram entidades e o arquivo passa a declarar a versão atual.
 """
 from __future__ import annotations
 
 import copy
 import json
 
-from app import voyage_creator, voyage_file
+from app import voyage_creator, voyage_extension, voyage_file, voyage_version
 from app.sim import world_ids
 from app.sim.state import fold
 
@@ -30,10 +36,10 @@ EXPORTED = (
     "Facções (com segredo), modos de jogo, personagens prontos, regiões, reinos e tipos de NPC",
     "Arcos, eventos, vozes, encontros e as regras: desfechos, vínculos, progressão, morte e finais",
     "Orientação de IA por tarefa, troca de nomes e material de autoria",
+    "Seções próprias deste jogo (lojas, clima, sobrevivência, rotas, mods, LoRAs, flags…), num bloco à parte",
 )
-# Seções nativas sem lugar no V38.
-NOT_EXPORTED = ("shops", "climate", "survival", "life", "scarcity", "image_loras", "rules", "mods",
-                "flags", "faction_stages", "power_learning", "summary_focus", "map")
+# Limites de etiqueta do contrato (CreateWorld.tags).
+_MAX_TAGS, _TAG_CHARS = 10, 25
 _OPS = {"eq": "equals", "ne": "notEquals", "lt": "lessThan", "lte": "lessThanOrEqual",
         "gt": "greaterThan", "gte": "greaterThanOrEqual"}
 _TRAIT_FLAG = "traço:"
@@ -191,9 +197,23 @@ class _Export:
             self._section(section, kind)
         self._default_mode()
         self._settings()
-        for key in NOT_EXPORTED:
-            if _canon(self.config.get(key)) != _canon(self.base_config.get(key)) and self.config.get(key) not in (None, "", [], {}):
-                self.report["not_exported"].append(key)
+
+    def touched(self) -> bool:
+        return any(self.report[key] for key in ("changed", "added", "removed", "sections"))
+
+    def _rename(self, component: dict, new: str, old) -> None:
+        """Troca o nome no id que já existe. NPC com `properName` igual ao nome acompanha."""
+        if "name" not in component and "properName" in component:
+            component["properName"] = new
+            return
+        before = component.get("name")
+        component["name"] = new
+        proper = component.get("properName")
+        if isinstance(proper, str) and proper:
+            if proper in (before, old):
+                component["properName"] = new
+            else:
+                self.report["notes"].append(f"'{new}': properName continua '{proper}' (era diferente do nome).")
 
     def _meta(self) -> None:
         base, now = self.base_scenario, self.scenario
@@ -205,7 +225,11 @@ class _Export:
             self.report["sections"].append("description")
         tags = [tag for tag in now.get("tags") or [] if tag != "Voyage"]
         if tags != [tag for tag in base.get("tags") or [] if tag != "Voyage"]:
-            self.holder["tags"] = tags
+            fitted = [str(tag)[:_TAG_CHARS] for tag in tags][:_MAX_TAGS]
+            if fitted != tags:
+                self.report["notes"].append(
+                    f"Etiquetas: o formato aceita {_MAX_TAGS}, de até {_TAG_CHARS} caracteres; o resto foi cortado.")
+            self.holder["tags"] = fitted
             self.report["sections"].append("tags")
         if (now.get("plot_essentials") or "") != (base.get("plot_essentials") or ""):
             story = self.state.setdefault("storySettings", {})
@@ -242,7 +266,7 @@ class _Export:
     def _write_card(self, ident, component, card, base) -> None:
         sheet, old = _sheet(card), _sheet(base)
         if card.get("title") != base.get("title"):
-            _put(component, ("name", "properName"), card.get("title") or "")
+            self._rename(component, card.get("title") or "", base.get("title"))
         if (card.get("entry") or "") != (base.get("entry") or ""):
             names = ("text", "content", "description") if card["type"] == "other" and "description" not in component \
                 else ("description",)
@@ -294,7 +318,8 @@ class _Export:
             target = self._component(area_id, "Area") if area_id in before else None
             if target is None:
                 area_id, target = self._new_entity("Area", area_id if isinstance(area_id, str) else None)
-                target.update({"name": area.get("name") or "", "description": area.get("description") or ""})
+                target.update({"name": area.get("name") or "", "description": area.get("description") or "",
+                               "paths": []})
             elif _canon(area) != _canon(before[area_id]):
                 target["name"], target["description"] = area.get("name") or "", area.get("description") or ""
                 self.report["changed"].append({"id": area_id, "kind": "Area"})
@@ -403,7 +428,9 @@ class _Export:
                                            ("hp_mult", ("healthScale", "hpMultiplier", "healthMultiplier"))))
         keys = ("resistances", "vulnerabilities", "immunities")
         if any(_canon(row.get(key)) != _canon(base.get(key)) for key in keys):
-            if any(key in component for key in (*keys, "weaknesses")):
+            # Registro novo sai com as três listas do contrato; a tabela de respostas só
+            # continua onde o documento de origem já a usa.
+            if not any(n in component for n in ("damageResponses", "damageTypeResponses", "damageResponse")):
                 for key in keys:
                     _put(component, (key, "weaknesses") if key == "vulnerabilities" else (key,), row.get(key) or [])
             else:
@@ -495,7 +522,7 @@ class _Export:
                                            ("target_turns", ("targetTurns", "duration", "turns"))))
 
     def _write_voices(self, _ident, component, row, base) -> None:
-        self._plain(component, row, base, (("name", ("name",)), ("voice", ("voiceTag", "voice", "voiceId")),
+        self._plain(component, row, base, (("name", ("label", "name")), ("voice", ("voiceTag", "voice", "voiceId")),
                                            ("speed", ("speed",))))
 
     def _write_quests(self, _ident, component, row, base) -> None:
@@ -934,7 +961,7 @@ class _Export:
                         target.pop(kind, None)
 
 
-def to_v38(scenario: dict, source: dict | None = None) -> tuple[dict, dict]:
+def to_v38(scenario: dict, source: dict | None = None, *, extension: bool = True) -> tuple[dict, dict]:
     """(documento V38, relatório) do cenário, sobre o documento de origem se houver."""
     scenario = copy.deepcopy(scenario)
     cards = scenario.get("story_cards") if isinstance(scenario.get("story_cards"), list) else []
@@ -943,17 +970,63 @@ def to_v38(scenario: dict, source: dict | None = None) -> tuple[dict, dict]:
     if isinstance(scenario.get("world_config"), dict):
         world_ids.ensure_ids(scenario["world_config"], cards)
     base = voyage_file.baseline(copy.deepcopy(source)) if isinstance(source, dict) else None
+    upgraded: dict = {}
     if base is not None:
         document, mode = copy.deepcopy(source), "overlay"
+        _holder, state = _locate(document)
+        # Mundo antigo: as edições só têm onde entrar no formato de entidades.
+        current, upgraded = voyage_version.upgrade(state)
+        if upgraded:
+            state.clear()
+            state.update(current)
     else:
-        document = {"world": {"title": "", "description": "", "tags": [],
-                              "initialGameState": {"heroesVersion": 38, "entities": {}}}}
+        state = {"entities": {}}
+        voyage_version.stamp(state)
+        document = {"world": {"title": "", "description": "", "tags": [], "initialGameState": state}}
         base = ({"title": "", "description": "", "tags": [], "story_cards": [], "story_starts": []},
                 {"rules": "d20"})
         mode = "native"
+    previous = state.pop(voyage_extension.KEY, None)
+    # Mundo feito aqui que voltou por um arquivo V38 continua sendo "feito aqui".
+    origin = "native" if isinstance(previous, dict) and previous.get("origin") == "native" else mode
     job = _Export(scenario, document, base)
     job.run()
-    report = {"mode": mode, **job.report, "exported": list(EXPORTED)}
+    block = _extension(job, scenario, document, origin, extension)
+    if upgraded and not job.touched() and block is None and previous is None:
+        # Nada mudou: o arquivo antigo sai como veio, com a versão dele.
+        document = copy.deepcopy(source)
+    elif upgraded:
+        voyage_version.stamp(job.state)
+        job.report["notes"].append(
+            "O arquivo de origem era de um motor mais antigo: as listas antigas viraram registros e o arquivo "
+            f"exportado declara a versão {voyage_version.label(*voyage_version.CURRENT)}.")
+    version = voyage_version.read(document)
+    if version["status"] == "newer":
+        job.report["notes"].append(
+            f"O arquivo de origem declara a versão {version['label']}, mais nova que a conferida aqui: "
+            "os marcadores de versão saem como vieram.")
+    report = {"mode": mode, **job.report, "exported": list(EXPORTED),
+              "version": {"heroesVersion": version["major"], "compatibilityRevision": version["revision"],
+                          "label": version["label"], "status": version["status"]},
+              "extension": voyage_extension.summary(block)}
     if isinstance(source, dict) and mode != "overlay":
         report["notes"].append("O documento de origem não pôde ser relido; saiu um documento novo completo.")
     return document, report
+
+
+def _extension(job: _Export, scenario: dict, document: dict, origin: str, wanted: bool) -> dict | None:
+    """Monta o bloco de seções próprias e o grava no documento (ou diz o que ficou de fora)."""
+    config = scenario.get("world_config") if isinstance(scenario.get("world_config"), dict) else {}
+    # O que a importação lê do documento sem o bloco: só o resto precisa ir nele.
+    trial = voyage_file.baseline(copy.deepcopy(document), extension=False)
+    if trial is None:
+        job.report["notes"].append("O documento exportado não pôde ser relido; as seções próprias ficaram de fora.")
+        return None
+    block = voyage_extension.build(scenario, config, trial, origin)
+    if block is None:
+        return None
+    if not wanted:
+        job.report["not_exported"] += sorted({*(block.get("world") or {}), *(block.get("mapped") or {})})
+        return None
+    job.state[voyage_extension.KEY] = block
+    return block

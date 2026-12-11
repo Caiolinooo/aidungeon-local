@@ -123,6 +123,9 @@ def publish(conn, *, actor: str, kind: str, source_id: str,
         # Publicar recusa o que a conferência da etapa "publish" marca como bloqueio.
         from app import studio_checks
         studio_checks.require_publishable(source)
+    # A trilha do mundo viaja com a publicação (app/publication_tracks.py).
+    from app import publication_tracks
+    snapshot = publication_tracks.attach(conn, kind, source, snapshot)
     snapshot = _apply_overrides(snapshot, overrides)
     digest = content_hash(snapshot)
     canonical = canonical_json(snapshot)
@@ -525,6 +528,10 @@ def remix(conn, publication_id: str, *, actor: str,
         )
     if isinstance(snapshot.get("world_config"), dict) and snapshot["world_config"]:
         db.set_scenario_world(conn, scenario["id"], snapshot["world_config"])
+    # O remix leva a trilha publicada e já nasce com a primeira revisão.
+    from app import publication_tracks, scenario_store
+    publication_tracks.install(conn, snapshot, owner=actor, scenario_id=scenario["id"])
+    scenario_store.record(conn, scenario["id"], actor)
     scenario = db.get_scenario(conn, scenario["id"]) or scenario
     if detail["owner"] and detail["owner"] != actor:
         from app import community

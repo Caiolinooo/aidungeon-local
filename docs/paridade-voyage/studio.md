@@ -251,6 +251,34 @@ Atenção: nosso formato nativo nasceu do legado (story cards e `plot_essentials
 - Os limites da seção 3 vêm da fonte **comunitária**, que diz medi-los contra o motor a cada patch. Eles não estão no OpenAPI oficial.
 - A contagem "cerca de 90 tipos" em B30 foi extraída do schema da página `triggerDefinitions` (valores literais), e inclui operadores (`add`, `set`, `toggle`…) além de tipos de condição e de efeito.
 
+### 9.1 Conferência do importador e do exportador com o contrato público (11/12/2026)
+
+Conferido contra o OpenAPI **Creator API 1.5.0-preview** e o guia do agente da mesma data, que descrevem o motor **V38 revisão 4**. Código: [voyage_creator.py](../../backend/app/voyage_creator.py), [voyage_export.py](../../backend/app/voyage_export.py), [voyage_version.py](../../backend/app/voyage_version.py). Testes: [test_voyage_contract.py](../../tests/test_voyage_contract.py).
+
+Corrigido:
+
+- `WorldVoice`: o nome da voz é `label`. `name` continua aceito na leitura.
+- Registros sem `Order` passam a vir depois dos ordenados, e não antes.
+- `NPCType` novo sai com as listas `vulnerabilities`, `resistances` e `immunities`. Um registro importado que já usa outra forma é mantido como veio.
+- `Party` e `PlayerCharacter` são componentes do servidor: lidos sem aviso de "tipo desconhecido" e nunca escritos.
+- Renomear um NPC acompanha o `properName` só quando ele era igual ao nome antigo.
+- `Area` nova sai com `paths`. Registro novo leva o próprio `id` e, se for definição do mundo, `Template`.
+- Etiquetas do mundo: no máximo 10, de até 25 caracteres cada. O corte é avisado.
+- `heroesVersion` e `compatibilityRevision` são lidos e escritos (antes só o primeiro). As listas do formato antigo (`npcs`, `itemTypes`, `resourceSettings`…) viram registros na leitura. `data.savedVersion` serve de versão quando o documento não traz a sua.
+- Um arquivo com `isMod` é importado como mundo, com aviso.
+
+Os documentos **não descrevem**, e por isso continuam como suposição tirada dos arquivos reais e da fonte comunitária:
+
+- os campos de cada componente além dos exemplos (nome, descrição e poucos outros);
+- o componente `Objective` e os tipos de condição e de efeito dos gatilhos;
+- todas as seções de configuração fora de `entities` (`itemSettings`, `death`, `successLevelSettings`, `aiInstructions`…);
+- `isDefault` em `GameMode`;
+- o ponto exato do documento onde ficam os marcadores de versão (lemos no estado, no mundo e em `engineVersion`).
+
+`WorldVoice.instructions`, `effects` e `exposeInCharacterCreation` e o `advancedDescription` do mundo não têm lugar no formato daqui: ficam só no documento guardado e voltam intactos na exportação.
+
+As seções que só existem neste jogo viajam no bloco `initialGameState.aidungeonLocal`, lugar em que o esquema aceita chaves extras. Mundo mais novo que a revisão conferida, ou sem versão declarada, é importado com aviso e sem perder os campos desconhecidos.
+
 ## 10. Como reproduzir as fontes
 
 ```bash

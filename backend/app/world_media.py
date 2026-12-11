@@ -53,8 +53,9 @@ def art_prompt(kind: str, title: str, entry: str = "", style: str = "", custom: 
     return ". ".join(bit for bit in bits if bit)[:1400]
 
 
-def set_card_image(conn, scenario_id: str, title: str, image_id: str) -> bool:
-    """Grava `image_id` na ficha do cenário que tem este título, se ela existe."""
+def set_card_image(conn, scenario_id: str, title: str, image_id: str, author: str = "") -> bool:
+    """Grava `image_id` na ficha do cenário que tem este título, se ela existe.
+    A troca de arte entra no histórico do cenário na hora."""
     scenario = db.get_scenario(conn, scenario_id)
     if not scenario:
         return False
@@ -66,8 +67,10 @@ def set_card_image(conn, scenario_id: str, title: str, image_id: str) -> bool:
             card["image_id"] = image_id
             hit = True
     if hit:
-        conn.execute("UPDATE scenarios SET story_cards=?, updated_at=? WHERE id=?",
-                     (json.dumps(cards, ensure_ascii=False), db.utcnow(), scenario_id))
+        from app import scenario_store
+        with scenario_store.recorded(conn, scenario_id, author):
+            conn.execute("UPDATE scenarios SET story_cards=?, updated_at=? WHERE id=?",
+                         (json.dumps(cards, ensure_ascii=False), db.utcnow(), scenario_id))
     return hit
 
 
@@ -153,7 +156,8 @@ def _execute_card_image(job: dict, transport: Any) -> dict:
             (image_id, job.get("owner") or "", "scenario", scenario_id, kind,
              str(payload.get("title") or "")[:200], english[:2000], meta["file_path"],
              meta["provider"], meta["width"], meta["height"], "image/png", db.utcnow()))
-        linked = set_card_image(conn, scenario_id, payload.get("title") or "", image_id)
+        linked = set_card_image(conn, scenario_id, payload.get("title") or "", image_id,
+                                job.get("owner") or "")
         image = media_store.get_media_image(conn, image_id)
     return {"image": media_store.public_media_image(image), "title": payload.get("title") or "",
             "kind": kind, "linked": linked}
@@ -170,7 +174,7 @@ def store_card_image(conn, scenario: dict, *, owner: str, title: str, card_type:
     image = media_store.save_media_image(
         conn, png, owner=owner, scope="scenario", scenario_id=scenario["id"], kind=kind,
         title=title.strip(), prompt=prompt, provider=provider, width=width, height=height)
-    set_card_image(conn, scenario["id"], title, image["id"])
+    set_card_image(conn, scenario["id"], title, image["id"], owner)
     return image
 
 
