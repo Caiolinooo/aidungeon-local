@@ -7,6 +7,7 @@ import { streamGeneration } from '../sse.js'
 import { useToast } from '../components/Toast.jsx'
 import Modal from '../components/Modal.jsx'
 import FeedItem from '../components/FeedItem.jsx'
+import { MenuUnreadDot, NotificationsIcon, NotificationsMenuLabel, openNotifications } from '../components/NotificationBell.jsx'
 import TurnBeat from '../components/TurnBeat.jsx'
 import {
   adjudicationMode,
@@ -2043,6 +2044,7 @@ export default function Play() {
               }`}
             >
               <MoreHorizontal className="h-5 w-5" />
+              <MenuUnreadDot />
             </button>
           </div>
 
@@ -2123,6 +2125,8 @@ export default function Play() {
                 <MenuItem icon={HelpCircle} onClick={() => { setMobileMenuOpen(false); setAskOpen(true) }}>
                   Perguntar ao narrador
                 </MenuItem>
+                <MenuItem icon={NotificationsIcon} onClick={() => { setMobileMenuOpen(false); openNotifications() }}><NotificationsMenuLabel /></MenuItem>
+                {!canShare && <MenuItem icon={BookOpen} onClick={() => { setMobileMenuOpen(false); window.dispatchEvent(new CustomEvent('aidl:share-scene', { detail: { adventureId: id } })) }}>Compartilhar cena</MenuItem>}
                 {canShare && (
                   <>
                     <div className="my-1 h-px bg-subtle" />

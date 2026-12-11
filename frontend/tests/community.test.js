@@ -66,3 +66,112 @@ test('open table line and join label', () => {
   assert.equal(joinLabel({ joined: false }), 'Entrar na mesa')
   assert.equal(joinLabel({ joined: false }, true), 'Entrando…')
 })
+
+// ------------------------------------------------- sino em todas as telas
+import { createNotificationsStore, floatingBellHidden } from '../src/components/notificationsStore.js'
+
+function fakeClock() {
+  const timers = new Map()
+  let next = 1
+  return {
+    setTimer: (fn) => { timers.set(next, fn); return next++ },
+    clearTimer: (id) => timers.delete(id),
+    tick: () => { for (const fn of [...timers.values()]) fn() },
+    count: () => timers.size,
+  }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+test('many bells share one poll per tab and stop when the last one leaves', async () => {
+  const clock = fakeClock()
+  let calls = 0
+  let hidden = false
+  let visible = null
+  const store = createNotificationsStore({
+    fetchList: async () => { calls += 1; return { unread: 2, items: [{ id: 1 }, { id: 2 }] } },
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    isHidden: () => hidden,
+    onVisible: (fn) => { visible = fn; return () => { visible = null } },
+  })
+  assert.equal(store.polling(), false)
+  let seen = 0
+  const offA = store.subscribe(() => { seen += 1 })
+  const offB = store.subscribe(() => {})
+  const offC = store.subscribe(() => {})
+  await settle()
+  assert.equal(calls, 1)             // três sinos, uma leitura
+  assert.equal(clock.count(), 1)     // e um relógio só
+  assert.equal(store.getSnapshot().unread, 2)
+  assert.ok(seen >= 1)
+
+  clock.tick(); await settle()
+  assert.equal(calls, 2)
+  hidden = true                      // aba escondida não lê
+  clock.tick(); await settle()
+  assert.equal(calls, 2)
+  hidden = false
+  visible(); await settle()          // voltou para a aba: lê na hora
+  assert.equal(calls, 3)
+
+  offA(); offB()
+  assert.equal(store.polling(), true)
+  offC()
+  assert.equal(store.polling(), false)
+  assert.equal(clock.count(), 0)
+  assert.equal(visible, null)
+  assert.deepEqual(store.getSnapshot(), { unread: 0, items: [], loaded: false }) // outra conta não herda
+})
+
+test('overlapping refreshes collapse and a network failure keeps the last list', async () => {
+  const clock = fakeClock()
+  let calls = 0
+  let fail = false
+  const store = createNotificationsStore({
+    fetchList: async () => { calls += 1; if (fail) throw new Error('offline'); return { unread: 1, items: [{ id: 7 }] } },
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+  })
+  const off = store.subscribe(() => {})
+  store.refresh(); store.refresh()
+  await settle()
+  assert.equal(calls, 1)
+  fail = true
+  await store.refresh()
+  assert.equal(store.getSnapshot().unread, 1)
+  off()
+})
+
+test('marking read updates every bell at once', async () => {
+  const clock = fakeClock()
+  const store = createNotificationsStore({
+    fetchList: async () => ({ unread: 3, items: [{ id: 1 }, { id: 2 }, { id: 3, read_at: 'x' }, { id: 4 }] }),
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+  })
+  const off = store.subscribe(() => {})
+  await settle()
+  store.markReadLocal([2, 3])
+  assert.equal(store.getSnapshot().unread, 2)
+  assert.ok(store.getSnapshot().items[1].read_at)
+  assert.equal(store.getSnapshot().items[0].read_at, undefined)
+  store.markReadLocal()
+  assert.equal(store.getSnapshot().unread, 0)
+  assert.ok(store.getSnapshot().items.every((item) => item.read_at))
+  off()
+})
+
+test('floating bell hides when the page scrolls, not when a small box does', () => {
+  const page = { clientHeight: 800, viewportHeight: 844 }
+  assert.equal(floatingBellHidden({ ...page, scrollTop: 0 }), false)
+  assert.equal(floatingBellHidden({ ...page, scrollTop: 300 }), true)
+  assert.equal(floatingBellHidden({ ...page, scrollTop: 10 }, true), false)
+  // Lista pequena rolando dentro da página: fica como estava.
+  assert.equal(floatingBellHidden({ scrollTop: 300, clientHeight: 200, viewportHeight: 844 }, false), false)
+  assert.equal(floatingBellHidden({ scrollTop: 0, clientHeight: 200, viewportHeight: 844 }, true), true)
+})
+
+test('the owner is told when a player shares a scene of the table', () => {
+  assert.deepEqual(
+    notificationView({ kind: 'scene_share', payload: { adventure_id: 'a1', title: 'Farol', by: 'Mira' } }),
+    { text: 'Mira compartilhou uma cena de «Farol».', to: '/play/a1' })
+})

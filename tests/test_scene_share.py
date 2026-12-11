@@ -242,8 +242,8 @@ def test_participant_shares_a_scene_they_took_part_in(client, table):
             for note in notes] == [("scene_share", "Mira", aid)]
     owner_list = client.get(f"/api/adventures/{aid}/scene-shares").json()
     assert owner_list["is_owner"] is True
-    assert [(item["token"], item["created_by"], item["can_revoke"])
-            for item in owner_list["shares"]] == [(share["token"], "Mira", True)]
+    assert [(item["token"], item["created_by"], item["can_revoke"], item["can_public"])
+            for item in owner_list["shares"]] == [(share["token"], "Mira", True, False)]
 
 
 def test_participant_cannot_share_scenes_of_others_or_before_joining(client, table):

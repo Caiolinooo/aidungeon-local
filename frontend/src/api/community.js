@@ -70,8 +70,12 @@ export const joinOpenTable = (adventureId) =>
 // ----------------------------------------------------------- trecho por link
 const shares = (adventureId) => `/adventures/${enc(adventureId)}/scene-shares`
 
-// { shares, first_seq, last_seq, max_turns }
+// { shares, first_seq, last_seq, max_turns, is_owner, players, can_share, can_public }
 export const listSceneShares = (adventureId) => request(shares(adventureId))
+
+// Regra da mesa (só o dono): 'off' | 'accounts' | 'public'.
+export const setSceneSharePlayers = (adventureId, players) =>
+  request(`${shares(adventureId)}/players`, { method: 'PUT', body: { players } })
 
 export const previewSceneShare = (adventureId, from_seq, to_seq) =>
   request(`${shares(adventureId)}/preview`, { method: 'POST', body: { from_seq, to_seq } })

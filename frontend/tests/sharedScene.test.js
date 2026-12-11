@@ -57,3 +57,45 @@ test('share link and file name', () => {
   assert.equal(downloadName('Ação & Coração'), 'acao-coracao.png')
   assert.equal(downloadName(''), 'cena.png')
 })
+
+// ------------------------------------------------ trecho de quem joga na mesa
+import { PLAYER_RULES, canTogglePublic, shareLinkNote, shareScope } from '../src/components/sharedSceneView.js'
+
+test('the dialog tells owner and player apart', () => {
+  const owner = shareScope({ is_owner: true, can_share: true, can_public: true, last_seq: 9 })
+  assert.equal(owner.owner, true)
+  assert.equal(owner.canPublic, true)
+  assert.match(owner.intro, /só os turnos escolhidos/)
+
+  const player = shareScope({ is_owner: false, can_share: true, can_public: false, last_seq: 9 })
+  assert.equal(player.owner, false)
+  assert.equal(player.canShare, true)
+  assert.equal(player.canPublic, false)
+  assert.match(player.intro, /pelo menos uma ação sua/)
+  assert.equal(player.blocked, '')
+
+  const off = shareScope({ is_owner: false, can_share: false, can_public: false, last_seq: 9 })
+  assert.equal(off.canShare, false)
+  assert.match(off.blocked, /desligou/)
+
+  const early = shareScope({ is_owner: false, can_share: true, last_seq: null })
+  assert.equal(early.hasTurns, false)
+  assert.match(early.empty, /desde que você entrou/)
+  // Resposta de servidor antigo (sem os campos novos) continua valendo como dono.
+  assert.equal(shareScope({ last_seq: 3 }).owner, true)
+  assert.deepEqual(PLAYER_RULES.map((rule) => rule.value), ['off', 'accounts', 'public'])
+})
+
+test('each active link says who made it and whether it is paused', () => {
+  const mine = { from_seq: 7, to_seq: 8, public: false, mine: true, created_by: 'Mira' }
+  assert.equal(shareLinkNote(mine, { owner: false }), 'Turnos 7 a 8 (2 turnos) · só contas do servidor')
+  const theirs = { from_seq: 7, to_seq: 7, public: true, mine: false, created_by: 'Mira' }
+  assert.equal(shareLinkNote(theirs, { owner: true }), 'Turno 7 · público · por Mira')
+  assert.equal(shareLinkNote({ ...theirs, paused: true }, { owner: true }),
+    'Turno 7 · pausado pela regra da mesa · por Mira')
+
+  assert.equal(canTogglePublic({ public: false, can_public: true }), true)
+  assert.equal(canTogglePublic({ public: false, can_public: false }), false)
+  assert.equal(canTogglePublic({ public: true, can_public: false }), true)   // dá para voltar a exigir login
+  assert.equal(canTogglePublic({ public: true, can_public: true, paused: true }), false)
+})

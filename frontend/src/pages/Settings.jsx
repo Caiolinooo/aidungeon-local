@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { useToast } from '../components/Toast.jsx'
 import { useTheme } from '../themeContext.jsx'
+import NotificationBell from '../components/NotificationBell.jsx'
 import ReaderPreferencesModal from '../components/ReaderPreferencesModal.jsx'
 import VoiceCloneModal from '../components/VoiceCloneModal.jsx'
 import { HealthCheck, SettingField } from '../components/settings/Controls.jsx'
@@ -769,6 +770,7 @@ export default function Settings() {
         </div>
 
         <div className="flex items-center gap-2">
+          <NotificationBell className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-subtle text-secondary transition hover:bg-elevated hover:text-primary" />
           <button
             onClick={() => setShowReaderModal(true)}
             title="Preferências de leitura e tema"

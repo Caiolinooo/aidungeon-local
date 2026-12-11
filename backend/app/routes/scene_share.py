@@ -313,7 +313,8 @@ def list_shares(adventure_id: str,
         for row in rows:
             state = _player_link_state(conn, adv, row)
             shares.append({**_share_dict(row, viewer=info.user, owner=owner),
-                           "public": _is_public(row, state), "paused": state == "off"})
+                           "public": _is_public(row, state), "paused": state == "off",
+                           "can_public": state in (None, "public")})
     return {"shares": shares, "first_seq": first, "last_seq": last,
             "max_turns": MAX_TURNS, "is_owner": owner, "players": rule,
             "can_share": owner or rule != "off",

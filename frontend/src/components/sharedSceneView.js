@@ -3,6 +3,50 @@
 
 export const QUICK_RANGES = [3, 5, 10]
 
+// Regra da mesa para quem joga sem ser o dono (scene_share.py).
+export const PLAYER_RULES = [
+  { value: 'off', label: 'Não podem compartilhar' },
+  { value: 'accounts', label: 'Podem, só para contas deste servidor' },
+  { value: 'public', label: 'Podem, inclusive com link público' },
+]
+
+// O que a caixa mostra a quem abriu: dono cria qualquer trecho; quem joga,
+// só cenas de que participou, enquanto a regra da mesa deixar.
+export function shareScope(meta) {
+  const owner = meta?.is_owner !== false
+  const canShare = owner || meta?.can_share !== false
+  return {
+    owner,
+    canShare,
+    canPublic: owner || meta?.can_public === true,
+    hasTurns: meta?.last_seq != null,
+    intro: owner
+      ? 'O link mostra só os turnos escolhidos: texto, quem fala e as imagens de cena deles. '
+        + 'Fichas, memória, o resto da história e o chat da mesa ficam de fora.'
+      : 'Você compartilha cenas de que participou: o trecho precisa ter pelo menos uma ação sua '
+        + 'e começa depois que você entrou na mesa. O dono da mesa é avisado e pode revogar o link.',
+    blocked: canShare ? '' : 'O dono da mesa desligou o compartilhamento de cenas pelos jogadores.',
+    empty: owner
+      ? 'Esta aventura ainda não tem turnos para compartilhar.'
+      : 'Ainda não há turnos desde que você entrou na mesa.',
+  }
+}
+
+// Segunda linha de cada link ativo.
+export function shareLinkNote(share, { owner = true } = {}) {
+  const parts = [rangeLabel(share.from_seq, share.to_seq)]
+  if (share.paused) parts.push('pausado pela regra da mesa')
+  else parts.push(share.public ? 'público' : 'só contas do servidor')
+  if (owner && share.created_by && !share.mine) parts.push(`por ${share.created_by}`)
+  return parts.join(' · ')
+}
+
+// O botão "Tornar público" só aparece quando o servidor aceitaria.
+export function canTogglePublic(share) {
+  if (share.paused) return false
+  return Boolean(share.public) || share.can_public !== false
+}
+
 // Faixa válida dentro da aventura e do limite do servidor.
 export function clampRange(from, to, first, last, max = 60) {
   const lo = Number.isFinite(Number(first)) ? Number(first) : 0
