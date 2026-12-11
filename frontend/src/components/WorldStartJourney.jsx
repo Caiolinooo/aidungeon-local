@@ -7,8 +7,9 @@ import StartingCharacter from './StartingCharacter.jsx'
 import { useToast } from './Toast.jsx'
 import { coverSrc, fallbackArt, initialOf } from '../pages/homeEntry.js'
 import {
-  STEP_LABELS, adventurePayload, journeyStarts, journeySteps, journeySummary,
+  CUSTOM_START, CUSTOM_START_MAX, STEP_LABELS, adventurePayload, journeyStarts, journeySteps, journeySummary,
 } from './worldStartJourney.js'
+import { listHeroes } from '../api/heroes.js'
 
 const focusRing =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-pri'
@@ -28,13 +29,15 @@ const STEP_HINTS = {
 export default function WorldStartJourney({ kind, id, version, source, title, description, cover, note, onClose }) {
   const toast = useToast()
   const navigate = useNavigate()
-  const steps = journeySteps(source)
+  const [heroes, setHeroes] = useState([])
+  const steps = journeySteps(source, { heroes })
   const starts = journeyStarts(source)
   const summary = source?.world_summary || null
   const [index, setIndex] = useState(0)
   const [reached, setReached] = useState(0)
   const [hero, setHero] = useState({})
   const [startId, setStartId] = useState(starts[0]?.id || '')
+  const [customStart, setCustomStart] = useState('')
   const [creating, setCreating] = useState(false)
   const headingRef = useRef(null)
   const stepsRef = useRef(null)
@@ -51,6 +54,25 @@ export default function WorldStartJourney({ kind, id, version, source, title, de
     stepsRef.current?.querySelector('[aria-current="step"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [index])
 
+  // Heróis salvos da conta: sem eles a etapa Personagem só aparece se o mundo pedir.
+  useEffect(() => {
+    let alive = true
+    listHeroes().then((list) => { if (alive) setHeroes(list) }).catch(() => {})
+    return () => { alive = false }
+  }, [])
+
+  // A lista de etapas pode crescer quando os heróis chegam: fica na mesma etapa.
+  const stepKey = steps.join(',')
+  const shown = useRef(step)
+  useEffect(() => {
+    const at = steps.indexOf(shown.current)
+    if (at >= 0 && at !== index) {
+      setIndex(at)
+      setReached((r) => Math.max(r, at))
+    }
+  }, [stepKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { shown.current = steps[index] }, [index]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const go = (next) => {
     const target = Math.max(0, Math.min(steps.length - 1, next))
     moved.current = true
@@ -61,7 +83,7 @@ export default function WorldStartJourney({ kind, id, version, source, title, de
   const begin = async () => {
     setCreating(true)
     try {
-      const adventure = await api.createAdventure(adventurePayload({ kind, source, id, version, hero, startId }))
+      const adventure = await api.createAdventure(adventurePayload({ kind, source, id, version, hero, startId, customStart }))
       navigate(`/play/${adventure.id}`)
     } catch (error) {
       toast(error.message)
@@ -124,6 +146,25 @@ export default function WorldStartJourney({ kind, id, version, source, title, de
 
           {step === 'start' && (
             <div className="flex flex-col gap-2" role="radiogroup" aria-label="Começo da história">
+              {starts.length === 0 && (
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-pri ${
+                    startId !== CUSTOM_START ? 'border-accent-pri bg-accent-pri/10' : 'border-subtle hover:border-accent-pri/50 hover:bg-surface'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="journey-start"
+                    checked={startId !== CUSTOM_START}
+                    onChange={() => setStartId('')}
+                    className="mt-1 accent-accent-600"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium text-primary">Sem abertura</span>
+                    <span className="text-xs text-muted">Este mundo não traz um começo pronto: você define a primeira cena jogando.</span>
+                  </span>
+                </label>
+              )}
               {starts.map((item, i) => (
                 <label
                   key={item.id}
@@ -147,15 +188,53 @@ export default function WorldStartJourney({ kind, id, version, source, title, de
                   </span>
                 </label>
               ))}
+              <label
+                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-pri ${
+                  startId === CUSTOM_START ? 'border-accent-pri bg-accent-pri/10' : 'border-subtle hover:border-accent-pri/50 hover:bg-surface'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="journey-start"
+                  checked={startId === CUSTOM_START}
+                  onChange={() => setStartId(CUSTOM_START)}
+                  className="mt-1 accent-accent-600"
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-primary">Escrever minha abertura</span>
+                  <span className="text-xs text-muted">Seu texto abre a história no lugar do começo do mundo.</span>
+                </span>
+              </label>
+              {startId === CUSTOM_START && (
+                <div className="flex flex-col gap-1">
+                  <textarea
+                    aria-label="Sua abertura"
+                    value={customStart}
+                    onChange={(e) => setCustomStart(e.target.value.slice(0, CUSTOM_START_MAX))}
+                    maxLength={CUSTOM_START_MAX}
+                    rows={7}
+                    placeholder="Escreva a primeira cena: onde você está, o que acontece, quem está por perto."
+                    className={`w-full resize-y rounded-lg border border-subtle bg-surface p-3 font-prose text-sm text-primary placeholder:text-muted ${focusRing}`}
+                  />
+                  <p className="flex justify-between gap-2 text-xs text-muted" aria-live="polite">
+                    <span>{customStart.trim() ? '' : 'Em branco, a história usa o começo padrão do mundo.'}</span>
+                    <span className={customStart.length >= CUSTOM_START_MAX ? 'text-amber-400' : ''}>
+                      {customStart.length} / {CUSTOM_START_MAX}
+                    </span>
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
-          {step === 'character' && <StartingCharacter part="character" summary={summary} value={hero} onChange={setHero} />}
+          {step === 'character' && (
+            <StartingCharacter part="character" summary={summary} value={hero} onChange={setHero} heroes={heroes} />
+          )}
 
           {step === 'ready' && (
             <div className="flex flex-col gap-3">
               {description && <p className="line-clamp-6 whitespace-pre-wrap text-sm text-secondary">{description}</p>}
-              <ReadySummary rows={journeySummary(source, { hero, startId })} steps={steps} onEdit={go} disabled={creating} />
+              <ReadySummary rows={journeySummary(source, { hero, startId, customStart, heroes })} steps={steps} onEdit={go} disabled={creating} />
               {note && <p className="text-xs text-muted">{note}</p>}
             </div>
           )}
