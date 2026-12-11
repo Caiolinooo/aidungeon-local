@@ -597,11 +597,14 @@ function CoverArt({ src, seed, className = '' }) {
 
 function AdventureBadges({ adventure: a, session }) {
   const myTurn = a.turn_mode && session?.user && a.turn_user === session.user
-  if (!a.shared_by && !myTurn && a.source !== 'import') return null
+  if (!a.shared_by && !myTurn && a.source !== 'import' && a.source !== 'playtest') return null
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {a.source === 'import' && (
         <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] uppercase text-secondary">importada</span>
+      )}
+      {a.source === 'playtest' && (
+        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-300">Teste</span>
       )}
       {a.shared_by ? (
         <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] text-secondary">👥 de {a.shared_by}</span>

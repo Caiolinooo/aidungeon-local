@@ -134,7 +134,8 @@ def list_users(conn) -> list[dict]:
     out = []
     for row in rows:
         count = conn.execute(
-            "SELECT COUNT(*) AS c FROM adventures WHERE owner=? AND deleted_at IS NULL",
+            "SELECT COUNT(*) AS c FROM adventures WHERE owner=? AND deleted_at IS NULL"
+            " AND source IS NOT 'playtest'",
             (row["username"],),
         ).fetchone()["c"]
         out.append({

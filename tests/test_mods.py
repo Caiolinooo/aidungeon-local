@@ -644,3 +644,488 @@ def test_origin_link_honors_discovered_and_defaults_false(client, mods_schema):
         ).fetchall()
     flags = {row["travel_text"]: int(row["discovered"]) for row in rows}
     assert flags == {"open road": 1, "SECRET-CELLAR-PATH": 0}
+
+
+# --- mods que alteram ou removem o que já existe ---------------------------
+
+_WORLD = {
+    "items": [
+        {"name": "Amuleto da maré", "category": "accessory", "description": "Concha num cordão."},
+        {"name": "Carta selada", "category": "readable", "text": "Ilsa, o sino voltou a tocar."},
+    ],
+    "powers": [{"name": "Chamado da maré", "bonus": 2, "cooldown": 2, "kinds": ["attack"]}],
+    "traits": [{"name": "Aprendiz da maré", "narrative": "Ouve a água.", "powers": ["Chamado da maré"],
+                "items": [{"name": "Amuleto da maré"}]}],
+}
+
+
+def _world_save() -> dict:
+    """Save com cards do usuário (um importado, com voyage_id), rota, local atual e mundo."""
+    from app.sim import state as sim_state, world
+    adv = _prepare_save()
+    with db.session() as conn:
+        smith = db.insert_card(conn, adv["id"], title="Ferreiro", type="character", entry="Forja espadas.",
+                               triggers=["ferreiro"], sheet='{"voyage_id": "npc-77", "stats": {"str": 12}}')
+        sim = sim_state.load(db.get_adventure(conn, adv["id"]))
+        world.install(sim, _WORLD)
+        db.set_sim_state(conn, adv["id"], sim)
+    adv["smith_id"] = smith["id"]
+    return adv
+
+
+def _rows(adventure_id: str) -> dict:
+    """Tudo o que um mod pode tocar: cards inteiros, rotas, mapa e o mundo do save."""
+    with db.session() as conn:
+        cards = [tuple(row)[:-1] for row in conn.execute(
+            "SELECT id, title, type, triggers, entry, pinned, sheet, origin_mod_version_id, updated_at "
+            "FROM story_cards WHERE adventure_id=? ORDER BY id", (adventure_id,))]
+        links = [tuple(row) for row in conn.execute(
+            "SELECT * FROM location_links WHERE adventure_id=? ORDER BY id", (adventure_id,))]
+        current = conn.execute("SELECT current_card_id FROM map_state WHERE adventure_id=?",
+                               (adventure_id,)).fetchone()
+        sim = db.get_adventure(conn, adventure_id)["sim_state"]
+    return {"cards": cards, "links": links, "map": current["current_card_id"] if current else None,
+            "world": sim.get("world")}
+
+
+def _edit_package(**extra) -> dict:
+    return {
+        "patch": [
+            {"target": {"type": "location", "title": "user gate"}, "set": {"entry": "O portão foi arrombado."}},
+            {"target": {"voyage_id": "npc-77"}, "set": {"entry": "Forja apenas ferraduras.", "pinned": True}},
+            {"target": {"section": "items", "title": "Amuleto da maré"}, "set": {"description": "Rachado."}},
+        ],
+        "remove": [
+            {"target": {"type": "location", "title": "User Keep"}},
+            {"target": {"type": "items", "title": "Carta selada"}},
+        ],
+        **extra,
+    }
+
+
+def _apply(client, adventure_id: str, version_id: str) -> dict:
+    res = client.post(f"/api/adventures/{adventure_id}/mods", json={"mod_version_id": version_id})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_package_validates_patch_and_remove(mods_schema):
+    from app import mods
+    clean = mods.normalize_package(_edit_package())
+    assert clean["remove"][1] == {"target": {"section": "items", "title": "Carta selada"}}
+    assert mods.contents(clean)["patches"] == 3 and mods.contents(clean)["removals"] == 2
+    # Pacote sem patch/remove mantém o hash de antes.
+    assert "patch" not in mods.normalize_package(_package("M"))
+    for bad in (
+        {"patch": [{"target": {"title": "x"}, "set": {"entry": "y"}}]},
+        {"patch": [{"target": {"type": "location", "title": "x"}, "set": {"sheet": "y"}}]},
+        {"patch": [{"target": {"type": "location", "title": "x"}, "set": {}}]},
+        {"patch": [{"target": {"section": "items", "title": "x"}, "set": {"name": "y"}}]},
+        {"remove": [{"target": {"section": "nope", "title": "x"}}]},
+        {"remove": [{"target": {"voyage_id": ""}}]},
+    ):
+        with pytest.raises(ValueError):
+            mods.normalize_package(bad)
+
+
+def test_mod_patches_and_removes_then_disable_and_remove_restore_exactly(client, mods_schema):
+    adv = _world_save()
+    before = _rows(adv["id"])
+    version_id = _publish(client, package=_edit_package())["version"]["id"]
+
+    applied = _apply(client, adv["id"], version_id)
+    assert applied["overrides"] == 5
+    now = _rows(adv["id"])
+    by_title = {card[1]: card for card in now["cards"]}
+    assert "User Keep" not in by_title
+    assert by_title["User Gate"][4] == "O portão foi arrombado."
+    assert by_title["Ferreiro"][4] == "Forja apenas ferraduras." and by_title["Ferreiro"][5] == 1
+    assert by_title["Ferreiro"][6] == '{"voyage_id": "npc-77", "stats": {"str": 12}}'
+    assert now["links"] == [] and now["map"] is None  # a rota e o local atual saíram com o card
+    assert [row["name"] for row in now["world"]["items"]] == ["Amuleto da maré"]
+    assert now["world"]["items"][0]["description"] == "Rachado."
+    assert now["world"]["powers"] == before["world"]["powers"]
+
+    shown = client.get(f"/api/adventures/{adv['id']}/mods/{version_id}/overrides").json()["overrides"]
+    assert {(row["target_kind"], row["target_id"]) for row in shown} >= {
+        ("card", adv["smith_id"]), ("card_removed", adv["keep_id"]),
+        ("world", "items:Amuleto da maré"), ("world_removed", "items:Carta selada")}
+    assert next(row for row in shown if row["target_id"] == adv["smith_id"])["before"] == {
+        "entry": "Forja espadas.", "pinned": False}
+
+    off = client.post(f"/api/adventures/{adv['id']}/mods/{version_id}/disable")
+    assert off.status_code == 200 and off.json()["overrides"] == 0
+    assert _rows(adv["id"]) == before
+
+    on = client.post(f"/api/adventures/{adv['id']}/mods/{version_id}/enable")
+    assert on.json()["overrides"] == 5
+    assert _rows(adv["id"]) == now
+
+    gone = client.delete(f"/api/adventures/{adv['id']}/mods/{version_id}")
+    assert gone.status_code == 200
+    assert _rows(adv["id"]) == before
+    with db.session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM adventure_mod_overrides").fetchone()[0] == 0
+
+
+def test_removed_card_comes_back_with_its_memories(client, mods_schema):
+    adv = _world_save()
+    with db.session() as conn:
+        db.insert_npc_memory(conn, adventure_id=adv["id"], card_id=adv["smith_id"], text="Viu o jogador roubar.", kind="event")
+        memories = [tuple(row) for row in conn.execute("SELECT * FROM npc_memories")]
+    version_id = _publish(client, package={"remove": [{"target": {"voyage_id": "npc-77"}}]})["version"]["id"]
+    _apply(client, adv["id"], version_id)
+    with db.session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM npc_memories").fetchone()[0] == 0
+        assert db.get_card(conn, adv["id"], adv["smith_id"]) is None
+    client.post(f"/api/adventures/{adv['id']}/mods/{version_id}/disable")
+    with db.session() as conn:
+        assert [tuple(row) for row in conn.execute("SELECT * FROM npc_memories")] == memories
+        assert db.get_card(conn, adv["id"], adv["smith_id"])["entry"] == "Forja espadas."
+
+
+def test_later_mod_wins_and_reorder_changes_the_winner(client, mods_schema):
+    adv = _world_save()
+    gate = {"type": "location", "title": "User Gate"}
+    first = _publish(client, "A", package={
+        "patch": [{"target": gate, "set": {"entry": "Versão A", "pinned": True}}],
+        "replacements": {"Elara": ["Ana"]}})["version"]["id"]
+    second = _publish(client, "B", package={
+        "patch": [{"target": gate, "set": {"entry": "Versão B"}}],
+        "replacements": {"Elara": ["Bia"]}})["version"]["id"]
+
+    def gate_card() -> tuple:
+        with db.session() as conn:
+            row = conn.execute("SELECT entry, pinned FROM story_cards WHERE adventure_id=? AND title='User Gate'",
+                               (adv["id"],)).fetchone()
+        return row["entry"], row["pinned"]
+
+    _apply(client, adv["id"], first)
+    _apply(client, adv["id"], second)
+    assert gate_card() == ("Versão B", 1)
+    from app import mods
+    with db.session() as conn:
+        assert mods.enabled_replacements(conn, adv["id"]) == {"Elara": ["Bia"]}
+
+    # Desligar o de baixo devolve o valor do de cima, não o original.
+    client.post(f"/api/adventures/{adv['id']}/mods/{second}/disable")
+    assert gate_card() == ("Versão A", 1)
+    client.post(f"/api/adventures/{adv['id']}/mods/{second}/enable")
+    # Desligar o de cima não mexe no que o de baixo decidiu; só o campo que era só dele volta.
+    client.post(f"/api/adventures/{adv['id']}/mods/{first}/disable")
+    assert gate_card() == ("Versão B", 0)
+    client.post(f"/api/adventures/{adv['id']}/mods/{first}/enable")
+    assert gate_card() == ("Versão B", 1)
+
+    listed = client.get(f"/api/adventures/{adv['id']}/mods").json()["mods"]
+    assert [row["mod_version_id"] for row in listed] == [first, second]
+    moved = client.post(f"/api/adventures/{adv['id']}/mods/reorder", json={"order": [second, first]})
+    assert moved.status_code == 200, moved.text
+    assert [row["mod_version_id"] for row in moved.json()["mods"]] == [second, first]
+    assert gate_card() == ("Versão A", 1)
+    with db.session() as conn:
+        assert mods.enabled_replacements(conn, adv["id"]) == {"Elara": ["Ana"]}
+    assert client.post(f"/api/adventures/{adv['id']}/mods/reorder",
+                       json={"order": [second]}).status_code == 400
+
+    for version_id in (first, second):
+        client.delete(f"/api/adventures/{adv['id']}/mods/{version_id}")
+    assert gate_card() == ("gate", 0)
+
+
+def test_edit_made_after_the_mod_is_kept_when_it_is_disabled(client, mods_schema):
+    adv = _world_save()
+    version_id = _publish(client, package={
+        "patch": [{"target": {"type": "location", "title": "User Gate"},
+                   "set": {"entry": "Do mod", "pinned": True}}]})["version"]["id"]
+    _apply(client, adv["id"], version_id)
+    with db.session() as conn:
+        gate = next(card for card in db.list_cards(conn, adv["id"]) if card["title"] == "User Gate")
+        db.update_card(conn, adv["id"], gate["id"], {"entry": "Escrito à mão depois"})
+    client.post(f"/api/adventures/{adv['id']}/mods/{version_id}/disable")
+    with db.session() as conn:
+        card = db.get_card(conn, adv["id"], gate["id"])
+    assert card["entry"] == "Escrito à mão depois" and card["pinned"] is False
+
+
+def test_preview_reports_effects_and_writes_nothing(client, mods_schema):
+    adv = _world_save()
+    before = _rows(adv["id"])
+    package = _edit_package(
+        cards=[{"key": "novo", "title": "Taverna Nova", "type": "location", "entry": "x"}],
+        append={"ai_instructions": "Fale pouco."},
+        triggers=[{"id": "t1", "when": [{"fact": "turn", "value": 2}], "apply": [{"type": "xp", "amount": 5}]}],
+        replacements={"Elara": ["Ana"]},
+    )
+    package["patch"].append({"target": {"type": "character", "title": "Ninguém"}, "set": {"entry": "x"}})
+    package["patch"].append({"target": {"section": "powers", "title": "Chamado da maré"},
+                             "set": {"damage": "dois dados"}})
+    package["remove"].append({"target": {"section": "items", "title": "Amuleto da maré"}})
+    version_id = _publish(client, package=package)["version"]["id"]
+
+    res = client.post(f"/api/adventures/{adv['id']}/mods/preview", json={"mod_version_id": version_id})
+    assert res.status_code == 200, res.text
+    preview = res.json()
+    assert preview["mod"]["version"] == 1 and preview["replaces"] is None and preview["empty"] is False
+    assert preview["adds"]["cards"] == ["Taverna Nova"]
+    assert preview["adds"]["triggers"] == ["t1"] and preview["adds"]["replacements"] == ["Elara"]
+    assert preview["adds"]["instructions"] == ["ai_instructions"]
+    changed = {row["label"]: row["fields"] for row in preview["changes"]}
+    assert changed["User Gate"] == [{"field": "entry", "before": "gate", "after": "O portão foi arrombado."}]
+    assert {row["field"] for row in changed["Ferreiro"]} == {"entry", "pinned"}
+    removed = {(row["kind"], row["label"]) for row in preview["removes"]}
+    assert removed == {("card", "User Keep"), ("world", "items: Carta selada"), ("world", "items: Amuleto da maré")}
+    reasons = {(row["kind"], row["label"]): row["reason"] for row in preview["dangling"]}
+    assert reasons[("target", "character: Ninguém")].startswith("alvo não encontrado")
+    assert ("invalid", "powers: Chamado da maré") in reasons
+    assert reasons[("link", "User Keep")] == "1 rota(s) do mapa somem junto"
+    assert reasons[("location", "User Keep")] == "é o local atual da aventura"
+    assert "cita items: Amuleto da maré" in reasons[("reference", "traits: Aprendiz da maré")]
+    assert preview["limits"] == []
+
+    assert _rows(adv["id"]) == before
+    assert client.get(f"/api/adventures/{adv['id']}/mods").json()["mods"] == []
+    with db.session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM adventure_mod_overrides").fetchone()[0] == 0
+
+
+def test_preview_flags_limits(client, mods_schema):
+    adv = _world_save()
+    triggers = [{"id": f"t{n}", "when": [{"fact": "turn", "value": n + 1}],
+                 "apply": [{"type": "xp", "amount": 1}]} for n in range(70)]
+    for suffix in ("A", "B"):
+        version_id = _publish(client, suffix, package={"triggers": triggers})["version"]["id"]
+        preview = client.post(f"/api/adventures/{adv['id']}/mods/preview",
+                              json={"mod_version_id": version_id}).json()
+        if suffix == "A":
+            assert preview["limits"] == []
+            _apply(client, adv["id"], version_id)
+    assert preview["limits"] == [{"what": "gatilhos", "count": 140, "max": 120}]
+
+
+def test_update_to_new_version_keeps_cards_and_can_go_back(client, mods_schema):
+    adv = _world_save()
+    one = _package("M")
+    one["patch"] = [{"target": {"type": "location", "title": "User Gate"}, "set": {"entry": "v1"}}]
+    made = _publish(client, package=one)
+    mod_id, v1 = made["mod"]["id"], made["version"]["id"]
+    _apply(client, adv["id"], v1)
+    with db.session() as conn:
+        inn_id = conn.execute("SELECT id FROM story_cards WHERE title='Mod Inn M'").fetchone()["id"]
+        db.insert_npc_memory(conn, adventure_id=adv["id"], card_id=inn_id, text="lembrança", kind="event")
+
+    two = _package("M")
+    two["cards"] = [dict(two["cards"][0], entry="entrada nova"),
+                    {"key": "torre", "title": "Torre", "type": "location", "entry": "alta"}]
+    two["links"] = []
+    two["patch"] = [{"target": {"type": "location", "title": "User Gate"}, "set": {"entry": "v2"}}]
+    v2 = client.post(f"/api/mods/{mod_id}/versions", json={"package": two}).json()["version"]["id"]
+
+    listed = client.get(f"/api/adventures/{adv['id']}/mods").json()["mods"][0]
+    assert listed["update"] == {"mod_version_id": v2, "version": 2} and listed["previous"] is None
+
+    preview = client.post(f"/api/adventures/{adv['id']}/mods/preview", json={"mod_version_id": v2}).json()
+    assert preview["replaces"] == {"mod_version_id": v1, "version": 1}
+    assert preview["adds"]["cards"] == ["Torre"]
+    assert ("card", "Mod Road M") in {(row["kind"], row["label"]) for row in preview["removes"]}
+    assert {row["label"] for row in preview["changes"]} == {"Mod Inn M", "User Gate"}
+
+    updated = client.post(f"/api/adventures/{adv['id']}/mods/{v1}/update")
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert body["mod_version_id"] == v2 and body["previous"] == {"mod_version_id": v1, "version": 1}
+    assert body["update"] is None
+    with db.session() as conn:
+        titles = {row["title"]: row for row in conn.execute(
+            "SELECT * FROM story_cards WHERE adventure_id=?", (adv["id"],))}
+        assert titles["Mod Inn M"]["id"] == inn_id and titles["Mod Inn M"]["entry"] == "entrada nova"
+        assert titles["Mod Inn M"]["origin_mod_version_id"] == v2
+        assert "Mod Road M" not in titles and "Torre" in titles
+        assert titles["User Gate"]["entry"] == "v2"
+        assert conn.execute("SELECT COUNT(*) FROM npc_memories WHERE card_id=?", (inn_id,)).fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM adventure_mods WHERE adventure_id=?",
+                            (adv["id"],)).fetchone()[0] == 1
+    # Aplicar de novo a versão já aplicada não duplica os cards mantidos.
+    again = _apply(client, adv["id"], v2)
+    assert again["already_applied"] is True and again["inserted_cards"] == 0
+
+    back = client.post(f"/api/adventures/{adv['id']}/mods/{v2}/rollback")
+    assert back.status_code == 200, back.text
+    assert back.json()["mod_version_id"] == v1 and back.json()["previous"] is None
+    assert back.json()["update"] == {"mod_version_id": v2, "version": 2}
+    with db.session() as conn:
+        titles = {row["title"]: row for row in conn.execute(
+            "SELECT * FROM story_cards WHERE adventure_id=?", (adv["id"],))}
+        assert titles["Mod Inn M"]["id"] == inn_id and titles["Mod Inn M"]["entry"] == "entry M"
+        assert "Torre" not in titles and "Mod Road M" in titles
+        assert titles["User Gate"]["entry"] == "v1"
+    assert client.post(f"/api/adventures/{adv['id']}/mods/{v1}/rollback").status_code == 409
+
+    client.delete(f"/api/adventures/{adv['id']}/mods/{v1}")
+    with db.session() as conn:
+        assert conn.execute("SELECT entry FROM story_cards WHERE title='User Gate'").fetchone()[0] == "gate"
+
+
+def test_duplicate_and_soft_delete_keep_applied_copies_working(client, mods_schema):
+    adv = _world_save()
+    made = _publish(client, package=_edit_package(append={"ai_instructions": "MODAPPEND_AI_X"}))
+    mod_id, version_id = made["mod"]["id"], made["version"]["id"]
+    _apply(client, adv["id"], version_id)
+
+    copy = client.post(f"/api/mods/{mod_id}/duplicate")
+    assert copy.status_code == 201, copy.text
+    assert copy.json()["mod"]["title"] == "Pacote M (cópia)" and copy.json()["mod"]["visibility"] == "private"
+    assert copy.json()["mod"]["id"] != mod_id and copy.json()["version"]["package"] == made["version"]["package"]
+
+    _as(client, "outra")
+    assert client.delete(f"/api/mods/{mod_id}").status_code == 403
+    _as(client, TEST_AUTH_USER)
+    gone = client.delete(f"/api/mods/{mod_id}")
+    assert gone.status_code == 200 and gone.json() == {"deleted": True, "id": mod_id, "applied_adventures": 1}
+    assert client.get(f"/api/mods/{mod_id}").status_code == 404
+    assert mod_id not in {row["id"] for row in client.get("/api/mods").json()["mods"]}
+    other = make_adventure(title="Outra", owner=TEST_AUTH_USER)
+    assert client.post(f"/api/adventures/{other['id']}/mods",
+                       json={"mod_version_id": version_id}).status_code == 404
+
+    # A cópia aplicada continua valendo, e ainda pode ser desligada e religada.
+    listed = client.get(f"/api/adventures/{adv['id']}/mods").json()["mods"]
+    assert listed[0]["deleted"] is True and listed[0]["enabled"] is True
+    assert "MODAPPEND_AI_X" in _build(adv).messages[0]["content"]
+    assert client.post(f"/api/adventures/{adv['id']}/mods/{version_id}/disable").status_code == 200
+    assert client.post(f"/api/adventures/{adv['id']}/mods/{version_id}/enable").json()["overrides"] == 5
+
+
+def _scenario(owner: str = TEST_AUTH_USER) -> dict:
+    with db.session() as conn:
+        scenario = db.insert_scenario(conn, title="Porto", owner=owner, story_cards=[
+            {"title": "Cais", "type": "location", "entry": "Madeira podre.", "triggers": ["cais"]},
+            {"title": "Ilsa", "type": "character", "entry": "Capitã.", "sheet": {"voyage_id": "npc-9"}},
+        ])
+        return db.set_scenario_world(conn, scenario["id"], dict(_WORLD))
+
+
+def test_scenario_preview_order_update_and_adventures_born_with_changes(client, mods_schema):
+    from app import mods
+    from app.sim import state as sim_state
+    scenario = _scenario()
+    base = f"/api/scenarios/{scenario['id']}/mods"
+    edit = _publish(client, "A", package={
+        "cards": [{"key": "farol", "title": "Farol", "type": "location", "entry": "Luz fraca."}],
+        "patch": [{"target": {"voyage_id": "npc-9"}, "set": {"entry": "Capitã deposta."}},
+                  {"target": {"section": "items", "title": "Amuleto da maré"}, "set": {"description": "Rachado."}}],
+        "remove": [{"target": {"type": "location", "title": "Cais"}},
+                   {"target": {"type": "location", "title": "Não existe"}}]})
+    other = _publish(client, "B", package={
+        "patch": [{"target": {"voyage_id": "npc-9"}, "set": {"entry": "Capitã de volta."}}]})
+
+    preview = client.post(f"{base}/preview", json={"mod_version_id": edit["version"]["id"]})
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["adds"]["cards"] == ["Farol"]
+    assert {row["label"] for row in body["changes"]} == {"Ilsa", "items: Amuleto da maré"}
+    assert body["removes"] == [{"kind": "card", "label": "Cais", "type": "location"}]
+    assert [row["label"] for row in body["dangling"]] == ["location: Não existe"]
+    with db.session() as conn:
+        assert "mods" not in (db.get_scenario(conn, scenario["id"])["world_config"])
+
+    for made in (edit, other):
+        assert client.post(base, json={"mod_version_id": made["version"]["id"]}).status_code == 200
+    order = [other["version"]["id"], edit["version"]["id"]]
+    moved = client.post(f"{base}/reorder", json={"order": order})
+    assert [row["mod_version_id"] for row in moved.json()["mods"]] == order
+    assert client.post(f"{base}/reorder", json={"order": order[:1]}).status_code == 400
+
+    # Aventura criada do mundo: cards do cenário, mundo instalado e os mods na ordem do mundo.
+    adv = make_adventure(title="Do mundo", owner=TEST_AUTH_USER, scenario_id=scenario["id"])
+    with db.session() as conn:
+        fresh = db.get_scenario(conn, scenario["id"])
+        for card in fresh["story_cards"]:
+            sheet = card.get("sheet")
+            db.insert_card(conn, adv["id"], title=card["title"], type=card["type"], entry=card["entry"],
+                           sheet=__import__("json").dumps(sheet) if isinstance(sheet, dict) else (sheet or ""))
+        sim = sim_state.load(db.get_adventure(conn, adv["id"]))
+        world_mod = __import__("app.sim.world", fromlist=["x"])
+        world_mod.install(sim, fresh["world_config"])
+        db.set_sim_state(conn, adv["id"], sim)
+        assert mods.apply_world_mods(conn, adv["id"], fresh["world_config"]["mods"]) == order
+        cards = {card["title"]: card for card in db.list_cards(conn, adv["id"])}
+        world_now = db.get_adventure(conn, adv["id"])["sim_state"]["world"]
+    assert "Cais" not in cards and "Farol" in cards
+    assert cards["Ilsa"]["entry"] == "Capitã deposta."  # o último da ordem vence
+    assert world_now["items"][0]["description"] == "Rachado."
+
+    # Versão nova do mod ligado: troca no lugar, guarda a anterior e deixa voltar.
+    v2 = client.post(f"/api/mods/{edit['mod']['id']}/versions", json={"package": {
+        "patch": [{"target": {"voyage_id": "npc-9"}, "set": {"entry": "Capitã exilada."}}]}}).json()["version"]["id"]
+    listed = client.get(base).json()["mods"]
+    assert listed[1]["update"] == {"mod_version_id": v2, "version": 2}
+    updated = client.post(f"{base}/{edit['version']['id']}/update").json()["mods"]
+    assert [row["mod_version_id"] for row in updated] == [other["version"]["id"], v2]
+    assert updated[1]["previous"] == {"mod_version_id": edit["version"]["id"], "version": 1}
+    back = client.post(f"{base}/{v2}/rollback").json()["mods"]
+    assert back[1]["mod_version_id"] == edit["version"]["id"] and back[1]["previous"] is None
+    assert client.post(f"{base}/{edit['version']['id']}/rollback").status_code == 409
+
+    _as(client, "outra")
+    assert client.post(f"{base}/preview", json={"mod_version_id": v2}).status_code == 403
+
+
+def test_replace_card_patches_the_existing_one_or_adds_it(client, mods_schema):
+    adv = _world_save()
+    package = {"cards": [
+        {"key": "f", "title": "ferreiro", "type": "character", "entry": "Agora é armeiro.", "replace": True},
+        {"key": "n", "title": "Alquimista", "type": "character", "entry": "Vende poções.", "replace": True},
+    ]}
+    version_id = _publish(client, package=package)["version"]["id"]
+    applied = _apply(client, adv["id"], version_id)
+    assert applied["inserted_cards"] == 1 and applied["overrides"] == 1
+    with db.session() as conn:
+        cards = {card["title"]: card for card in db.list_cards(conn, adv["id"])}
+    assert cards["Ferreiro"]["id"] == adv["smith_id"] and cards["Ferreiro"]["entry"] == "Agora é armeiro."
+    assert cards["Alquimista"]["entry"] == "Vende poções."
+    client.delete(f"/api/adventures/{adv['id']}/mods/{version_id}")
+    with db.session() as conn:
+        cards = {card["title"]: card for card in db.list_cards(conn, adv["id"])}
+    assert cards["Ferreiro"]["entry"] == "Forja espadas." and "Alquimista" not in cards
+
+
+def test_mod_task_instructions_enter_the_world_and_leave_exactly(client, mods_schema):
+    from app.sim import state as sim_state, world
+    adv = _world_save()
+    with db.session() as conn:
+        sim = sim_state.load(db.get_adventure(conn, adv["id"]))
+        world.install(sim, {"ai_tasks": {"story": "Frases curtas.", "image": {"npc": "aquarela"}}})
+        db.set_sim_state(conn, adv["id"], sim)
+    before = _rows(adv["id"])["world"]
+    first = _publish(client, "A", package={"ai_tasks": {"story": "Nunca fale pelo jogador.",
+                                                         "dialogue": "NPCs tratam o jogador por você."}})
+    second = _publish(client, "B", package={"ai_tasks": {"story": "Termine a cena numa pergunta.",
+                                                          "image": {"npc": "fundo liso"}}})
+    from app import mods
+    assert mods.contents(mods.normalize_package({"ai_tasks": {"story": "a", "dialogue": "b"}}))["ai_tasks"] == 2
+    bad = client.post("/api/mods", json={"title": "X", "description": "", "visibility": "public",
+                                         "package": {"ai_tasks": {"poesia": "x"}}})
+    assert bad.status_code == 400
+
+    preview = client.post(f"/api/adventures/{adv['id']}/mods/preview",
+                          json={"mod_version_id": first["version"]["id"]}).json()
+    assert preview["adds"]["ai_tasks"] == ["story", "dialogue"] and preview["empty"] is False
+    assert _rows(adv["id"])["world"] == before
+
+    for made in (first, second):
+        _apply(client, adv["id"], made["version"]["id"])
+
+    def task(name: str) -> str:
+        with db.session() as conn:
+            return world.task_instructions(db.get_adventure(conn, adv["id"]), name)
+
+    # O texto do mundo primeiro, depois o de cada mod na ordem em que estão ligados.
+    assert task("story") == "Frases curtas. Nunca fale pelo jogador. Termine a cena numa pergunta."
+    assert task("dialogue") == "NPCs tratam o jogador por você."
+    assert task("image.npc") == "aquarela fundo liso"
+
+    assert client.post(f"/api/adventures/{adv['id']}/mods/{first['version']['id']}/disable").status_code == 200
+    assert task("story") == "Frases curtas. Termine a cena numa pergunta." and task("dialogue") == ""
+    assert client.delete(f"/api/adventures/{adv['id']}/mods/{second['version']['id']}").status_code == 200
+    assert _rows(adv["id"])["world"] == before

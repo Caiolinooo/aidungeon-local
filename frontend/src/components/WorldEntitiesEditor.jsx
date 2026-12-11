@@ -1,118 +1,351 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
-const sections = {
-  premade_characters: { title: 'Personagens iniciais', add: 'Adicionar personagem' },
-  items: { title: 'Itens', add: 'Adicionar item' },
-  shops: { title: 'Comerciantes', add: 'Adicionar comerciante' },
-  quests: { title: 'Missões', add: 'Adicionar missão' },
-  factions: { title: 'Facções', add: 'Adicionar facção' },
-}
-const inputCls = 'rounded border border-zinc-700 bg-zinc-900 p-2 text-sm'
+import { worldSchema } from '../api/studio.js'
+import { putScenarioWorld } from '../api/world.js'
+import {
+  addRow, autosaveStep, fieldLabel, fieldText, getPath, moveRow, parseField, refOptions, removeRow, renameRecent,
+  resolveRecents, rowFields, rowTitle, saveLabel, sectionOptions, setPath, setSection, touchRecent, updateRow,
+} from './worldEntities.js'
 
-export default function WorldEntitiesEditor({ config, onChange, disabled }) {
-  const [section, setSection] = useState('premade_characters')
-  const rows = config[section] || []
-  if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object')) return null
+const inputCls = 'w-full min-w-0 rounded border border-zinc-700 bg-zinc-900 p-2 text-sm text-zinc-100'
+const SMALL = 'rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40'
+const SAVE_TONE = { ok: 'text-emerald-400', busy: 'text-zinc-400', warn: 'text-amber-400', danger: 'text-red-400' }
+const AUTOSAVE_MS = 1500
 
-  function change(index, patch) {
-    onChange({ ...config, [section]: rows.map((row, i) => i === index ? { ...row, ...patch } : row) })
-  }
-  function add() {
-    let row = { name: '', description: '' }
-    if (section === 'shops') row = { name: '', gold: 30, stock: [{ name: '', price: 1, qty: 1 }] }
-    if (section === 'quests') row = { title: '', description: '', status: 'available', xp: 40 }
-    if (section === 'items') Object.assign(row, { category: 'accessory', slot: 'acessório', value: 1 })
-    onChange({ ...config, [section]: [...rows, row] })
-  }
-  return <fieldset disabled={disabled} className="space-y-3">
-    <label className="flex flex-col gap-1 text-xs">Sistema de regras inicial
-      <select className={inputCls} value={config.rules || ''} onChange={e => {
-        const next = { ...config }
-        if (e.target.value) next.rules = e.target.value
-        else delete next.rules
-        onChange(next)
-      }}>
-        <option value="">Livre</option><option value="d20">d20</option><option value="d100">d100</option>
-      </select>
-    </label>
-    <label className="flex flex-col gap-1 text-xs">Conteúdo do mundo
-      <select className={inputCls} value={section} onChange={e => setSection(e.target.value)}>
-        {Object.entries(sections).map(([key, item]) => <option key={key} value={key}>{item.title}</option>)}
-      </select>
-    </label>
-    {rows.map((row, i) => <div key={i} className="grid gap-2 rounded border border-zinc-700 p-3">
-      <label className="grid text-xs">Nome
-        <input className={inputCls} value={(section === 'quests' ? row.title : row.name) || ''}
-          onChange={e => change(i, { [section === 'quests' ? 'title' : 'name']: e.target.value })}/>
-      </label>
-      {section !== 'shops' && <label className="grid text-xs">Descrição
-        <textarea className={inputCls} value={row.description || ''} onChange={e => change(i, { description: e.target.value })}/>
-      </label>}
-      {section === 'shops' && <StockEditor row={row} factions={config.factions || []} change={patch => change(i, patch)} />}
-      {section === 'quests' && <>
-        <label className="grid text-xs">Experiência ao concluir
-          <input type="number" min="0" max="100000" className={inputCls} value={row.xp ?? ''}
-            onChange={e => change(i, {xp: Number(e.target.value)})} />
-        </label>
-        {row.delivery ? <>
-          {['npc', 'item', 'gold'].map((key, index) => <label key={key} className="grid text-xs">
-            {['Entregar a', 'Item solicitado', 'Recompensa em ouro'][index]}
-            <input className={inputCls} type={key === 'gold' ? 'number' : 'text'} min="0"
-              value={row.delivery[key] ?? ''} onChange={e => change(i, {
-                delivery: {...row.delivery, [key]: key === 'gold' ? Number(e.target.value) : e.target.value}
-              })} />
-          </label>)}
-          <button type="button" onClick={() => {
-            const next = {...row}
-            delete next.delivery
-            onChange({...config, quests: rows.map((q, index) => index === i ? next : q)})
-          }}>Remover entrega</button>
-        </> : <button type="button" onClick={() => change(i, {delivery: {npc:'', item:'', gold:0}})}>Adicionar entrega a NPC</button>}
-      </>}
-      {section === 'factions' && <label className="grid text-xs">Reputação inicial (−100 a 100)
-        <input className={inputCls} type="number" min="-100" max="100" value={row.rep ?? 0}
-          onChange={e => change(i, {rep: Math.min(100, Math.max(-100, Number(e.target.value)))})}/>
-      </label>}
-      {section === 'items' && <div className="grid gap-2 sm:grid-cols-2">
-        <label className="grid text-xs">Espaço de equipamento
-          <input className={inputCls} value={row.slot || ''} onChange={e => change(i, {slot: e.target.value})}/>
-        </label>
-        <label className="grid text-xs">Valor
-          <input type="number" min="0" className={inputCls} value={row.value ?? ''} onChange={e => change(i, {value: Math.max(0, Number(e.target.value))})}/>
-        </label>
-      </div>}
-      <button type="button" className="justify-self-end text-xs text-red-300"
-        onClick={() => onChange({ ...config, [section]: rows.filter((_, index) => index !== i) })}>Remover do rascunho</button>
-    </div>)}
-    <button type="button" className="text-sm text-emerald-400" onClick={add}>{sections[section].add}</button>
-  </fieldset>
+// O esquema é o mesmo para todos os cenários: busca uma vez por sessão.
+let schemaPromise = null
+function loadSchema() {
+  if (!schemaPromise) schemaPromise = worldSchema().catch((err) => { schemaPromise = null; throw err })
+  return schemaPromise
 }
 
-function StockEditor({ row, factions, change }) {
-  const stock = row.stock || []
-  const update = (i, patch) => change({stock: stock.map((item, j) => j === i ? {...item, ...patch} : item)})
-  return <>
-    <label className="grid text-xs">Ouro em caixa
-      <input className={inputCls} type="number" min="0" value={row.gold ?? 0} onChange={e => change({gold: Number(e.target.value)})}/>
+function readRecents(scenarioId) {
+  try {
+    const rows = JSON.parse(window.localStorage.getItem(`aidl.world.recents.${scenarioId}`) || '[]')
+    return Array.isArray(rows) ? rows : []
+  } catch {
+    return []
+  }
+}
+
+/** Campo que se edita como texto e só vale ao sair dele (listas de palavras, JSON, números). */
+function DraftField({ field, value, onCommit, rows }) {
+  const [text, setText] = useState(() => fieldText(field, value))
+  const [error, setError] = useState('')
+  const commit = () => {
+    const parsed = parseField(field, text)
+    if (parsed.error) {
+      setError(parsed.error)
+      return
+    }
+    setError('')
+    onCommit(parsed.value)
+  }
+  const shared = {
+    value: text, onChange: (event) => setText(event.target.value), onBlur: commit, className: inputCls,
+    'aria-invalid': error ? 'true' : undefined,
+  }
+  return (
+    <>
+      {rows ? <textarea {...shared} rows={rows} spellCheck={false} /> : <input {...shared} inputMode={field.type === 'number' ? 'decimal' : undefined} />}
+      {error && <span role="alert" className="text-red-400">{error}</span>}
+    </>
+  )
+}
+
+function Field({ field, value, onChange, config, path }) {
+  const label = fieldLabel(field)
+  const wrap = (control, hint) => (
+    <label className="flex min-w-0 flex-col gap-1 text-xs text-zinc-300">
+      <span>{label}{field.max_chars ? <span className="text-zinc-500"> (até {field.max_chars})</span> : null}</span>
+      {control}
+      {(hint || field.help) && <span className="text-zinc-500">{hint || field.help}</span>}
     </label>
-    <label className="grid text-xs">Facção do comerciante
-      <select className={inputCls} value={row.faction || ''} onChange={e => change({faction: e.target.value})}>
-        <option value="">Independente</option>
-        {factions.map((f, i) => <option key={i} value={f.id || f.name}>{f.name}</option>)}
-      </select>
-    </label>
-    {stock.map((item, i) => <div key={i} className="grid gap-2 sm:grid-cols-3">
-      <label className="grid text-xs">Item do estoque
-        <input className={inputCls} value={item.name} onChange={e => update(i, {name:e.target.value})}/>
+  )
+  if (field.type === 'rows') {
+    const rows = Array.isArray(value) ? value : []
+    return (
+      <div className="flex flex-col gap-2 text-xs text-zinc-300">
+        <span>{label}</span>
+        {rows.map((row, index) => (
+          <div key={index} className="grid gap-2 rounded border border-zinc-800 p-2 sm:grid-cols-3">
+            {field.fields.map((sub) => (
+              <Field key={sub.key} field={sub} value={row?.[sub.key]} config={config} path={`${path}.${index}.${sub.key}`}
+                onChange={(next) => onChange(rows.map((item, i) => (i === index ? setPath(item, sub.key, next, { keepEmpty: true }) : item)))} />
+            ))}
+            <button type="button" className={`justify-self-start ${SMALL}`} onClick={() => onChange(rows.filter((_, i) => i !== index))}>
+              Tirar linha
+            </button>
+          </div>
+        ))}
+        <button type="button" className={`self-start ${SMALL}`} onClick={() => onChange([...rows, {}])}>Adicionar linha</button>
+      </div>
+    )
+  }
+  if (field.type === 'object') {
+    if (!value || typeof value !== 'object') {
+      return <button type="button" className={`self-start ${SMALL}`} onClick={() => onChange(Object.fromEntries(field.fields.map((sub) => [sub.key, sub.type === 'number' ? 0 : ''])))}>Adicionar: {label}</button>
+    }
+    return (
+      <div className="flex flex-col gap-2 rounded border border-zinc-800 p-2 text-xs text-zinc-300">
+        <span>{label}</span>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {field.fields.map((sub) => (
+            <Field key={sub.key} field={sub} value={value[sub.key]} config={config} path={`${path}.${sub.key}`}
+              onChange={(next) => onChange(setPath(value, sub.key, next, { keepEmpty: true }))} />
+          ))}
+        </div>
+        <button type="button" className={`self-start ${SMALL}`} onClick={() => onChange(undefined)}>Remover: {label}</button>
+      </div>
+    )
+  }
+  if (field.options || field.ref) {
+    const options = field.ref ? refOptions(config, field.ref, value) : field.options.map((option) => ({ value: option, label: option || 'nenhum' }))
+    return wrap(
+      <select className={inputCls} value={value ?? ''} onChange={(event) => onChange(event.target.value)}>
+        {!options.some((option) => option.value === '') && <option value="">—</option>}
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>,
+    )
+  }
+  if (field.type === 'bool') {
+    return (
+      <label className="flex items-center gap-2 text-xs text-zinc-300">
+        <input type="checkbox" checked={value === true} onChange={(event) => onChange(event.target.checked)} />
+        {label}
       </label>
-      <label className="grid text-xs">Quantidade
-        <input className={inputCls} type="number" min="0" max="999" value={item.qty} onChange={e => update(i, {qty:Number(e.target.value)})}/>
+    )
+  }
+  if (field.type === 'number') return wrap(<DraftField key={`${path}:${value ?? ''}`} field={field} value={value} onCommit={onChange} />)
+  if (field.type === 'tags') {
+    return wrap(<DraftField key={`${path}:${fieldText(field, value)}`} field={field} value={value} onCommit={onChange} />, 'Separe com vírgulas.')
+  }
+  if (field.type === 'json') {
+    return wrap(<DraftField key={`${path}:${fieldText(field, value)}`} field={field} value={value} onCommit={onChange} rows={5} />, 'Em JSON.')
+  }
+  const text = typeof value === 'string' ? value : value == null ? '' : String(value)
+  const long = (field.max_chars || 0) > 120 || text.length > 80
+  const shared = { className: inputCls, value: text, maxLength: field.max_chars || undefined, onChange: (event) => onChange(event.target.value) }
+  return wrap(long ? <textarea {...shared} rows={3} /> : <input {...shared} />)
+}
+
+/**
+ * Editor visual do JSON de mundo. As seções, os campos, os tipos e os limites
+ * vêm do esquema do servidor, então toda seção de lista ou de campos aparece
+ * aqui com o mesmo formulário. Com `scenarioId` e `saved` (o JSON salvo), as
+ * edições feitas aqui se salvam sozinhas e o indicador mostra o estado.
+ */
+export default function WorldEntitiesEditor({ config, onChange, disabled, scenarioId, saved, onSaved }) {
+  const [schema, setSchema] = useState(null)
+  const [schemaError, setSchemaError] = useState('')
+  const [sectionKey, setSectionKey] = useState('')
+  const [openRow, setOpenRow] = useState(-1)
+  const [notice, setNotice] = useState('')
+  const [recents, setRecents] = useState(() => (scenarioId ? readRecents(scenarioId) : []))
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  // Salvar sozinho só vale para edição que começou de um mundo já salvo.
+  const [armed, setArmed] = useState(false)
+  const latest = useRef(config)
+  latest.current = config
+
+  useEffect(() => {
+    let alive = true
+    loadSchema()
+      .then((data) => {
+        if (!alive) return
+        setSchema(data)
+        setSectionKey((key) => key || (data.sections.find((row) => row.kind === 'list' && Array.isArray(config[row.key]) && config[row.key].length) || data.sections.find((row) => row.kind === 'list') || data.sections[0])?.key || '')
+      })
+      .catch((err) => { if (alive) setSchemaError(err.message) })
+    return () => { alive = false }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (!scenarioId) return
+    try {
+      window.localStorage.setItem(`aidl.world.recents.${scenarioId}`, JSON.stringify(recents))
+    } catch { /* sem armazenamento local, os recentes valem só nesta visita */ }
+  }, [recents, scenarioId])
+
+  const current = useMemo(() => JSON.stringify(config), [config])
+  const canSave = Boolean(scenarioId) && typeof saved === 'string'
+  const dirty = canSave && current !== saved
+  const step = autosaveStep({ dirty, armed, saving, canSave })
+
+  const save = async () => {
+    const sent = latest.current
+    setSaving(true)
+    try {
+      const res = await putScenarioWorld(scenarioId, sent)
+      setSaveError('')
+      onSaved?.(sent, res)
+    } catch (err) {
+      setSaveError(err.message)
+      setArmed(false)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!dirty) {
+      setArmed(false)
+      setSaveError('')
+      return undefined
+    }
+    if (step !== 'save') return undefined
+    const timer = setTimeout(save, AUTOSAVE_MS)
+    return () => clearTimeout(timer)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, step, dirty])
+
+  if (schemaError) return <p className="text-xs text-amber-400">O editor visual não abriu ({schemaError}). Use o JSON abaixo.</p>
+  if (!schema) return <p className="text-xs text-zinc-500">Carregando o editor…</p>
+
+  const section = schema.sections.find((row) => row.key === sectionKey) || schema.sections[0]
+  const value = config[section.key]
+  const edit = (next) => {
+    if (!dirty || saveError) setArmed(true)
+    setNotice('')
+    onChange(next)
+  }
+  const remember = (entry) => setRecents((list) => touchRecent(list, entry))
+  const pick = (key, index = -1) => {
+    setSectionKey(key)
+    setOpenRow(index)
+    setNotice('')
+    const target = schema.sections.find((row) => row.key === key)
+    if (target && target.kind !== 'list') remember({ section: key })
+  }
+
+  const rows = section.kind === 'list' && Array.isArray(value) ? value : []
+  const listBroken = section.kind === 'list' && value !== undefined && (!Array.isArray(value) || value.some((row) => !row || typeof row !== 'object' || Array.isArray(row)))
+  const status = saveLabel({ dirty, saving, error: saveError })
+  const shownRecents = resolveRecents(recents, config, schema)
+
+  return (
+    <fieldset disabled={disabled} className="min-w-0 space-y-3" data-testid="world-entities-editor">
+      {canSave && (
+        <div className="flex flex-wrap items-center gap-2 text-xs" aria-live="polite">
+          <span className={`break-words ${SAVE_TONE[status.tone]}`} data-testid="world-save-state">{status.text}</span>
+          {dirty && !saving && step !== 'save' && <button type="button" className={SMALL} onClick={save}>Salvar agora</button>}
+        </div>
+      )}
+      {shownRecents.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1 text-xs" data-testid="world-recents">
+          <span className="text-zinc-500">recentes</span>
+          {shownRecents.map((item) => (
+            <button key={item.label} type="button" className={`max-w-full truncate ${SMALL}`} onClick={() => pick(item.section, item.index)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <label className="flex flex-col gap-1 text-xs text-zinc-300">Seção do mundo
+        <select className={inputCls} value={section.key} onChange={(event) => pick(event.target.value)}>
+          {sectionOptions(schema, config).map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+        </select>
       </label>
-      <label className="grid text-xs">Preço
-        <input className={inputCls} type="number" min="1" value={item.price} onChange={e => update(i, {price:Number(e.target.value)})}/>
-      </label>
-      <button type="button" onClick={() => change({stock:stock.filter((_, j) => i !== j)})}>Retirar do estoque</button>
-    </div>)}
-    <button type="button" onClick={() => change({stock:[...stock, {name:'', qty:1, price:1}]})}>Adicionar item ao estoque</button>
-  </>
+      {section.help && <p className="text-xs text-zinc-500">{section.help}</p>}
+
+      {section.kind === 'managed' && <p className="text-xs text-zinc-400">Esta parte é montada pelos mods do cenário. Mude no painel de mods.</p>}
+
+      {section.kind === 'text' && (
+        <Field field={{ key: section.key, type: 'text', label: section.label, max_chars: section.max_chars || 200 }}
+          value={value} config={config} path={section.key} onChange={(next) => edit(setSection(config, section.key, next))} />
+      )}
+
+      {section.kind === 'choice' && (
+        <Field field={{ key: section.key, type: 'text', label: section.label, options: section.options }}
+          value={value} config={config} path={section.key} onChange={(next) => edit(setSection(config, section.key, next))} />
+      )}
+
+      {(section.kind === 'json' || listBroken) && (
+        <Field field={{ key: section.key, type: 'json', label: section.label }} value={value} config={config} path={section.key}
+          onChange={(next) => edit(setSection(config, section.key, next))} />
+      )}
+
+      {section.kind === 'dict' && (
+        <div className="grid gap-3">
+          {rowFields(section, value).map((field) => (
+            <Field key={field.key} field={field} value={getPath(value, field.key)} config={config} path={`${section.key}.${field.key}`}
+              onChange={(next) => edit(setSection(config, section.key, setPath(value, field.key, next)))} />
+          ))}
+          {section.open && (
+            <details>
+              <summary className="cursor-pointer text-xs text-zinc-400">Esta seção inteira em JSON</summary>
+              <div className="mt-2">
+                <Field field={{ key: section.key, type: 'json', label: section.label }} value={value} config={config} path={`${section.key}:json`}
+                  onChange={(next) => edit(setSection(config, section.key, next))} />
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+
+      {section.kind === 'list' && !listBroken && (
+        <>
+          <ul className="flex flex-col gap-2">
+            {rows.map((row, index) => {
+              const title = rowTitle(section, row, index)
+              const isOpen = openRow === index
+              return (
+                <li key={index} className="rounded border border-zinc-700">
+                  <div className="flex items-center gap-1 p-2">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      className="min-w-0 flex-1 truncate text-left text-sm text-zinc-100"
+                      onClick={() => {
+                        setOpenRow(isOpen ? -1 : index)
+                        if (!isOpen) remember({ section: section.key, name: title })
+                      }}
+                    >
+                      {title}
+                    </button>
+                    <button type="button" className={SMALL} disabled={index === 0} aria-label={`Subir ${title}`}
+                      onClick={() => { const moved = moveRow(config, section.key, index, -1); if (isOpen) setOpenRow(moved.index); edit(moved.config) }}>↑</button>
+                    <button type="button" className={SMALL} disabled={index === rows.length - 1} aria-label={`Descer ${title}`}
+                      onClick={() => { const moved = moveRow(config, section.key, index, 1); if (isOpen) setOpenRow(moved.index); edit(moved.config) }}>↓</button>
+                    <button type="button" className={`${SMALL} text-red-300`} aria-label={`Remover ${title}`}
+                      onClick={() => { setOpenRow(-1); edit(removeRow(config, section.key, index)) }}>Remover</button>
+                  </div>
+                  {isOpen && (
+                    <div className="grid gap-3 border-t border-zinc-800 p-3">
+                      {rowFields(section, row).map((field) => (
+                        <Field key={field.key} field={field} value={getPath(row, field.key)} config={config}
+                          path={`${section.key}.${index}.${field.key}`}
+                          onChange={(next) => {
+                            // Renomear: a linha continua aberta e segue nos recentes com o nome novo.
+                            const changed = updateRow(config, section, index, field.key, next)
+                            const name = rowTitle(section, changed[section.key][index], index)
+                            setRecents((list) => touchRecent(renameRecent(list, section.key, title, name), { section: section.key, name }))
+                            edit(changed)
+                          }} />
+                      ))}
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="text-sm text-emerald-400 disabled:opacity-40"
+              onClick={() => {
+                const added = addRow(config, section)
+                if (added.error) { setNotice(added.error); return }
+                setOpenRow(added.index)
+                edit(added.config)
+              }}>
+              Adicionar
+            </button>
+            <span className="text-xs text-zinc-500">{rows.length}{section.max_rows ? ` de ${section.max_rows}` : ''}</span>
+          </div>
+          {notice && <p role="alert" className="text-xs text-amber-400">{notice}</p>}
+        </>
+      )}
+    </fieldset>
+  )
 }

@@ -99,6 +99,8 @@ _TABLE_KEYS = (
     "combat",
     # Mídia: trilha (app/soundtrack.py) e vozes do mundo (app/world_voices.py).
     "music", "voices",
+    # Instruções por tarefa da IA (app.sim.ai_tasks).
+    "ai_tasks",
 )
 # Seções de personagem e viagem: (forma, normalizador de cada linha, limite).
 _LIST_SECTIONS = {
@@ -254,6 +256,12 @@ def summary_focus(sim: dict | None) -> str:
     return " ".join(text.split())[:1000] if isinstance(text, str) else ""
 
 
+def task_instructions(sim: dict | None, task: str, *, block: bool = False) -> str:
+    """Instrução do mundo para uma tarefa da IA ('story', 'dialogue', 'image.npc'...)."""
+    from app.sim import ai_tasks
+    return ai_tasks.instructions(sim, task, block=block)
+
+
 # --- validação -------------------------------------------------------------
 
 def _text(value, limit: int) -> str:
@@ -356,6 +364,10 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
         from app import world_voices
         clean["voices"], voice_errors = world_voices.clean(config["voices"])
         errors.extend(voice_errors)
+    if "ai_tasks" in config:
+        from app.sim import ai_tasks
+        clean["ai_tasks"], task_errors = ai_tasks.clean(config["ai_tasks"])
+        errors.extend(task_errors)
     if "success_levels" in config:
         levels = config["success_levels"]
         if not isinstance(levels, dict):

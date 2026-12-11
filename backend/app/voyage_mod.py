@@ -10,7 +10,11 @@ O que entra:
 - lore do mundo -> `append.plot_essentials` (o que não couber vira carta);
 - gatilhos sem script -> `triggers`, com contadores e marcas em flags;
 - filtro de nomes -> `replacements`;
-- itens, perícias, habilidades e traços -> cartas de história.
+- itens, perícias, habilidades e traços -> cartas de história. A carta vem com
+  `replace`: se a aventura já tem uma de mesmo tipo e título, o mod altera essa
+  em vez de criar outra, e a linha de mesmo nome no mundo recebe a descrição;
+- arquivo marcado como removido nessas seções -> `remove` da carta e da linha
+  do mundo de mesmo nome (desligar o mod devolve as duas).
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ from collections import Counter
 import httpx
 
 from app.errors import GameError
-from app.sim import quests
+from app.sim import ai_tasks, quests
 from app.sim.triggers import TRAIT_FLAG
 
 API = "https://api.aidungeon.com/creator/v1/mods/"
@@ -37,10 +41,26 @@ _LAST_VERSION = 128
 # Prompts do Voyage, do mais próximo do nosso narrador ao mais distante.
 _PROMPTS = ("generateStory", "generateNPCIntents", "generateActionInfo", "generateNPCUpdates",
             "generateNewNPC", "generateNPCDetails", "generateInitialStart")
+# Pasta de `aiInstructions` -> tarefa local (app.sim.ai_tasks). O que não está
+# aqui continua indo para as instruções gerais do narrador.
+_TASKS = {
+    "generateStory": "story", "generateInitialStart": "story",
+    "generateActionInfo": "action_info",
+    "generateNPCIntents": "npc_intents", "generateNPCUpdates": "npc_updates",
+    "generateNewNPC": "new_npc", "generateNPCDetails": "new_npc",
+    "generateDialogue": "dialogue", "generateConversationStarters": "dialogue",
+    "summarization": "summary",
+    "generateLocationDetails": "location", "generateRegionDetails": "location",
+    "generateEncounters": "encounter",
+    "generateItemGenerationAndUsage": "item", "ItemGenerationAndUsage": "item",
+}
 _OPS = {"equals": "eq", "notEquals": "ne", "lessThan": "lt", "lessThanOrEqual": "lte",
         "greaterThan": "gt", "greaterThanOrEqual": "gte"}
 _HEALTH = ("health", "hp", "vida")
 _CARD_SECTIONS = {"itemTypes": "item", "skills": "skill", "abilities": "other", "traits": "other"}
+# Seção do mundo local que guarda o mesmo registro (mods.world_sections).
+_WORLD_SECTIONS = {"itemTypes": "items", "abilities": "powers", "traits": "traits"}
+_MAX_OPS = 200              # mods._MAX_OPS
 # Vêm em quase todo mod como cópia do modelo do Voyage e não mudam o jogo aqui.
 _QUIET = ("tipSettings", "locationSettings", "otherSettings", "storyStarts", "death",
           "imagePromptConfiguration", "itemSettings", "meta")
@@ -265,9 +285,26 @@ def _files(section: dict):
             continue
 
 
-def _prompt_rank(path: str) -> int:
+def _removed_names(section: dict):
+    """Nome dos registros que o mod tira: o arquivo removido não traz conteúdo,
+    então o nome sai do caminho (`items/Makarov.json` -> Makarov)."""
+    for file in section.get("files") or []:
+        if not isinstance(file, dict) or not file.get("removed"):
+            continue
+        stem = str(file.get("path") or "").rsplit("/", 1)[-1]
+        stem = stem[:-5] if stem.lower().endswith(".json") else stem
+        name = " ".join(stem.replace("_", " ").split())[:200]
+        if name:
+            yield name
+
+
+def _prompt_name(path: str) -> str:
     parts = path.split("/")
-    name = parts[1] if len(parts) > 2 else ""
+    return parts[1] if len(parts) > 2 else ""
+
+
+def _prompt_rank(path: str) -> int:
+    name = _prompt_name(path)
     return _PROMPTS.index(name) if name in _PROMPTS else len(_PROMPTS)
 
 
@@ -297,15 +334,39 @@ def adapt(sections: list) -> tuple[dict, dict]:
     trigger_ids: set[str] = set()
     replacements: dict[str, list[str]] = {}
     traits: dict[str, dict] = {}
+    patches: list[dict] = []
+    removals: list[dict] = []
+    tasks: dict[str, str] = {}
+
+    def room() -> bool:
+        return len(patches) + len(removals) < _MAX_OPS
 
     for section in sections or []:
         if not isinstance(section, dict):
             continue
         field = section.get("field")
         label = str(section.get("label") or field or "outros")
+        if field in _CARD_SECTIONS:
+            for name in _removed_names(section):
+                targets = [{"type": _CARD_SECTIONS[field], "title": name}]
+                if field in _WORLD_SECTIONS:
+                    targets.append({"section": _WORLD_SECTIONS[field], "title": name})
+                for target in targets:
+                    if room() and {"target": target} not in removals:
+                        removals.append({"target": target})
+                    elif not room():
+                        skipped["remoções além do limite"] += 1
         for path, content in _files(section):
             if field == "aiInstructions" and isinstance(content, str) and content.strip():
-                instructions.append((_prompt_rank(path), content.strip()))
+                task = _TASKS.get(_prompt_name(path))
+                text = " ".join(content.split())
+                if task is None:
+                    instructions.append((_prompt_rank(path), content.strip()))
+                elif len(tasks.get(task, "")) + len(text) + 1 > ai_tasks.MAX_CHARS:
+                    skipped["instruções além do limite"] += 1
+                else:
+                    # Cada tarefa entra só no prompt dela, não mais num bloco único.
+                    tasks[task] = f"{tasks[task]} {text}" if tasks.get(task) else text
             elif field == "narratorStyle" and isinstance(content, str) and content.strip():
                 instructions.append((-1, "Estilo do narrador:\n" + content.strip()))
             elif field == "worldLore" and isinstance(content, dict) and str(content.get("text") or "").strip():
@@ -343,8 +404,13 @@ def adapt(sections: list) -> tuple[dict, dict]:
                     skipped[label + " além do limite de cartas"] += 1
                     continue
                 card_keys.add(key)
+                # `replace`: se o mundo já tem este registro, o mod troca o que está lá.
                 cards.append({"key": key, "title": name[:200], "type": _CARD_SECTIONS[field],
-                              "triggers": [name[:80]], "entry": entry})
+                              "triggers": [name[:80]], "entry": entry, "replace": True})
+                description = str(content.get("description") or "").strip()
+                if field in _WORLD_SECTIONS and description and room():
+                    patches.append({"target": {"section": _WORLD_SECTIONS[field], "title": name[:200]},
+                                    "set": {"description": description[:2000]}})
             elif field == "resourceSettings" and isinstance(content, dict) and "maxValue" not in content \
                     and str(content.get("usageInstructions") or "").strip():
                 # Só a orientação de uso de um recurso que o mundo já tem.
@@ -393,11 +459,18 @@ def adapt(sections: list) -> tuple[dict, dict]:
         package["triggers"] = triggers
     if replacements:
         package["replacements"] = replacements
+    if patches:
+        package["patch"] = patches
+    if removals:
+        package["remove"] = removals
+    if tasks:
+        package["ai_tasks"] = tasks
     return package, dict(skipped)
 
 
 def is_empty(package: dict) -> bool:
     return not (package.get("cards") or package.get("triggers") or package.get("replacements")
+                or package.get("remove") or package.get("ai_tasks")
                 or any((package.get("append") or {}).values()))
 
 

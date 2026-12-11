@@ -84,3 +84,43 @@ export function getVoyageKey() {
 export function saveVoyageKey(key) {
   return request('/voyage/key', { method: 'PUT', body: { key } })
 }
+
+export function previewAdventureMod(adventureId, modVersionId) {
+  return request(`/adventures/${adventureId}/mods/preview`, { method: 'POST', body: { mod_version_id: modVersionId } })
+}
+
+export function reorderAdventureMods(adventureId, order) {
+  return request(`/adventures/${adventureId}/mods/reorder`, { method: 'POST', body: { order } })
+}
+
+export function updateAdventureMod(adventureId, versionId) {
+  return request(`/adventures/${adventureId}/mods/${versionId}/update`, { method: 'POST', body: {} })
+}
+
+export function rollbackAdventureMod(adventureId, versionId) {
+  return request(`/adventures/${adventureId}/mods/${versionId}/rollback`, { method: 'POST', body: {} })
+}
+
+export function previewScenarioMod(scenarioId, modVersionId) {
+  return request(`/scenarios/${scenarioId}/mods/preview`, { method: 'POST', body: { mod_version_id: modVersionId } })
+}
+
+export function reorderScenarioMods(scenarioId, order) {
+  return request(`/scenarios/${scenarioId}/mods/reorder`, { method: 'POST', body: { order } })
+}
+
+export function updateScenarioMod(scenarioId, versionId) {
+  return request(`/scenarios/${scenarioId}/mods/${versionId}/update`, { method: 'POST', body: {} })
+}
+
+export function rollbackScenarioMod(scenarioId, versionId) {
+  return request(`/scenarios/${scenarioId}/mods/${versionId}/rollback`, { method: 'POST', body: {} })
+}
+
+export function duplicateMod(modId) {
+  return request(`/mods/${modId}/duplicate`, { method: 'POST', body: {} })
+}
+
+export function deleteMod(modId) {
+  return request(`/mods/${modId}`, { method: 'DELETE' })
+}

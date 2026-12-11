@@ -4,6 +4,9 @@ import {
   revealArc, setArcStatus, setSimOptions, startEvent,
 } from '../../api/quests.js'
 import { applyAdventureWorld } from '../../api/world.js'
+import RecentEdits from './RecentEdits.jsx'
+import SaveAssistant from './SaveAssistant.jsx'
+import WorldUpdate from './WorldUpdate.jsx'
 
 const INPUT = 'rounded-lg border border-subtle bg-surface px-2 py-1 text-xs outline-none focus:border-accent-pri'
 const BUTTON = 'rounded-lg bg-accent-pri px-2 py-0.5 text-[11px] font-semibold text-canvas disabled:opacity-40'
@@ -279,6 +282,10 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
           <EventRow key={event.id} event={event} owner={owner} spoilers={spoilers} busy={busy} onRun={onRun} adventureId={adventureId} />
         ))}
       </ul>
+
+      {owner && <WorldUpdate adventureId={adventureId} busy={busy} onRun={onRun} refreshKey={view} />}
+      {owner && <SaveAssistant adventureId={adventureId} busy={busy} onRun={onRun} />}
+      {owner && <RecentEdits adventureId={adventureId} busy={busy} onRun={onRun} refreshKey={view} />}
 
       {owner && (
         <form className="flex flex-col gap-2" onSubmit={addFaction}>

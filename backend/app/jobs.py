@@ -1432,6 +1432,9 @@ def _execute_portrait(job: dict, transport: Any) -> dict:
     # O estilo da aventura ("golden hour ou noite") troca a luz da foto
     # de referência. O retrato com foto fica no estúdio neutro do prompt.
     scene_style = "" if reference_identity else (adv.get("image_style") or "")
+    if not reference_identity:
+        from app.sim import world as sim_world
+        scene_style = ". ".join(p for p in (scene_style, sim_world.task_instructions(adv, "image.npc")) if p)
     if reference_identity:
         # A ficha de roupa ("roupa de surf") descrevia outra vida e o Flux
         # trocava a pessoa. Só a roupa que a história mudou entra; o resto é a foto.
@@ -2353,6 +2356,14 @@ def _execute_npc_profile(job: dict, transport: Any) -> dict:
     return npc_profile.run(job["adventure_id"], transport)
 
 
+def _execute_playtest(job: dict, transport: Any) -> dict:
+    from app import playtest
+    payload = job.get("payload") or {}
+    return playtest.run(job["adventure_id"], transport, user=str(payload.get("user") or ""),
+                        turns=payload.get("turns"), script=payload.get("script"),
+                        beat=lambda: _write_heartbeat(job["id"]))
+
+
 def _execute_see(job: dict, transport: Any) -> dict:
     """Executa um job see_image (prompt já no payload); devolve {"image": ImageResult}."""
     payload = job.get("payload") or {}
@@ -3062,6 +3073,7 @@ _EXECUTORS: dict[str, Callable[[dict, Any], dict]] = {
     "scene_clip": _execute_scene_clip,
     "character_turnaround": _execute_turnaround,
     "turnaround_clip": _execute_turnaround_clip,
+    "playtest_run": _execute_playtest,
 }
 
 
@@ -3224,7 +3236,7 @@ def _deadline_seconds(job_type: str, img_cfg: dict, llm_cfg: dict) -> float | No
     if job_type in ("card_assets", "catalog_prepare"):
         timeout = _timeout_seconds(llm_client.role_timeout(llm_cfg, "assets"), 120.0)
         return max(600.0 if job_type == "catalog_prepare" else 180.0, timeout + 60.0)
-    if job_type in ("npc_day_tick", "npc_profile", "world_chronicle"):
+    if job_type in ("npc_day_tick", "npc_profile", "world_chronicle", "playtest_run"):
         return 900.0
     if job_type == "character_turnaround":
         # Várias pinturas (mestre, ficha, vistas) com conferência e nova

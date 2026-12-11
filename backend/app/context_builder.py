@@ -840,6 +840,11 @@ def build_context(adventure: dict, actions: list[dict], cfg: dict,
     if world_block:
         volatile_parts.append(_fit_budget(
             world_block, int(budgets.get("sim_world", 700))))
+    from app.sim import world as sim_world
+    story_task = sim_world.task_instructions(adventure, "story")
+    if story_task:
+        volatile_parts.append(_fit_budget(
+            "[Instruções deste mundo para a narração] " + story_task, int(budgets.get("sim_world", 700))))
 
     messages: list[dict] = [{"role": "system", "content": "\n\n".join(system_parts)}]
 

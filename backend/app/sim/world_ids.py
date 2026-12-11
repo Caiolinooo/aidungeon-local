@@ -116,6 +116,53 @@ def ensure_ids(config: dict, cards: list | None = None) -> int:
     return changed
 
 
+def _label(row: dict) -> str:
+    for key in ("title", "name", "label"):
+        value = row.get(key)
+        if isinstance(value, str) and value.strip():
+            return " ".join(value.split()).casefold()
+    return ""
+
+
+def inherit_ids(config: dict, old_config: dict | None) -> int:
+    """Linha que chegou sem id herda o da linha salva que ela continua sendo.
+
+    Um editor que não devolve os ids (o editor visual salva o que tem na tela, um
+    JSON colado de fora) não pode trocar a identidade do mundo a cada gravação: a
+    linha igual à salva, ou a única com o mesmo nome, fica com o id que já tinha.
+    """
+    if not isinstance(config, dict) or not isinstance(old_config, dict):
+        return 0
+    changed = 0
+    for section in ID_SECTIONS:
+        rows = _rows(config, section)
+        old_rows = [row for row in _rows(old_config, section)
+                    if isinstance(row.get(ID_KEY), str) and _VALID.match(row[ID_KEY])]
+        if not rows or not old_rows:
+            continue
+        used = {row[ID_KEY] for row in rows if isinstance(row.get(ID_KEY), str)}
+        free = [row for row in old_rows if row[ID_KEY] not in used]
+
+        def bare(row: dict) -> str:
+            return json.dumps({k: v for k, v in row.items() if k != ID_KEY}, sort_keys=True, ensure_ascii=False)
+
+        for row in rows:
+            if isinstance(row.get(ID_KEY), str) and _VALID.match(row[ID_KEY]):
+                continue
+            same = bare(row)
+            match = next((old for old in free if bare(old) == same), None)
+            if match is None and _label(row):
+                named = [old for old in free if _label(old) == _label(row)]
+                pending = [other for other in rows if other is not row and _label(other) == _label(row)
+                           and not isinstance(other.get(ID_KEY), str)]
+                match = named[0] if len(named) == 1 and not pending else None
+            if match is not None:
+                row[ID_KEY] = match[ID_KEY]
+                free.remove(match)
+                changed += 1
+    return changed
+
+
 # --- versão do formato ---------------------------------------------------------
 
 def migrate(config) -> tuple[dict, list[str]]:
@@ -373,6 +420,7 @@ def prepare_save(config: dict, cards: list | None = None, old_config: dict | Non
             bag[key] = out.pop(key)
         out["_unknown"] = bag
     out["format_version"] = FORMAT_VERSION
+    inherit_ids(out, old_config)
     ensure_ids(out, cards)
     sync_refs(out, cards, old_config, old_cards)
     return out

@@ -457,6 +457,7 @@ def _update_story_summary(conn: sqlite3.Connection, adventure_id: str, *,
     focus = world.summary_focus(sim_state.load(adventure))
     if focus:
         prompt += f"\n\nNeste mundo, o resumo nunca pode perder: {focus}"
+    prompt += world.task_instructions(adventure, "summary", block=True)
     text = _summarize(llm, _llm_cfg(conn, cfg), prompt, temperature=temperature,
                       max_tokens=ROLLING_MAX_TOKENS, transport=transport, cancel=cancel)
     text = (text or "").strip()

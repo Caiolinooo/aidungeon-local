@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from app import look_lock, access, auth, db, death_rules, image_budget, image_client, image_english, jobs, likeness, llm_client, npc_assets, scene, settings_store
 from app import world_facts
+from app.sim import world as sim_world
 from app.deps import get_http_transport
 from app.errors import GameError
 from app.schemas import ClipRequest, ImageSettingsUpdate, SeeRequest
@@ -1482,7 +1483,7 @@ def _build_final_prompt(adv: dict, actions: list[dict], body: SeeRequest,
         # person, Marina, Bruno, Fada: fully clothed" juntava o lobo às pessoas.
         lead = scene._sentences(lead_bits)
         tail = ", ".join(part for part in (
-            adv.get("image_style") or "",
+            adv.get("image_style") or "", sim_world.task_instructions(adv, "image.area"),
             suffix,
         ) if part)
         prompt = f"{lead} BREAK {tail}" if lead and tail else lead or tail

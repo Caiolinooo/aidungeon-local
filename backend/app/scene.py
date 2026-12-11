@@ -26,6 +26,7 @@ from app import (
     world_facts,
 )
 from app.errors import GameError
+from app.sim import world as sim_world
 
 # Clima que muda o fundo mesmo sem trocar de lugar. Ordem estável na assinatura.
 _ATMOSPHERE = (
@@ -959,7 +960,8 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
                               assessment=assessment)
     place_title, place_entry = scene_spot.place(title, entry, spot)
     prompt, include_people = _prompt(
-        place_title, place_entry, img_cfg.get("style_suffix") or "", atmosphere,
+        place_title, place_entry, ", ".join(part for part in (
+            img_cfg.get("style_suffix") or "", sim_world.task_instructions(adventure, "image.area")) if part), atmosphere,
         paint_cast, paint_text,
     )
     # Recorte só do rosto apenas com alguém nu; vestidos, mestre e ficha

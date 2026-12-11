@@ -14,6 +14,8 @@ from app import auth, db, events, llm_client, npc_assets, settings_store
 from app.deps import get_http_transport
 from app.errors import GameError
 from app.schemas import CardBulkAction, CardEnrichRequest, CardRegenerateRequest, StoryCardUpsert
+from app import edit_log
+from app.sim import world as sim_world
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -138,7 +140,8 @@ def get_card(adventure_id: str, card_id: str,
 
 
 @router.patch("/{adventure_id}/cards/{card_id}")
-def update_card(adventure_id: str, card_id: str, body: StoryCardUpsert) -> dict:
+def update_card(adventure_id: str, card_id: str, body: StoryCardUpsert,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     fields = body.model_dump(exclude_unset=True)
     with db.session() as conn:
         current = db.get_card(conn, adventure_id, card_id)
@@ -154,6 +157,7 @@ def update_card(adventure_id: str, card_id: str, body: StoryCardUpsert) -> dict:
             except Exception:
                 pass
         if card:
+            edit_log.record_card(conn, adventure_id, info.user, current, card)
             db.attach_portrait(conn, card)
             events.record(conn, adventure_id, "card_updated", {"card_id": card_id}, entity_id=card_id)
             _queue_profile(conn, adventure_id, card)
@@ -283,6 +287,7 @@ def talk_to_npc(adventure_id: str, card_id: str, body: NpcMessage,
                  "fala no idioma do interlocutor. Respeite o que sabe, lembra e deseja. Pode fazer promessas. "
                  "Não avance o tempo, não resolva ações e não fale pelo jogador. Contexto da ficção:\n"
                  + json.dumps(context, ensure_ascii=False)}]
+    messages[0]["content"] += sim_world.task_instructions(adv, "dialogue", block=True)
     for row in reversed(history):
         question, separator, answer = row["text"].partition(f"\n{card['title']}: ")
         if separator:

@@ -35,10 +35,13 @@ export default function WorldConfigEditor({ scenarioId }) {
   const [etag, setEtag] = useState('')
   const [migration, setMigration] = useState([])
   const [conflict, setConflict] = useState(false)
+  // JSON que está salvo no servidor, para o editor visual saber o que falta salvar.
+  const [saved, setSaved] = useState(null)
 
   const show = (res) => {
     const config = res?.config || {}
     setText(Object.keys(config).length ? JSON.stringify(config, null, 2) : '')
+    setSaved(JSON.stringify(config))
     setEtag(res?.etag || '')
     setMigration(res?.migration || [])
     setConflict(false)
@@ -137,6 +140,12 @@ export default function WorldConfigEditor({ scenarioId }) {
             <button type="button" onClick={reload} disabled={busy} className={`${BTN} mt-1`}>Recarregar</button>
           </div>}
           {loaded && parsed.config && <WorldEntitiesEditor config={parsed.config} disabled={busy || !loaded}
+            scenarioId={scenarioId} saved={saved} onSaved={(config, res) => {
+              setSaved(JSON.stringify(config))
+              // O salvamento automático muda o que está gravado: o próximo salvar parte dele.
+              if (res?.etag) setEtag(res.etag)
+              setReport({ ok: true, errors: [], warnings: res?.warnings || [], saved: true })
+            }}
             onChange={config => { setText(JSON.stringify(config, null, 2)); setReport(null) }} />}
           <details>
             <summary className="cursor-pointer text-xs text-zinc-400">Configuração completa (JSON)</summary>

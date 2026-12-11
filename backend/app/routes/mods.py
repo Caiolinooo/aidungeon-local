@@ -18,6 +18,8 @@ Rotas:
     GET    /api/mods/{mod_id}/targets
     PATCH  /api/mods/{mod_id}
     GET    /api/mods/{mod_id}
+    DELETE /api/mods/{mod_id}
+    POST   /api/mods/{mod_id}/duplicate
     POST   /api/mods/{mod_id}/versions
     GET    /api/mods/{mod_id}/versions/{version_id}
     GET    /api/adventures/{adventure_id}/mods
@@ -25,9 +27,18 @@ Rotas:
     POST   /api/adventures/{adventure_id}/mods/{version_id}/enable
     POST   /api/adventures/{adventure_id}/mods/{version_id}/disable
     DELETE /api/adventures/{adventure_id}/mods/{version_id}
+    POST   /api/adventures/{adventure_id}/mods/preview
+    POST   /api/adventures/{adventure_id}/mods/reorder
+    POST   /api/adventures/{adventure_id}/mods/{version_id}/update
+    POST   /api/adventures/{adventure_id}/mods/{version_id}/rollback
+    GET    /api/adventures/{adventure_id}/mods/{version_id}/overrides
     GET    /api/scenarios/{scenario_id}/mods
     POST   /api/scenarios/{scenario_id}/mods
     DELETE /api/scenarios/{scenario_id}/mods/{version_id}
+    POST   /api/scenarios/{scenario_id}/mods/preview
+    POST   /api/scenarios/{scenario_id}/mods/reorder
+    POST   /api/scenarios/{scenario_id}/mods/{version_id}/update
+    POST   /api/scenarios/{scenario_id}/mods/{version_id}/rollback
 
 Aplicar, ativar, desativar e remover exigem aventura gerenciada (dono ou admin).
 Os mods de um cenário ficam em `world_config["mods"]` e entram nas aventuras
@@ -104,6 +115,14 @@ class VoyageKeyBody(BaseModel):
 
 class ModApplyBody(BaseModel):
     mod_version_id: str
+
+
+class ModOrderBody(BaseModel):
+    order: list[str] = Field(max_length=200)
+
+
+class ModUpdateVersionBody(BaseModel):
+    mod_version_id: str | None = Field(default=None, max_length=80)
 
 
 def _reject_package(exc: Exception) -> GameError:
@@ -254,6 +273,23 @@ def patch_mod(mod_id: str, body: ModUpdateBody,
         raise GameError.bad_request("invalid_mod", str(exc)) from exc
 
 
+@router.delete("/mods/{mod_id}")
+def delete_mod(mod_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Tira o mod do catálogo; aventuras e mundos que já o usam seguem com ele."""
+    with db.session() as conn:
+        return mod_catalog.delete_mod(conn, info.user, mod_id)
+
+
+@router.post("/mods/{mod_id}/duplicate", status_code=201)
+def duplicate_mod(mod_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Cópia privada do mod, para editar sem mexer no original."""
+    try:
+        with db.session() as conn:
+            return mod_catalog.duplicate_mod(conn, info.user, mod_id)
+    except (scripting.SecurityViolation, SyntaxError, ValueError) as exc:
+        raise _reject_package(exc) from exc
+
+
 @router.post("/mods/{mod_id}/versions")
 def post_version(mod_id: str, body: ModVersionBody,
                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
@@ -316,6 +352,59 @@ def delete_applied(adventure_id: str, version_id: str,
         return remove_applied(conn, adventure_id, version_id)
 
 
+@router.post("/adventures/{adventure_id}/mods/preview")
+def post_preview(adventure_id: str, body: ModApplyBody,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """O que o mod (ou a versão nova de um mod aplicado) entra, muda e tira. Não grava."""
+    with db.session() as conn:
+        _managed_adventure(conn, adventure_id, info.user)
+        return mod_catalog.preview_adventure(conn, adventure_id, body.mod_version_id.strip(), info.user)
+
+
+@router.post("/adventures/{adventure_id}/mods/reorder")
+def post_reorder(adventure_id: str, body: ModOrderBody,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        _managed_adventure(conn, adventure_id, info.user)
+        return mod_catalog.reorder_applied(conn, adventure_id, body.order)
+
+
+@router.post("/adventures/{adventure_id}/mods/{version_id}/update")
+def post_update(adventure_id: str, version_id: str, body: ModUpdateVersionBody | None = None,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Troca a versão aplicada pela mais nova do mesmo mod (ou pela indicada)."""
+    with db.session() as conn:
+        _managed_adventure(conn, adventure_id, info.user)
+        return mod_catalog.update_applied(conn, adventure_id, version_id, info.user,
+                                          body.mod_version_id if body else None)
+
+
+@router.post("/adventures/{adventure_id}/mods/{version_id}/rollback")
+def post_rollback(adventure_id: str, version_id: str,
+                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Volta à versão que estava aplicada antes da última atualização."""
+    with db.session() as conn:
+        _managed_adventure(conn, adventure_id, info.user)
+        row = conn.execute(
+            "SELECT previous_version_id FROM adventure_mods WHERE adventure_id=? AND mod_version_id=?",
+            (adventure_id, version_id)).fetchone()
+        if row is None:
+            raise GameError.not_found("applied mod not found")
+        if not row["previous_version_id"]:
+            raise GameError(409, "no_previous_version", "este mod não tem versão anterior para voltar")
+        return mod_catalog.update_applied(conn, adventure_id, version_id, info.user,
+                                          row["previous_version_id"])
+
+
+@router.get("/adventures/{adventure_id}/mods/{version_id}/overrides")
+def get_overrides(adventure_id: str, version_id: str,
+                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """O que este mod sobrescreveu ou removeu nesta aventura, com o valor de antes."""
+    with db.session() as conn:
+        _managed_adventure(conn, adventure_id, info.user)
+        return {"overrides": mod_catalog.list_overrides(conn, adventure_id, version_id)}
+
+
 def _managed_scenario(conn, scenario_id: str, username: str) -> dict:
     scenario = db.get_scenario(conn, scenario_id)
     if not scenario:
@@ -356,12 +445,104 @@ def post_scenario_mod(scenario_id: str, body: ModApplyBody,
     with db.session() as conn:
         scenario = _managed_scenario(conn, scenario_id, info.user)
         entry = mod_catalog.world_mod_entry(conn, body.mod_version_id, info.user)
-        rows = [row for row in _scenario_mods(scenario)
-                if row.get("mod_id") != entry["mod_id"] and row.get("version_id") != entry["version_id"]]
         try:
-            return _save_scenario_mods(conn, scenario, rows + [entry])
+            return _save_scenario_mods(conn, scenario, _with_entry(conn, _scenario_mods(scenario), entry))
         except ValueError as exc:
             raise GameError.bad_request("too_many_mods", str(exc)) from exc
+
+
+def _version_number(conn, version_id) -> int:
+    row = conn.execute("SELECT version FROM mod_versions WHERE id=?", (version_id,)).fetchone()
+    return int(row["version"]) if row else 0
+
+
+def _with_entry(conn, rows: list[dict], entry: dict) -> list[dict]:
+    """Outra versão do mesmo mod é trocada no lugar; a anterior fica guardada para voltar."""
+    out, placed = [], False
+    for row in rows:
+        if row.get("version_id") == entry["version_id"]:
+            out.append(row)
+            placed = True
+        elif row.get("mod_id") == entry["mod_id"]:
+            fresh = dict(entry)
+            if _version_number(conn, entry["version_id"]) > _version_number(conn, row.get("version_id")):
+                fresh["previous_version_id"] = row.get("version_id")
+            out.append(fresh)
+            placed = True
+        else:
+            out.append(row)
+    return out if placed else out + [entry]
+
+
+@router.post("/scenarios/{scenario_id}/mods/preview")
+def post_scenario_preview(scenario_id: str, body: ModApplyBody,
+                          info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """O que o mod muda nos cards e no JSON deste mundo. Não grava."""
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        return mod_catalog.preview_scenario(conn, scenario, body.mod_version_id.strip(), info.user)
+
+
+@router.post("/scenarios/{scenario_id}/mods/reorder")
+def post_scenario_reorder(scenario_id: str, body: ModOrderBody,
+                          info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        rows = {row.get("version_id"): row for row in _scenario_mods(scenario)}
+        wanted = [item for item in dict.fromkeys(body.order) if item in rows]
+        if set(wanted) != set(rows):
+            raise GameError.bad_request("invalid_order", "a ordem precisa listar todos os mods do mundo")
+        return _save_scenario_mods(conn, scenario, [rows[item] for item in wanted])
+
+
+def _swap_scenario_version(conn, scenario: dict, version_id: str, target_id: str | None, username: str) -> dict:
+    rows = _scenario_mods(scenario)
+    current = next((row for row in rows if row.get("version_id") == version_id), None)
+    if current is None:
+        raise GameError.not_found("mod not linked to this scenario")
+    if target_id is None:
+        latest = conn.execute(
+            "SELECT v2.id FROM mod_versions v JOIN mod_versions v2 ON v2.mod_id=v.mod_id "
+            "WHERE v.id=? ORDER BY v2.version DESC LIMIT 1", (version_id,)).fetchone()
+        if latest is None:
+            raise GameError.not_found("mod version not found")
+        target_id = latest["id"]
+    if target_id == version_id:
+        return {"mods": mod_catalog.world_mods_view(conn, rows)}
+    if target_id == current.get("previous_version_id"):
+        found = conn.execute("SELECT v.id, v.mod_id, m.title FROM mod_versions v JOIN mods m ON m.id=v.mod_id "
+                             "WHERE v.id=?", (target_id,)).fetchone()
+        if found is None:
+            raise GameError.not_found("mod version not found")
+        entry = {"version_id": found["id"], "mod_id": found["mod_id"], "title": found["title"] or ""}
+    else:
+        entry = mod_catalog.world_mod_entry(conn, target_id, username)
+    if entry["mod_id"] != (current.get("mod_id") or entry["mod_id"]):
+        raise GameError.bad_request("invalid_package", "a versão é de outro mod")
+    current["mod_id"] = entry["mod_id"]
+    return _save_scenario_mods(conn, scenario, _with_entry(conn, rows, entry))
+
+
+@router.post("/scenarios/{scenario_id}/mods/{version_id}/update")
+def post_scenario_update(scenario_id: str, version_id: str, body: ModUpdateVersionBody | None = None,
+                         info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        return _swap_scenario_version(conn, scenario, version_id,
+                                      body.mod_version_id if body else None, info.user)
+
+
+@router.post("/scenarios/{scenario_id}/mods/{version_id}/rollback")
+def post_scenario_rollback(scenario_id: str, version_id: str,
+                           info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        current = next((row for row in _scenario_mods(scenario) if row.get("version_id") == version_id), None)
+        if current is None:
+            raise GameError.not_found("mod not linked to this scenario")
+        if not current.get("previous_version_id"):
+            raise GameError(409, "no_previous_version", "este mod não tem versão anterior para voltar")
+        return _swap_scenario_version(conn, scenario, version_id, current["previous_version_id"], info.user)
 
 
 @router.delete("/scenarios/{scenario_id}/mods/{version_id}")

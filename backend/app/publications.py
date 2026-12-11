@@ -119,6 +119,10 @@ def publish(conn, *, actor: str, kind: str, source_id: str,
     source, snapshot = _load_source(conn, kind, source_id)
     if not access.can_manage(actor, source.get("owner") or ""):
         raise GameError(403, "forbidden", "only the owner or admin can publish this")
+    if kind == "scenario":
+        # Publicar recusa o que a conferência da etapa "publish" marca como bloqueio.
+        from app import studio_checks
+        studio_checks.require_publishable(source)
     snapshot = _apply_overrides(snapshot, overrides)
     digest = content_hash(snapshot)
     canonical = canonical_json(snapshot)

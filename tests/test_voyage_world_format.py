@@ -94,6 +94,29 @@ def test_native_rows_get_an_id_on_save_and_keep_it(client):
         card["sheet"]["voyage_id"]
 
 
+def test_an_editor_that_drops_the_ids_does_not_change_them(client):
+    # O editor visual salva o que tem na tela, sem os ids que o servidor pôs.
+    sid = client.post("/api/scenarios", json={"title": "Sem ids"}).json()["id"]
+    config = {"rules": "d20", "items": [{"name": "Faca"}, {"name": "Corda"}, {"name": "Tocha"}],
+              "traits": [{"name": "Marujo", "description": "Nunca enjoa."}]}
+    saved = client.put(f"/api/scenarios/{sid}/world", json={"config": config}).json()["config"]
+    ids = {row["name"]: row["voyage_id"] for row in saved["items"]}
+    trait_id = saved["traits"][0]["voyage_id"]
+    # Mesmas linhas, sem id: uma mudou de texto, outra saiu, uma nova entrou, a ordem mudou.
+    resent = {"rules": "d20", "items": [{"name": "Tocha"}, {"name": "Faca", "description": "Afiada."},
+                                        {"name": "Lanterna"}],
+              "traits": [{"name": "Marujo", "description": "Nunca enjoa."}]}
+    again = client.put(f"/api/scenarios/{sid}/world", json={"config": resent}).json()["config"]
+    by_name = {row["name"]: row["voyage_id"] for row in again["items"]}
+    assert by_name["Tocha"] == ids["Tocha"] and by_name["Faca"] == ids["Faca"]
+    assert by_name["Lanterna"] not in ids.values() and len(set(by_name.values())) == 3
+    assert again["traits"][0]["voyage_id"] == trait_id
+    # Homônimos sem id não herdam por nome: não dá para saber quem é quem.
+    twins = {"rules": "d20", "items": [{"name": "Faca"}, {"name": "Faca", "description": "Outra."}]}
+    third = client.put(f"/api/scenarios/{sid}/world", json={"config": twins}).json()["config"]
+    assert len({row["voyage_id"] for row in third["items"]}) == 2
+
+
 def homonyms():
     entities = {
         "npcA1": ent("NPC", name="Irmã Bruma", description="A mais velha."),
