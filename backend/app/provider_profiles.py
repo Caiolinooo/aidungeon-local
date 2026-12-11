@@ -655,7 +655,7 @@ def upsert_profile(
     existing_idx = next((i for i, p in enumerate(profiles) if p["id"] == profile_id), None) if profile_id else None
 
     if profile_id is not None and existing_idx is None:
-        raise GameError.not_found("profile_not_found", f"Perfil {profile_id!r} não encontrado.")
+        raise GameError(404, "profile_not_found", f"Perfil {profile_id!r} não encontrado.")
 
     existing = profiles[existing_idx] if existing_idx is not None else {}
 
@@ -730,7 +730,7 @@ def delete_profile(conn: sqlite3.Connection, profile_id: str) -> dict[str, Any]:
     profiles = _load_raw_profiles(conn)
     remaining = [p for p in profiles if p["id"] != profile_id]
     if len(remaining) == len(profiles):
-        raise GameError.not_found("profile_not_found", f"Perfil {profile_id!r} não encontrado.")
+        raise GameError(404, "profile_not_found", f"Perfil {profile_id!r} não encontrado.")
     _save_raw_profiles(conn, remaining)
 
     active = _load_active_map(conn)
@@ -753,7 +753,7 @@ def activate_profile(
     """Ativa o perfil nas modalidades pedidas (ou em todas as capabilities do perfil)."""
     profile = get_raw_profile(conn, profile_id)
     if profile is None:
-        raise GameError.not_found("profile_not_found", f"Perfil {profile_id!r} não encontrado.")
+        raise GameError(404, "profile_not_found", f"Perfil {profile_id!r} não encontrado.")
 
     caps = _normalize_capabilities(profile.get("capabilities"))
     target_kinds = [k for k in (kinds or caps) if k in VALID_KINDS]
