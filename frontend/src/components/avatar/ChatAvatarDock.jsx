@@ -29,7 +29,8 @@ import { registerSpeaker } from './avatarBus.js'
 import { mentionsNpc } from './emotionDetect.js'
 import { UserRound } from 'lucide-react'
 import { mergedVisual, parseSheet, visualStateOf } from './avatarMotion.js'
-import { cardVitals } from './castCards.js'
+import { cardVitals, vitalsChange, vitalsChangeText } from './castCards.js'
+import './castFlash.css'
 import { castCardAction, castCardLabel } from '../sceneTalk.js'
 import { faceHint } from '../turnResultView.js'
 
@@ -47,7 +48,30 @@ const STATUS_LABEL = { dead: 'morto', missing: 'desaparecido', injured: 'ferido'
 
 const BAR_TONE = { good: 'bg-green-500', low: 'bg-warn-400', foe: 'bg-danger-500' }
 
+const FLASH_MS = 1500
+
+// Compara a vida do cartão entre renders: dano ou cura vira um aviso curto.
+function useVitalsFlash(vitals) {
+  const [flash, setFlash] = useState(null)
+  const beforeRef = useRef(null)
+  const hp = vitals ? vitals.hp : null
+  useEffect(() => {
+    const before = beforeRef.current
+    beforeRef.current = hp == null ? null : { hp }
+    const change = vitalsChange(before, hp == null ? null : { hp })
+    if (!change) {
+      setFlash(null)
+      return undefined
+    }
+    setFlash({ ...change, at: Date.now() })
+    const timer = setTimeout(() => setFlash(null), FLASH_MS)
+    return () => clearTimeout(timer)
+  }, [hp])
+  return flash
+}
+
 function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPlayer, onOpen, scene, playerCardId }) {
+  const flash = useVitalsFlash(vitals)
   const status = parseSheet(card)?.status || ''
   const marked = status === 'dead' || status === 'missing' || status === 'injured'
   const caption = [emotionLabel(visual?.emotion), visual?.action].filter(Boolean).join(' · ')
@@ -70,6 +94,7 @@ function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPla
   const action = castCardAction(card, playerCardId)
   const label = [castCardLabel(card, action), tip === name ? '' : tip].filter(Boolean).join('. ')
   return (
+    <>
     <button
       type="button"
       onClick={onOpen ? () => onOpen(card) : undefined}
@@ -94,6 +119,14 @@ function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPla
             <UserRound className="h-2.5 w-2.5" />
           </span>
         )}
+        {flash && (
+          <>
+            <span key={`f${flash.at}`} className={`cast-flash cast-flash-${flash.kind}`} aria-hidden="true" />
+            <span key={`n${flash.at}`} className={`cast-float cast-float-${flash.kind}`} aria-hidden="true">
+              {flash.label}
+            </span>
+          </>
+        )}
       </div>
       {vitals && (
         <span className="block h-1 w-full overflow-hidden rounded-full bg-black/60" aria-hidden="true">
@@ -107,6 +140,9 @@ function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPla
         <span className="text-[9px] uppercase tracking-wide text-red-400">{STATUS_LABEL[status]}</span>
       )}
     </button>
+    {/* Fora do botão: o leitor de tela anuncia dano e cura sem mudar o rótulo. */}
+    <span className="sr-only" role="status">{vitalsChangeText(name, flash)}</span>
+    </>
   )
 }
 

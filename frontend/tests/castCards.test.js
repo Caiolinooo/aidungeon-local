@@ -25,3 +25,28 @@ test('sem vida conhecida não há barra', () => {
   assert.equal(cardVitals({ id: 'p1', title: 'Caio' }, { actor: { hp: null, hp_max: null } }, 'p1'), null)
   assert.equal(cardVitals({ id: 'p1', title: 'Caio' }, null, 'p1'), null)
 })
+
+test('dano e cura entre duas leituras da vida', async () => {
+  const { vitalsChange, vitalsChangeText } = await import('../src/components/avatar/castCards.js')
+  assert.deepEqual(vitalsChange({ hp: 12 }, { hp: 9 }), { kind: 'damage', amount: 3, label: '-3' })
+  assert.deepEqual(vitalsChange({ hp: 2, max: 10 }, { hp: 7, max: 10 }), { kind: 'heal', amount: 5, label: '+5' })
+  assert.equal(vitalsChangeText('Vora, a Caçadora', vitalsChange({ hp: 12 }, { hp: 9 })), 'Vora perdeu 3 de vida')
+  assert.equal(vitalsChangeText('Caio', vitalsChange({ hp: 1 }, { hp: 4 })), 'Caio recuperou 3 de vida')
+})
+
+test('sem leitura anterior, sem vida conhecida ou sem mudança não há aviso', async () => {
+  const { vitalsChange, vitalsChangeText } = await import('../src/components/avatar/castCards.js')
+  assert.equal(vitalsChange(null, { hp: 9 }), null)
+  assert.equal(vitalsChange({ hp: 9 }, null), null)
+  assert.equal(vitalsChange({ hp: 9 }, { hp: 9 }), null)
+  assert.equal(vitalsChange({ hp: 'x' }, { hp: 9 }), null)
+  assert.equal(vitalsChangeText('Caio', null), '')
+})
+
+test('a vida lida do painel alimenta o aviso do cartão', async () => {
+  const { vitalsChange } = await import('../src/components/avatar/castCards.js')
+  const card = { id: 'n2', title: 'Raptor' }
+  const before = cardVitals(card, HUD, 'p1')
+  const after = cardVitals(card, { ...HUD, foes: [{ name: 'Raptor', hp: 1, hp_max: 8 }] }, 'p1')
+  assert.equal(vitalsChange(before, after).label, '-5')
+})
