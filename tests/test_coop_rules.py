@@ -86,8 +86,11 @@ class Narrator:
         return httpx.MockTransport(handler)
 
 
-def _armed_table(client, monkeypatch, *, rolls=(15, 6, 19, 3)):
-    """Mesa de dois (Kael do dono, Lira da Mira) com o pack d20 ligado."""
+def _armed_table(client, monkeypatch, *, rolls=(15, 6, 19, 3), instant_death=False):
+    """Mesa de dois (Kael do dono, Lira da Mira) com o pack d20 ligado.
+
+    `instant_death`: o mundo desliga a contagem de "morrendo" e a queda mata na hora.
+    """
     monkeypatch.setattr("app.sim.rng.gameplay_rng", lambda _state: Bag(rolls))
     aid, mira = _table(client, owner_character=False)
     for who, title in ((client, "Kael"), (mira, "Lira")):
@@ -96,6 +99,8 @@ def _armed_table(client, monkeypatch, *, rolls=(15, 6, 19, 3)):
         assert res.status_code == 200, res.text
     sim = state.empty()
     sim["pack"] = "d20"
+    if instant_death:
+        sim["world"] = {"death": {"dying_turns": 0}}
     with db.session() as conn:
         db.set_sim_state(conn, aid, sim)
     return aid, mira
@@ -259,8 +264,9 @@ def test_pvp_matcher_only_blocks_other_players_characters():
 
 
 def test_one_death_keeps_the_table_and_the_dead_player_starts_over(client, monkeypatch):
-    # O revide tira 20 e 12 de dano: quem ataca cai a 0 PV e morre (permadeath padrão).
-    aid, mira = _armed_table(client, monkeypatch, rolls=(15, 6, 19, 12))
+    # O revide tira 20 e 12 de dano: quem ataca cai a 0 PV e morre (permadeath padrão,
+    # com a contagem de "morrendo" desligada pelo mundo).
+    aid, mira = _armed_table(client, monkeypatch, rolls=(15, 6, 19, 12), instant_death=True)
     narrator = Narrator()
     override_transport(client, narrator.transport())
     assert client.get(f"/api/adventures/{aid}/coop").status_code == 200   # grava os lugares
@@ -302,8 +308,31 @@ def test_one_death_keeps_the_table_and_the_dead_player_starts_over(client, monke
     assert _intent(client, aid, "Dara entra pela porta lateral", "n").status_code == 200
 
 
-def test_table_ends_only_when_every_seat_is_dead(client, monkeypatch):
+def test_a_fall_at_the_table_starts_the_countdown_and_a_friend_can_rescue(client, monkeypatch):
+    # Com a contagem padrão, cair a 0 PV não mata: o personagem fica morrendo e a mesa segue.
     aid, mira = _armed_table(client, monkeypatch, rolls=(15, 6, 19, 12))
+    override_transport(client, Narrator().transport())
+    client.get(f"/api/adventures/{aid}/coop")
+    _intent(client, aid, "Ataco o ogro com minha espada", "a")
+    client.post(f"/api/adventures/{aid}/coop/players/Mira", json={"status": "absent"})
+    assert "event: done" in _resolve(client, aid).text
+    sim = _sim(aid)
+    kael = sim["actors"]["tester"]
+    assert kael["down"] is True and not kael.get("dead") and kael["dying"]["turns"] == 3
+    assert sim.get("ended") is None
+    assert client.get(f"/api/adventures/{aid}/coop").json()["me"]["dead"] is None
+    # Outro jogador de pé estabiliza quem está morrendo.
+    from app.sim import packs, rules, vitality
+    pack = packs.load_pack("d20")
+    rules.ensure_actor(sim, pack, "Mira", "Lira", STATS)
+    sim["foes"]["ogro"]["dead"] = True
+    out = rules.resolve(sim, pack, {"kind": "stabilize", "target": "Kael"}, "Mira", [], 0, Bag(()))
+    assert out.refusal is None and vitality.state_of(sim["actors"]["tester"]) in ("", "near_death")
+    assert sim["actors"]["tester"]["down"] is False
+
+
+def test_table_ends_only_when_every_seat_is_dead(client, monkeypatch):
+    aid, mira = _armed_table(client, monkeypatch, rolls=(15, 6, 19, 12), instant_death=True)
     override_transport(client, Narrator().transport())
     client.get(f"/api/adventures/{aid}/coop")
     _intent(client, aid, "Ataco o ogro com minha espada", "a")
