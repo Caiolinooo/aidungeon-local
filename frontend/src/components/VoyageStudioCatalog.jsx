@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { request } from '../api.js'
 import VoyageKey from './VoyageKey.jsx'
+import VoyageImportReport from './VoyageImportReport.jsx'
+import WorldExportV38 from './WorldExportV38.jsx'
 
 export default function VoyageStudioCatalog() {
   const [hasKey, setHasKey] = useState(false)
@@ -11,6 +13,8 @@ export default function VoyageStudioCatalog() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [imported, setImported] = useState(null)
+  // Prévia do mundo escolhido: o mesmo relatório do arquivo local, antes de criar.
+  const [preview, setPreview] = useState(null)
   const base = '/scenarios/creator/voyage/worlds'
   // O servidor usa a chave que o usuário salvou.
   const headers = {}
@@ -44,7 +48,7 @@ export default function VoyageStudioCatalog() {
     <summary className="cursor-pointer font-semibold">Meus mundos do Voyage Studio</summary>
     <div className="my-2">
       <VoyageKey onChange={state => {
-        setHasKey(Boolean(state?.saved)); setRows(null); setImported(null)
+        setHasKey(Boolean(state?.saved)); setRows(null); setImported(null); setPreview(null)
       }} />
     </div>
     <button disabled={busy || !hasKey} onClick={() => load(0)}>Consultar meus mundos</button>
@@ -55,18 +59,27 @@ export default function VoyageStudioCatalog() {
       <strong>{w.title}</strong>
       <button disabled={busy} onClick={() => download(w.id)}>Baixar JSON integral</button>
       <button disabled={busy} onClick={() => run(async () => {
-        setImported(await request(base + '/' + encodeURIComponent(w.id) + '/import', { method: 'POST', headers }))
-      })}>Criar cenário na biblioteca local</button>
+        setImported(null)
+        setPreview({ id: w.id, report: await request(base + '/' + encodeURIComponent(w.id) + '/import/preview', { method: 'POST', headers }) })
+      })}>Ver o que entra e criar cenário</button>
     </div>)}
     {rows && <div className="flex gap-4">
       {page > 0 && <button disabled={busy} onClick={() => load(page - 1)}>Anterior</button>}
       {rows.worlds.length > 0 && page * pageSize + rows.worlds.length < rows.total && <button disabled={busy} onClick={() => load(page + 1)}>Próxima</button>}
     </div>}
-    {imported && <div>
-      <Link className="mr-4 text-emerald-400" to={'/?scenario=' + imported.id}>Escolher personagem e jogar</Link>
-      <Link className="text-emerald-400" to={'/scenarios/' + imported.id + '/edit'}>Abrir cenário adaptado</Link>
-      <p className="text-xs">A versão local adapta fichas, inícios, facções e itens às regras d20.
-        Componentes disponíveis somente no JSON integral: {Object.keys(imported.skipped).join(', ') || 'nenhum'}.</p>
+    {preview && !imported && <VoyageImportReport report={preview.report}>
+      <button disabled={busy} onClick={() => run(async () => {
+        setImported(await request(base + '/' + encodeURIComponent(preview.id) + '/import', { method: 'POST', headers }))
+        setPreview(null)
+      })}>Criar cenário local editável</button>
+    </VoyageImportReport>}
+    {imported && <div className="mt-3 space-y-3" role="status">
+      <p>Cenário <strong>{imported.final_title}</strong> criado.</p>
+      <p>
+        <Link className="mr-4 text-emerald-400" to={'/?scenario=' + imported.id}>Escolher personagem e jogar</Link>
+        <Link className="text-emerald-400" to={'/scenarios/' + imported.id + '/edit'}>Abrir cenário adaptado</Link>
+      </p>
+      <WorldExportV38 scenarioId={imported.id} title={imported.final_title} />
     </div>}
   </details>
 }

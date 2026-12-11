@@ -16,6 +16,7 @@ import StoryCardsEditor from '../components/StoryCardsEditor.jsx'
 import WorldConfigEditor from '../components/WorldConfigEditor.jsx'
 import ScenarioMods from '../components/ScenarioMods.jsx'
 import ScenarioLoras from '../components/ScenarioLoras.jsx'
+import ScenarioDraftTools from '../components/ScenarioDraftTools.jsx'
 import { useConfirm } from '../confirm.jsx'
 
 // Editor de Scenario.
@@ -415,7 +416,7 @@ export default function ScenarioEditor() {
 
   const remove = async () => {
     const title = form.title.trim() || 'este cenário'
-    if (!ask('delete-scenario', `Apagar o cenário "${title}"? As aventuras que nasceram dele continuam.`)) return
+    if (!ask('delete-scenario', `Mandar o cenário "${title}" para a lixeira? Ele fica lá por 30 dias. As aventuras que nasceram dele continuam.`)) return
     if (opRef.current) return
     opRef.current = true
     setPending('delete')
@@ -681,6 +682,7 @@ export default function ScenarioEditor() {
       {isEdit && <ScenarioMods key={`mods-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
       {isEdit && <ScenarioLoras key={`loras-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
       {isEdit && <WorldConfigEditor key={`${id}-${worldRev}`} scenarioId={id} />}
+      <ScenarioDraftTools scenarioId={isEdit ? id : null} title={form.title} />
 
       {isEdit ? (
         <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
