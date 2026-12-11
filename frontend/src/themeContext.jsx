@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { usePrefsSync } from './hooks/usePrefsSync.js';
 
 const THEME_KEY = 'aidl_theme';
 const PREFS_KEY = 'aidl_reader_prefs';
@@ -35,14 +36,14 @@ export function ThemeProvider({ children }) {
     }
   });
 
-  const setTheme = (newTheme) => {
+  const setTheme = useCallback((newTheme) => {
     setThemeState(newTheme);
     try {
       localStorage.setItem(THEME_KEY, newTheme);
     } catch { /* ignore */ }
-  };
+  }, []);
 
-  const setReaderPrefs = (updater) => {
+  const setReaderPrefs = useCallback((updater) => {
     setReaderPrefsState((prev) => {
       const updated = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
       try {
@@ -50,7 +51,11 @@ export function ThemeProvider({ children }) {
       } catch { /* ignore */ }
       return updated;
     });
-  };
+  }, []);
+
+  // Preferências da conta no servidor: hidrata ao entrar e sobe cada mudança.
+  // O localStorage acima continua sendo a cópia para abrir sem rede.
+  usePrefsSync({ theme, readerPrefs, applyTheme: setTheme, applyReaderPrefs: setReaderPrefs });
 
   useEffect(() => {
     const root = document.documentElement;
