@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
-  addRow, autosaveStep, fieldLabel, fieldText, getPath, moveRow, parseField, refOptions, removeRow, renameRecent,
-  resolveRecents, rowFields, rowTitle, saveLabel, sectionOptions, setPath, setSection, touchRecent, updateRow,
+  addRow, addSubRow, autosaveStep, blankObject, blankValue, fieldLabel, fieldText, getPath, moveRow, optionLabel,
+  parseField, refOptions, refsOptions, removeRow, renameRecent, resolveRecents, rowFields, rowSubFields, rowTitle,
+  saveLabel, sectionOptions, setPath, setSection, switchVariant, toggleRef, touchRecent, updateRow, variantOf,
 } from '../src/components/worldEntities.js'
 
 const ITEMS = {
@@ -112,4 +113,109 @@ test('recents keep the newest first, follow renames and drop what no longer exis
   ])
   assert.deepEqual(resolveRecents(recents, { items: [] }, SCHEMA).map((row) => row.label), ['Narrador'])
   assert.deepEqual(resolveRecents([{ section: 'sumiu' }], world, SCHEMA), [])
+})
+
+// Recorte do esquema que o servidor manda para condições e efeitos de gatilho.
+const OP = { key: 'op', type: 'text', label: 'Comparação', options: ['', 'eq', 'gte'], option_labels: { '': 'padrão', eq: 'igual a', gte: 'a partir de' } }
+const WHEN = {
+  key: 'when', type: 'rows', max_rows: 3, variant_key: 'fact', variant_label: 'Condição',
+  variants: [
+    { value: 'hp', label: 'Vida', fields: [OP, { key: 'value', type: 'number', label: 'Valor' }] },
+    { value: 'flag', label: 'Marca', fields: [{ key: 'name', type: 'text', max_chars: 60 }, OP, { key: 'value', type: 'scalar' }] },
+    { value: 'quest', label: 'Estado de missão', fields: [{ key: 'quest_id', type: 'text', ref: 'quests' }, { key: 'value', type: 'text', options: ['planned', 'completed'] }] },
+    { value: 'in_combat', label: 'Em combate', fields: [{ key: 'value', type: 'bool', default: true }] },
+  ],
+}
+const APPLY = {
+  key: 'apply', type: 'rows', variant_key: 'type', default_variant: 'quest',
+  variants: [
+    { value: 'quest', label: 'Mudar missão', fields: [{ key: 'quest_id', type: 'text' }, { key: 'status', type: 'text', options: ['', 'completed'] }] },
+    { value: 'xp', label: 'Dar experiência', fields: [{ key: 'amount', type: 'number' }] },
+  ],
+}
+
+test('a typed row shows the fields of the kind it says, plus the keys the schema does not know', () => {
+  assert.equal(variantOf(WHEN, { fact: 'flag', name: 'porta' }), 'flag')
+  assert.deepEqual(rowSubFields(WHEN, { fact: 'flag', name: 'porta' }).map((field) => field.key), ['name', 'op', 'value'])
+  // Chave que o esquema não conhece continua à vista, no fim.
+  assert.deepEqual(rowSubFields(WHEN, { fact: 'hp', value: 3, nota: 'x' }).map((field) => [field.key, field.type, !!field.extra]), [
+    ['op', 'text', false], ['value', 'number', false], ['nota', 'text', true],
+  ])
+  // Fato que o esquema não descreve: os campos saem do que a linha tem.
+  assert.deepEqual(rowSubFields(WHEN, { fact: 'lua', fase: 2 }).map((field) => [field.key, field.type]), [['fase', 'number']])
+  // Efeito sem `type` é o de missão; lista simples usa `fields`.
+  assert.equal(variantOf(APPLY, { status: 'completed' }), 'quest')
+  assert.deepEqual(rowSubFields(APPLY, { status: 'completed' }).map((field) => field.key), ['quest_id', 'status'])
+  assert.equal(variantOf(WHEN, {}), 'hp')
+  assert.deepEqual(rowSubFields({ type: 'rows', fields: [{ key: 'name', type: 'text' }] }, { name: 'x', id: 's1' }).map((field) => field.key), ['name'])
+})
+
+test('changing the kind keeps only what the new kind also accepts', () => {
+  const row = { fact: 'hp', op: 'gte', value: 5 }
+  // Vida → marca: a comparação serve; o número também vale como valor de marca.
+  assert.deepEqual(switchVariant(WHEN, row, 'flag'), { fact: 'flag', op: 'gte', value: 5 })
+  // Vida → estado de missão: 5 não é um estado, sai; a comparação não existe lá.
+  assert.deepEqual(switchVariant(WHEN, row, 'quest'), { fact: 'quest' })
+  assert.deepEqual(switchVariant(WHEN, { fact: 'quest', quest_id: 'q1', value: 'completed' }, 'in_combat'), { fact: 'in_combat' })
+  assert.deepEqual(switchVariant(APPLY, { status: 'completed', quest_id: 'q1' }, 'xp'), { type: 'xp' })
+  assert.deepEqual(row, { fact: 'hp', op: 'gte', value: 5 })
+})
+
+test('new rows start on the first kind and stop at the limit', () => {
+  assert.deepEqual(addSubRow(WHEN, undefined), [{ fact: 'hp' }])
+  const full = [{ fact: 'hp' }, { fact: 'hp' }, { fact: 'hp' }]
+  assert.equal(addSubRow(WHEN, full), full)
+  assert.deepEqual(addSubRow({ type: 'rows', fields: [{ key: 'name', type: 'text' }] }, [{ name: 'a' }]), [{ name: 'a' }, {}])
+})
+
+test('a new object starts with every field of its shape', () => {
+  const reward = { key: 'reward', type: 'object', fields: [{ key: 'gold', type: 'number' }, { key: 'items', type: 'rows', fields: [] }] }
+  assert.deepEqual(blankObject(reward), { gold: 0, items: [] })
+  assert.equal(blankValue({ type: 'bool', default: true }), true)
+  assert.equal(blankValue({ type: 'bool' }), false)
+  assert.deepEqual(blankValue({ type: 'refs' }), [])
+  assert.equal(blankValue({ type: 'text' }), '')
+})
+
+test('a flag value keeps its type: true or false, number or text', () => {
+  const field = { key: 'value', type: 'scalar', max_chars: 6 }
+  assert.deepEqual(parseField(field, ' verdadeiro '), { value: true })
+  assert.deepEqual(parseField(field, 'false'), { value: false })
+  assert.deepEqual(parseField(field, '-3'), { value: -3 })
+  assert.deepEqual(parseField(field, '2,5'), { value: 2.5 })
+  assert.deepEqual(parseField(field, 'aberta de novo'), { value: 'aberta' })
+  assert.deepEqual(parseField(field, '   '), { value: undefined })
+  assert.equal(fieldText(field, true), 'verdadeiro')
+  assert.equal(fieldText(field, false), 'falso')
+  assert.equal(fieldText(field, 3), '3')
+  assert.equal(fieldText(field, 'aberta'), 'aberta')
+})
+
+test('choices use the translated label when the schema sends one', () => {
+  assert.equal(optionLabel(OP, 'gte'), 'a partir de')
+  assert.equal(optionLabel(OP, ''), 'padrão')
+  assert.equal(optionLabel({ options: ['', 'win'] }, 'win'), 'win')
+  assert.equal(optionLabel({ options: ['', 'win'] }, ''), 'nenhum')
+})
+
+test('required quests are picked from the other quests and capped', () => {
+  const world = { quests: [{ id: 'chave', title: 'Achar a chave' }, { id: 'porta', title: 'Abrir a porta' }, { title: 'Sem id' }] }
+  // A própria missão não aparece; quem não tem identificador não pode ser exigida.
+  assert.deepEqual(refsOptions(world, 'quests', ['chave'], 'porta'), [
+    { value: 'chave', label: 'Achar a chave', checked: true, missing: false },
+  ])
+  // Id marcado que sumiu do mundo continua na lista, para ser desmarcado.
+  assert.deepEqual(refsOptions(world, 'quests', ['sumida'], 'porta').map((row) => [row.value, row.checked, row.missing]), [
+    ['chave', false, false], ['sumida', true, true],
+  ])
+  assert.deepEqual(refsOptions(world, 'quests', undefined, ''), [
+    { value: 'chave', label: 'Achar a chave', checked: false, missing: false },
+    { value: 'porta', label: 'Abrir a porta', checked: false, missing: false },
+  ])
+  assert.deepEqual(toggleRef(['chave'], 'porta'), ['chave', 'porta'])
+  assert.deepEqual(toggleRef(['chave', 'porta'], 'chave'), ['porta'])
+  const two = ['a', 'b']
+  assert.equal(toggleRef(two, 'c', 2), two)
+  assert.deepEqual(toggleRef(two, 'a', 2), ['b'])
+  assert.deepEqual(toggleRef(undefined, 'a'), ['a'])
 })

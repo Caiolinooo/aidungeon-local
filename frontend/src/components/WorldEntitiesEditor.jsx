@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { worldSchema } from '../api/studio.js'
 import { putScenarioWorld } from '../api/world.js'
 import {
-  addRow, autosaveStep, fieldLabel, fieldText, getPath, moveRow, parseField, refOptions, removeRow, renameRecent,
-  resolveRecents, rowFields, rowTitle, saveLabel, sectionOptions, setPath, setSection, touchRecent, updateRow,
+  addRow, addSubRow, autosaveStep, blankObject, fieldLabel, fieldText, getPath, moveRow, optionLabel, parseField,
+  refOptions, refsOptions, removeRow, renameRecent, resolveRecents, rowFields, rowSubFields, rowTitle, saveLabel,
+  sectionOptions, setPath, setSection, switchVariant, toggleRef, touchRecent, updateRow, variantOf,
 } from './worldEntities.js'
 
 const inputCls = 'w-full min-w-0 rounded border border-zinc-700 bg-zinc-900 p-2 text-sm text-zinc-100'
@@ -53,7 +54,14 @@ function DraftField({ field, value, onCommit, rows }) {
   )
 }
 
-function Field({ field, value, onChange, config, path }) {
+// Campo de dentro de uma linha ou objeto: o que tem lista própria ou texto
+// longo ocupa a largura toda.
+function subSpan(sub) {
+  const wide = ['rows', 'object', 'refs', 'json'].includes(sub.type) || (sub.max_chars || 0) > 120
+  return wide ? 'min-w-0 sm:col-span-3' : 'min-w-0'
+}
+
+function Field({ field, value, onChange, config, path, self = '' }) {
   const label = fieldLabel(field)
   const wrap = (control, hint) => (
     <label className="flex min-w-0 flex-col gap-1 text-xs text-zinc-300">
@@ -64,35 +72,77 @@ function Field({ field, value, onChange, config, path }) {
   )
   if (field.type === 'rows') {
     const rows = Array.isArray(value) ? value : []
+    const full = Boolean(field.max_rows) && rows.length >= field.max_rows
+    const setRow = (index, next) => onChange(rows.map((item, i) => (i === index ? next : item)))
     return (
-      <div className="flex flex-col gap-2 text-xs text-zinc-300">
-        <span>{label}</span>
-        {rows.map((row, index) => (
-          <div key={index} className="grid gap-2 rounded border border-zinc-800 p-2 sm:grid-cols-3">
-            {field.fields.map((sub) => (
-              <Field key={sub.key} field={sub} value={row?.[sub.key]} config={config} path={`${path}.${index}.${sub.key}`}
-                onChange={(next) => onChange(rows.map((item, i) => (i === index ? setPath(item, sub.key, next, { keepEmpty: true }) : item)))} />
-            ))}
-            <button type="button" className={`justify-self-start ${SMALL}`} onClick={() => onChange(rows.filter((_, i) => i !== index))}>
-              Tirar linha
-            </button>
-          </div>
-        ))}
-        <button type="button" className={`self-start ${SMALL}`} onClick={() => onChange([...rows, {}])}>Adicionar linha</button>
+      <div className="flex min-w-0 flex-col gap-2 text-xs text-zinc-300">
+        <span>{label}{field.max_rows ? <span className="text-zinc-500"> (até {field.max_rows})</span> : null}</span>
+        {rows.map((row, index) => {
+          // Linha com tipo (condição, efeito): os campos mudam com a escolha.
+          const variant = field.variants ? variantOf(field, row) : ''
+          return (
+            <div key={index} className="grid min-w-0 gap-2 rounded border border-zinc-800 p-2 sm:grid-cols-3">
+              {field.variants && (
+                <label className="flex min-w-0 flex-col gap-1 text-xs text-zinc-300 sm:col-span-3">
+                  <span>{field.variant_label || 'Tipo'}</span>
+                  <select className={inputCls} value={variant} onChange={(event) => setRow(index, switchVariant(field, row, event.target.value))}>
+                    {!field.variants.some((item) => item.value === variant) && <option value={variant}>{variant}</option>}
+                    {field.variants.map((item) => <option key={item.value} value={item.value}>{item.label || item.value}</option>)}
+                  </select>
+                </label>
+              )}
+              {rowSubFields(field, row).map((sub) => (
+                <div key={`${variant}:${sub.key}`} className={subSpan(sub)}>
+                  <Field field={sub} value={row?.[sub.key]} config={config} path={`${path}.${index}.${variant}.${sub.key}`}
+                    onChange={(next) => setRow(index, setPath(row, sub.key, next, { keepEmpty: true }))} />
+                </div>
+              ))}
+              <button type="button" className={`justify-self-start ${SMALL}`} onClick={() => onChange(rows.filter((_, i) => i !== index))}>
+                Tirar linha
+              </button>
+            </div>
+          )
+        })}
+        <button type="button" className={`self-start ${SMALL}`} disabled={full} onClick={() => onChange(addSubRow(field, rows))}>Adicionar linha</button>
+      </div>
+    )
+  }
+  if (field.type === 'refs') {
+    const chosen = Array.isArray(value) ? value : []
+    const options = refsOptions(config, field.ref, chosen, self)
+    const full = Boolean(field.max_rows) && chosen.length >= field.max_rows
+    return (
+      <div role="group" aria-label={label} className="flex min-w-0 flex-col gap-1 text-xs text-zinc-300">
+        <span>{label}{field.max_rows ? <span className="text-zinc-500"> (até {field.max_rows})</span> : null}</span>
+        {options.length === 0 && <span className="text-zinc-500">Nada para escolher ainda: dê um identificador às outras linhas desta seção.</span>}
+        <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+          {options.map((option) => (
+            <label key={option.value} className="flex min-h-8 min-w-0 items-center gap-2">
+              <input type="checkbox" checked={option.checked} disabled={!option.checked && full}
+                onChange={() => onChange(toggleRef(chosen, option.value, field.max_rows))} />
+              <span className={`min-w-0 break-words ${option.missing ? 'text-amber-400' : ''}`}>
+                {option.label}{option.missing ? ' (não existe mais)' : ''}
+              </span>
+            </label>
+          ))}
+        </div>
+        {field.help && <span className="text-zinc-500">{field.help}</span>}
       </div>
     )
   }
   if (field.type === 'object') {
     if (!value || typeof value !== 'object') {
-      return <button type="button" className={`self-start ${SMALL}`} onClick={() => onChange(Object.fromEntries(field.fields.map((sub) => [sub.key, sub.type === 'number' ? 0 : ''])))}>Adicionar: {label}</button>
+      return <button type="button" className={`self-start ${SMALL}`} onClick={() => onChange(blankObject(field))}>Adicionar: {label}</button>
     }
     return (
-      <div className="flex flex-col gap-2 rounded border border-zinc-800 p-2 text-xs text-zinc-300">
+      <div className="flex min-w-0 flex-col gap-2 rounded border border-zinc-800 p-2 text-xs text-zinc-300">
         <span>{label}</span>
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid min-w-0 gap-2 sm:grid-cols-3">
           {field.fields.map((sub) => (
-            <Field key={sub.key} field={sub} value={value[sub.key]} config={config} path={`${path}.${sub.key}`}
-              onChange={(next) => onChange(setPath(value, sub.key, next, { keepEmpty: true }))} />
+            <div key={sub.key} className={subSpan(sub)}>
+              <Field field={sub} value={value[sub.key]} config={config} path={`${path}.${sub.key}`}
+                onChange={(next) => onChange(setPath(value, sub.key, next, { keepEmpty: true }))} />
+            </div>
           ))}
         </div>
         <button type="button" className={`self-start ${SMALL}`} onClick={() => onChange(undefined)}>Remover: {label}</button>
@@ -100,7 +150,7 @@ function Field({ field, value, onChange, config, path }) {
     )
   }
   if (field.options || field.ref) {
-    const options = field.ref ? refOptions(config, field.ref, value) : field.options.map((option) => ({ value: option, label: option || 'nenhum' }))
+    const options = field.ref ? refOptions(config, field.ref, value) : field.options.map((option) => ({ value: option, label: optionLabel(field, option) }))
     return wrap(
       <select className={inputCls} value={value ?? ''} onChange={(event) => onChange(event.target.value)}>
         {!options.some((option) => option.value === '') && <option value="">—</option>}
@@ -111,7 +161,7 @@ function Field({ field, value, onChange, config, path }) {
   if (field.type === 'bool') {
     return (
       <label className="flex items-center gap-2 text-xs text-zinc-300">
-        <input type="checkbox" checked={value === true} onChange={(event) => onChange(event.target.checked)} />
+        <input type="checkbox" checked={(value ?? field.default) === true} onChange={(event) => onChange(event.target.checked)} />
         {label}
       </label>
     )
@@ -122,6 +172,9 @@ function Field({ field, value, onChange, config, path }) {
   }
   if (field.type === 'json') {
     return wrap(<DraftField key={`${path}:${fieldText(field, value)}`} field={field} value={value} onCommit={onChange} rows={5} />, 'Em JSON.')
+  }
+  if (field.type === 'scalar') {
+    return wrap(<DraftField key={`${path}:${fieldText(field, value)}`} field={field} value={value} onCommit={onChange} />, 'Texto, número, ou verdadeiro/falso.')
   }
   const text = typeof value === 'string' ? value : value == null ? '' : String(value)
   const long = (field.max_chars || 0) > 120 || text.length > 80
@@ -316,7 +369,7 @@ export default function WorldEntitiesEditor({ config, onChange, disabled, scenar
                     <div className="grid gap-3 border-t border-zinc-800 p-3">
                       {rowFields(section, row).map((field) => (
                         <Field key={field.key} field={field} value={getPath(row, field.key)} config={config}
-                          path={`${section.key}.${index}.${field.key}`}
+                          path={`${section.key}.${index}.${field.key}`} self={row?.id || row?.name || ''}
                           onChange={(next) => {
                             // Renomear: a linha continua aberta e segue nos recentes com o nome novo.
                             const changed = updateRow(config, section, index, field.key, next)
