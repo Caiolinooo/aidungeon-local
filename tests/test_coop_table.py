@@ -570,6 +570,81 @@ def test_npc_line_outside_rounds_becomes_an_attributed_story_line(client):
                        json={"npc_id": borin["id"], "text": "   "}).status_code == 400
 
 
+# ------------------------------------------------------- PvP e o narrador
+def _system_prompt(aid) -> str:
+    """A system que o narrador receberia agora para esta aventura."""
+    from app import context_builder, settings_store
+    with db.session() as conn:
+        adv = db.get_adventure(conn, aid)
+        built = context_builder.build_context(
+            adv, db.list_actions(conn, aid), settings_store.runtime_config(conn), conn)
+    assert built.messages[0]["role"] == "system"
+    return built.messages[0]["content"]
+
+
+def test_narrator_is_told_players_cannot_harm_each_other_while_pvp_is_off(client):
+    aid, mira = _shared(client)
+    assert client.get(f"/api/adventures/{aid}/coop").json()["pvp"] is False     # padrão da mesa
+    system = _system_prompt(aid)
+    assert "[Table]\n" + coop.NO_PVP_LINE in system
+    # O texto diz o que não pode e o que narrar se alguém tentar.
+    assert "PvP is off at this table" in system
+    assert "player characters cannot attack, harm or rob one another" in system
+    assert "If a player tries, narrate that it does not happen." in system
+    # A instrução vem depois da lista de quem joga, que é a quem ela se refere.
+    assert system.index("[Players]") < system.index("[Table]")
+    assert "Kael" in system and "Lira" in system
+
+
+def test_narrator_gets_no_pvp_instruction_when_pvp_is_on_or_the_game_is_solo(client):
+    aid, mira = _shared(client)
+    assert client.patch(f"/api/adventures/{aid}/coop", json={"pvp": True}).json()["pvp"] is True
+    system = _system_prompt(aid)
+    assert coop.NO_PVP_LINE not in system and "[Table]" not in system and "PvP" not in system
+    assert "[Players]" in system                      # o resto da mesa continua no prompt
+    # Desligar de novo devolve a instrução.
+    client.patch(f"/api/adventures/{aid}/coop", json={"pvp": False})
+    assert coop.NO_PVP_LINE in _system_prompt(aid)
+
+    # Aventura de um jogador só: não há outro personagem de jogador para proteger.
+    solo = client.post("/api/adventures", json={"title": "Solo"}).json()["id"]
+    with db.session() as conn:
+        db.insert_action(conn, solo, 0, "start", "A estrada está vazia.")
+    _character(client, solo, "Kael")
+    alone = _system_prompt(solo)
+    assert coop.NO_PVP_LINE not in alone and "[Table]" not in alone
+
+
+def test_pvp_instruction_reaches_the_narrator_on_a_real_turn_and_on_a_round(client):
+    capture: list = []
+    override_transport(client, make_v2_transport(capture=capture))
+    aid, mira = _shared(client)
+
+    def narrated():
+        return [call for call in capture if call.get("stream")][-1]["messages"][0]["content"]
+
+    # Turno comum numa mesa compartilhada (rodada simultânea desligada).
+    assert "event: done" in mira.post(f"/api/adventures/{aid}/action",
+                                      json={"type": "do", "text": "empurra Kael"}).text
+    assert coop.NO_PVP_LINE in narrated()
+    client.patch(f"/api/adventures/{aid}/coop", json={"pvp": True})
+    assert "event: done" in client.post(f"/api/adventures/{aid}/action",
+                                        json={"type": "do", "text": "revida"}).text
+    assert coop.NO_PVP_LINE not in narrated()
+
+    # Rodada simultânea: a mesma regra vale para a narração única da rodada.
+    client.patch(f"/api/adventures/{aid}/coop", json={"enabled": True, "pvp": False})
+    _intent(client, aid, "saca a espada", "a")
+    _intent(mira, aid, "recua", "b")
+    assert "event: done" in _resolve(client, aid).text
+    assert coop.NO_PVP_LINE in narrated()
+    client.patch(f"/api/adventures/{aid}/coop", json={"pvp": True})
+    _intent(client, aid, "ataca Lira", "c")
+    _intent(mira, aid, "apara o golpe", "d")
+    assert "event: done" in _resolve(client, aid).text
+    assert coop.NO_PVP_LINE not in narrated()
+
+
 def test_migration_049_adds_the_table_columns_to_an_old_database(tmp_path, monkeypatch):
     import sqlite3
     path = tmp_path / "old.db"
