@@ -100,6 +100,12 @@ def _jobs_worker_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _starter_worlds_off(monkeypatch):
+    """O boot não instala os mundos originais nos testes; quem testa isso liga de volta."""
+    monkeypatch.setenv("AIDUNGEON_STARTER_WORLDS", "0")
+
+
+@pytest.fixture(autouse=True)
 def _auto_clips_off(monkeypatch):
     """Testes legados drenam só os jobs criados; follow-ups automáticos são opt-in."""
     real = image_client.video_settings

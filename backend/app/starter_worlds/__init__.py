@@ -17,13 +17,17 @@ def load_all() -> list[dict]:
     return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(HERE.glob("*.json"))]
 
 
-def seed(conn, owner: str, *, missing_only: bool = False) -> list[dict]:
-    """Cria/atualiza e publica cada mundo. Devolve [{title, scenario_id, publication_id, version, created}]."""
+def seed(conn, owner: str, *, missing_only: bool = False, only: set[str] | None = None) -> list[dict]:
+    """Cria/atualiza e publica cada mundo. Devolve [{title, scenario_id, publication_id, version, created}].
+
+    `only` limita aos títulos dados (o boot instala só o que ainda falta)."""
     from app import db, publications
     from app.sim import world
     out = []
     mine = {row["title"]: row for row in db.list_scenarios(conn) if row.get("owner") == owner}
     for entry in load_all():
+        if only is not None and entry["scenario"]["title"] not in only:
+            continue
         fields = dict(entry["scenario"])
         config = entry["world"]
         _clean, errors, _warnings = world.validate(config)
@@ -81,3 +85,65 @@ def seed(conn, owner: str, *, missing_only: bool = False) -> list[dict]:
             "version": result["selected_version"], "created": bool(result.get("created")),
         })
     return out
+
+
+SEEDED_KEY = "starter_worlds.seeded"
+
+
+def titles() -> list[str]:
+    return [entry["scenario"]["title"] for entry in load_all()]
+
+
+def _seeded(conn) -> set[str]:
+    from app import db
+    try:
+        rows = json.loads(db.get_setting(conn, SEEDED_KEY) or "[]")
+    except (TypeError, ValueError):
+        rows = []
+    return {row for row in rows if isinstance(row, str)} if isinstance(rows, list) else set()
+
+
+def _present(conn, title: str) -> bool:
+    """Já existe, de qualquer dono, como cenário ou como publicação."""
+    return conn.execute(
+        "SELECT 1 FROM scenarios WHERE title=? UNION ALL"
+        " SELECT 1 FROM publications WHERE kind='scenario' AND title=? LIMIT 1",
+        (title, title),
+    ).fetchone() is not None
+
+
+def ensure_seeded(conn, owner: str) -> list[str]:
+    """No boot: cada mundo original entra uma vez na biblioteca do dono e no Catálogo.
+
+    O título instalado fica anotado em `settings`: um mundo que o admin apagou
+    de propósito não volta, e um que ele editou não é sobrescrito. Mundo que já
+    está na instalação (semeado à mão, de qualquer dono) só é anotado.
+    Devolve os títulos criados agora.
+    """
+    from app import db
+    done = _seeded(conn)
+    missing = [title for title in titles() if title not in done]
+    if not missing:
+        return []
+    create = {title for title in missing if not _present(conn, title)}
+    created = [row["title"] for row in seed(conn, owner, missing_only=True, only=create)] if create else []
+    db.set_setting(conn, SEEDED_KEY, json.dumps(sorted(done | set(missing)), ensure_ascii=False))
+    return created
+
+
+def home_strip(conn, viewer: str) -> list[dict]:
+    """Mundos originais que dá para começar agora, na ordem dos arquivos.
+
+    O cenário da biblioteca tem prioridade; sem ele, a publicação no Catálogo."""
+    from app import db, publications
+    scenarios: dict[str, str] = {}
+    for row in db.list_scenarios(conn):
+        scenarios.setdefault(row["title"], row["id"])
+    published: dict[str, str] = {}
+    for row in publications.list_publications(conn, viewer=viewer, limit=200):
+        if row.get("kind") == "scenario":
+            published.setdefault(row["title"], row["id"])
+    return [
+        {"title": title, "scenario_id": scenarios.get(title), "publication_id": published.get(title)}
+        for title in titles() if title in scenarios or title in published
+    ]
