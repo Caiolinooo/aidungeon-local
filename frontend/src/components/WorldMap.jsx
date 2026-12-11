@@ -775,7 +775,7 @@ export default function WorldMap({ adventure, open = true, onClose, onTravelled,
         <div role="tablist" aria-label="Visão do mapa" className="flex gap-1">
           {tabButton('map', 'Mapa')}
           {tabButton('list', 'Lista')}
-          {tabButton('journal', 'Journal')}
+          {tabButton('journal', 'Diário de viagem')}
         </div>
         <div className="flex items-center gap-1">
           <button type="button" onClick={() => setShowGenerate((v) => !v)} className="rounded-md border border-accent-800 px-2 py-1 text-xs text-accent-pri">+ Local com IA</button>
