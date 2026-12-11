@@ -34,16 +34,8 @@ def _sha(text: str) -> str:
 
 def engine_version(document: dict) -> str:
     """Versão do motor declarada no documento, como 'heroesVersion.revisão'."""
-    world = document.get("world") if isinstance(document.get("world"), dict) else document
-    state = world.get("initialGameState") if isinstance(world.get("initialGameState"), dict) else {}
-    for holder in (world.get("engineVersion"), state.get("engineVersion"), world, state):
-        if not isinstance(holder, dict):
-            continue
-        major = holder.get("heroesVersion")
-        if type(major) in (int, str) and str(major).strip():
-            minor = holder.get("compatibilityRevision")
-            return f"{major}.{minor}" if type(minor) in (int, str) and str(minor).strip() else str(major)
-    return ""
+    from app import voyage_version
+    return voyage_version.read(document)["label"]
 
 
 def save_source(conn, scenario_id: str, document: dict, *, format: str = "voyage-v38") -> dict:

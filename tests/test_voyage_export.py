@@ -154,7 +154,9 @@ def test_native_world_exports_a_complete_document_that_imports_back(client):
     assert saved.status_code == 200, saved.text
 
     document, report = exported(client, sid)
-    assert report["mode"] == "native" and "shops" in report["not_exported"]
+    # As seções sem lugar no V38 vão no bloco de extensão (test_voyage_extension.py).
+    assert report["mode"] == "native" and report["not_exported"] == []
+    assert "shops" in report["extension"]["world"]
     state = document["world"]["initialGameState"]
     assert document["world"]["title"] == "Vila do Sal" and state["storySettings"]["worldBackground"] == "Chove sal."
     kinds = sorted(kind for e in state["entities"].values() for kind in e["components"] if kind != "Order")

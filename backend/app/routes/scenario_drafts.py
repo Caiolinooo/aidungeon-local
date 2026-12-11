@@ -154,14 +154,16 @@ def restore_revision(scenario_id: str, revision_id: str,
 # --- exportar ------------------------------------------------------------------------
 
 @router.get("/{scenario_id}/world/export-v38")
-def export_v38(scenario_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+def export_v38(scenario_id: str, extension: bool = Query(True),
+               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     """Documento de mundo V38. Para um mundo importado, as edições nativas vão
-    por cima do documento de origem; para um nativo, sai um documento completo."""
+    por cima do documento de origem; para um nativo, sai um documento completo.
+    `extension=false` deixa de fora o bloco com as seções que só existem aqui."""
     from app import voyage_export
     with db.session() as conn:
         scenario = managed(conn, scenario_id, info.user)
         source = scenario_store.source_document(conn, scenario_id)
-    document, report = voyage_export.to_v38(scenario, source)
+    document, report = voyage_export.to_v38(scenario, source, extension=extension)
     return {"document": document, "report": report}
 
 

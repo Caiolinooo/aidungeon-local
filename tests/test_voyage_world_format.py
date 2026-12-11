@@ -39,7 +39,7 @@ def test_import_keeps_the_whole_source_document(client):
     with db.session() as conn:
         row = conn.execute("SELECT * FROM scenario_sources WHERE scenario_id=?", (sid,)).fetchone()
     assert json.loads(row["document"]) == source
-    assert row["format"] == "voyage-v38" and row["engine_version"] == "38"
+    assert row["format"] == "voyage-v38" and row["engine_version"] == "38.4"
     assert len(row["sha256"]) == 64 and row["imported_at"]
     info = client.get(f"/api/scenarios/{sid}/world").json()["source"]
     assert info["sha256"] == row["sha256"] and "document" not in info
@@ -281,8 +281,7 @@ def test_rich_world_maps_every_section():
 def test_preview_reports_sections_triggers_and_what_stays_in_the_document(client):
     report = client.post(PREVIEW, json={"document": rich_world()}).json()
     assert report["ok"], report["errors"]
-    assert report["ignored_sections"] == ["aiInstructions.generateTrivia", "heroesVersion", "musicSettings",
-                                          "storySettings.tone"]
+    assert report["ignored_sections"] == ["aiInstructions.generateTrivia", "musicSettings", "storySettings.tone"]
     rows = {row["key"]: row for row in report["sections"]}
     assert rows["triggers"] == {"key": "triggers", "found": 7, "kept": 5, "dropped": 2}
     assert rows["story_cards.location"] == {"key": "story_cards.location", "found": 4, "kept": 4, "dropped": 0}
@@ -291,7 +290,7 @@ def test_preview_reports_sections_triggers_and_what_stays_in_the_document(client
         "trScript": "tem script em JavaScript", "trSemPar": "condição sem equivalente: time-of-day"}
     # Um efeito sem equivalente não derruba o gatilho: fica o que mapeia e o resto é dito.
     assert report["partial_triggers"] == [{"id": "trParcial", "name": "Sino", "dropped": ["music-track-set"]}]
-    assert report["source"] == {"format": "voyage-v38", "engine_version": "38"}
+    assert report["source"] == {"format": "voyage-v38", "engine_version": "38.4", "version_status": "current"}
     assert report["size"]["limit"] == world.MAX_CHARS and 0 < report["size"]["chars"] < 120_000
 
 

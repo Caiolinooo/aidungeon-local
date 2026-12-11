@@ -1,9 +1,19 @@
 """Mundo V38 de exemplo, escrito à mão para os testes: nada vem do Voyage.
 
-Os nomes de campo seguem o que `voyage_creator` lê (o documentado e as
-variações toleradas); trocar um nome aqui é trocar o contrato do importador.
+A estrutura segue o contrato público conferido (Creator API 1.5.0-preview, V38
+revisão 4): cada registro é `entities[id] = {id, components: {<Tipo>: dados}}`,
+com `Order` para a posição, `Template` nas definições de mundo, áreas listadas
+pelo local em `areas: {id: true}`, a voz com `label` e `voiceTag`, o tipo de NPC
+com as três listas de dano e os dois marcadores de versão. Os campos que o
+contrato não descreve seguem o que `voyage_creator` lê; as variações toleradas
+têm teste próprio em tests/test_voyage_contract.py.
 """
 from __future__ import annotations
+
+# Componentes que são definição de mundo: o servidor põe `Template` neles.
+DEFINITIONS = ("ItemDefinition", "NPCType", "Resource", "Skill", "Ability", "StoryStart", "GameMode", "Trait",
+               "TraitCategory", "PremadeCharacter", "Quest", "Arc", "QuestTrigger", "TriggerDefinition",
+               "NarrativeEvent", "WorldVoice")
 
 
 def ent(kind, **fields):
@@ -22,11 +32,11 @@ def rich_world():
         "locGruta": ent("Location", name="Gruta", description="Só na maré baixa.", region="regNorte",
                         x=9, y=9, hidden=True),
         "locCharco": ent("Location", name="Charco", description="Água parada.", region="regSul", x=1, y=1),
-        "arLant": ent("Area", name="Lanterna", description="Topo."),
+        "arLant": ent("Area", name="Lanterna", description="Topo.", paths=[]),
         "facGuarda": ent("Faction", name="Guarda do Farol", description="Vigias da costa.",
                          hiddenInfo="Vendem a luz aos contrabandistas.", members=["npcBruma"]),
         "ntVigia": ent("NPCType", name="Vigia", description="Gente do farol.",
-                       damageResponses={"fogo": "resistant", "frio": "vulnerable", "veneno": "immune"},
+                       vulnerabilities=["frio"], resistances=["fogo"], immunities=["veneno"],
                        healthScale=1.5, abilities=["abFacho"], items=["itLamp"]),
         "npcBruma": ent("NPC", name="Irmã Bruma", description="Cuida da lanterna.", personality="Seca e leal.",
                         hiddenInfo="Sabe do contrabando.", currentLocation="locFarol", faction="facGuarda",
@@ -56,7 +66,8 @@ def rich_world():
         "qLuz": ent("Quest", name="Acender a luz", description="Suba e acenda.", objectives=["obSubir"], arc="arcLuz"),
         "obSubir": ent("Objective", name="Subir a escada"),
         "evTempestade": ent("NarrativeEvent", name="Tempestade", beats="O vento vira e o mar engrossa.", targetTurns=4),
-        "voBruma": ent("WorldVoice", name="Bruma", voiceTag="voz-grave", speed=0.9),
+        "voBruma": ent("WorldVoice", label="Bruma", voiceTag="voz-grave", speed=0.9,
+                       instructions="Fala baixo.", exposeInCharacterCreation=True),
         "stCais": ent("StoryStart", name="Chegada", storyStart="Você desce no cais.", location="locCais",
                       startingItems=[{"item": "itCorda", "quantity": 1}], startingQuests=["qLuz"], gameMode="gmDuro"),
         "trLamp": ent("TriggerDefinition", name="Pegar a lamparina",
@@ -82,10 +93,14 @@ def rich_world():
                         effects=[{"type": "story", "instruction": "Escurece."}]),
         "musica": ent("MusicCue", name="Tema do farol"),
     }
-    for order, entity in enumerate(entities.values()):
+    for order, (key, entity) in enumerate(entities.items()):
+        entity["id"] = key
+        if any(kind in DEFINITIONS for kind in entity["components"]):
+            entity["components"]["Template"] = {}
         entity["components"]["Order"] = {"order": order}
     state = {
         "heroesVersion": 38,
+        "compatibilityRevision": 4,
         "entities": entities,
         "storySettings": {"worldBackground": "Névoa constante.", "questGenerationGuidance": "Missões curtas, no mar.",
                           "tone": "calmo"},
@@ -116,5 +131,5 @@ def rich_world():
         "tipSettings": {"tips": ["Leve luz."]},
         "musicSettings": {"volume": 3},
     }
-    return {"world": {"title": "Costa do Farol", "description": "Um mundo de teste.", "tags": ["teste"],
-                      "initialGameState": state}}
+    return {"world": {"shortId": "costa-do-farol", "title": "Costa do Farol", "description": "Um mundo de teste.",
+                      "tags": ["teste"], "visibility": "private", "initialGameState": state}}
