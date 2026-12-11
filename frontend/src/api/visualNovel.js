@@ -116,7 +116,7 @@ export function commandForKey(key, meta = {}) {
 export async function loadVisualNovel(adventureId, { signal } = {}) {
   const id = String(adventureId || '').trim()
   if (!id) {
-    const error = new Error('adventure id is required')
+    const error = new Error('Falta o id da aventura.')
     error.code = 'adventure_required'
     throw error
   }
@@ -910,7 +910,7 @@ export async function submitNovelAction(adventureId, {
 } = {}) {
   const id = String(adventureId || '').trim()
   if (!id) {
-    const error = new Error('adventure id is required')
+    const error = new Error('Falta o id da aventura.')
     error.code = 'adventure_required'
     throw error
   }
@@ -963,7 +963,7 @@ async function readActionJson(res) {
   }
   if (!res.ok) {
     if (res.status === 401) notifyUnauthorized()
-    const error = new Error(data?.error?.message || `Request failed (${res.status})`)
+    const error = new Error(data?.error?.message || `O pedido falhou (${res.status})`)
     error.status = res.status
     error.code = typeof data?.error?.code === 'string' ? data.error.code : ''
     throw error
@@ -996,7 +996,7 @@ async function readActionStream(res, { onToken, onEvent, signal }) {
       donePayload = ev.data && typeof ev.data === 'object' ? ev.data : {}
     } else if (ev.event === 'error') {
       terminal = true
-      streamError = new Error(ev.data?.message || 'Generation failed')
+      streamError = new Error(ev.data?.message || 'A geração falhou')
       streamError.status = ev.data?.status
       streamError.code = typeof ev.data?.code === 'string' ? ev.data.code : ''
     } else onEvent?.(ev.event, ev.data)
@@ -1018,7 +1018,7 @@ async function readActionStream(res, { onToken, onEvent, signal }) {
   } catch (error) {
     if (error?.name === 'AbortError') throw error
     if (!terminal) {
-      const failure = new Error('Stream interrupted.')
+      const failure = new Error('A transmissão foi interrompida.')
       failure.code = 'stream_interrupted'
       throw failure
     }
