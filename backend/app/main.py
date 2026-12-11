@@ -48,6 +48,7 @@ from app.routes import mods as mods_routes
 from app.routes import loras as loras_routes
 from app.routes import world_map as world_map_routes
 from app.routes import users as users_routes
+from app.routes import achievements as achievements_routes
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -168,6 +169,7 @@ app.include_router(character_catalog_routes.router, prefix="/api", tags=["charac
                    dependencies=_protected)
 app.include_router(users_routes.router, prefix="/api", tags=["users"],
                    dependencies=_protected)
+app.include_router(achievements_routes.router, prefix="/api", tags=["users"], dependencies=_protected)
 app.include_router(scenarios.router, prefix="/api/scenarios", tags=["scenarios"],
                    dependencies=_protected)
 app.include_router(adventures.router, prefix="/api/adventures", tags=["adventures"],
