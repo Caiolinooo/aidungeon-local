@@ -2,9 +2,12 @@
 // Param de produção: `id` ou `adventureId` via useParams. Sem props de mock.
 // Replay navega o registro. A resposta própria só sai no beat mais recente,
 // pelo POST /action (stream). Escolhas do replay não enviam ação nova.
-// Dentro da partida (Play → "Cena"), o mesmo replay abre por cima do jogo
-// (`embedded`): agir volta ao compositor do Play, que é o único caminho da
-// ação ali, e o replay retoma no beat em que o jogador parou.
+// Dentro da partida (Play → "Cena"), a mesma tela abre por cima do jogo
+// (`embedded`) e dá para jogar ali: a resposta no quadro atual é uma ação
+// normal (POST /action), o turno narrado entra como quadros novos, com os
+// chips do resultado; o retrato de um NPC abre a conversa e a caixa de
+// diálogo tem a voz. Só volta ao compositor do Play o que depende dele
+// (`actNote`: criar personagem, rodada simultânea, esperar a vez).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDialog } from '../hooks/useDialog.js'
 import { loadNovelSpot, resumeCursor, saveNovelSpot } from '../components/sceneTalk.js'
@@ -29,6 +32,13 @@ import {
   viewIndex,
 } from '../api/visualNovel.js'
 import SoundtrackControl from '../components/soundtrack/SoundtrackControl.jsx'
+import SceneConversation from '../components/SceneConversation.jsx'
+import TurnResultCard from '../components/TurnResultCard.jsx'
+import {
+  advanceAction, beatSpeech, beatTurnView, castTalkCard, loadAutoVoice, replyErrorText, saveAutoVoice,
+} from '../components/novelPlay.js'
+import { createLineVoice } from '../lineVoice.js'
+import { createLiveNarrator } from '../liveNarration.js'
 import './VisualNovel.css'
 
 const KIND_LABEL = {
@@ -49,9 +59,20 @@ export default function VisualNovel() {
 }
 
 // embedded: camada sobre o Play. onExit fecha (Esc também); onAct fecha e
-// leva o foco ao compositor da partida.
-export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }) {
+// leva o foco ao compositor da partida. actNote: motivo para não agir daqui
+// ('' = a resposta sai desta tela). onTurn avisa o Play do turno gravado.
+export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, actNote = '', onTurn }) {
   const dialogRef = useDialog(embedded, onExit)
+  const boxRef = useRef(null)
+  const [talkCard, setTalkCard] = useState(null)
+  const [autoVoice, setAutoVoice] = useState(() => loadAutoVoice(false))
+  const [voiceState, setVoiceState] = useState('idle')
+  const [voiceError, setVoiceError] = useState('')
+  const lineVoiceRef = useRef(null)
+  const liveVoiceRef = useRef(null)
+  const spokenKeyRef = useRef('')
+  const autoVoiceRef = useRef(autoVoice)
+  autoVoiceRef.current = autoVoice
   const [reloadToken, setReloadToken] = useState(0)
   const [status, setStatus] = useState(adventureId ? 'loading' : 'missing')
   const [error, setError] = useState(null)
@@ -77,14 +98,32 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }
     setNotice('')
     setStreamText('')
     setPhase('idle')
+    setTalkCard(null)
+    setVoiceError('')
     busyRef.current = false
+    const voice = createLineVoice({
+      adventureId,
+      onState: (state) => setVoiceState(state),
+      onError: (err) => setVoiceError(err?.message || 'A voz não respondeu.'),
+    })
+    lineVoiceRef.current = voice
     return () => {
       submitGen.current += 1
       abortRef.current?.abort()
       abortRef.current = null
       busyRef.current = false
+      voice.stop()
+      liveVoiceRef.current?.stop()
+      liveVoiceRef.current = null
     }
   }, [adventureId])
+
+  const stopVoice = () => {
+    lineVoiceRef.current?.stop()
+    liveVoiceRef.current?.stop()
+    liveVoiceRef.current = null
+    setVoiceState('idle')
+  }
 
   useEffect(() => {
     if (!adventureId) return undefined
@@ -97,6 +136,8 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }
       .then((next) => {
         setModel(next)
         setCursor(resumeCursor(loadNovelSpot(adventureId), next.beats))
+        // Sem escolha feita aqui, a voz automática segue a preferência da aventura.
+        setAutoVoice(loadAutoVoice(!!next.source?.adventure?.ui_state?._generation?.auto_narrate))
         setStatus('ready')
       })
       .catch((err) => {
@@ -126,9 +167,51 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }
     saveNovelSpot(adventureId, at >= beats.length - 1 ? null : beats[at])
   }, [status, beats, cursor, adventureId])
 
-  const actHere = embedded && onAct
-    ? <ActHere onAct={onAct} />
+  // Na partida, só volta ao compositor o que depende da tela do jogo.
+  // Enquanto o turno enviado daqui é narrado, a caixa fica (a vez pode passar
+  // a outro jogador no meio do stream).
+  const actHere = embedded && onAct && actNote && !busy
+    ? <ActHere onAct={onAct} note={actNote} />
     : null
+  const playable = writable && !actHere
+  const cards = model?.source?.cards || []
+  const speech = ended ? null : beatSpeech(turnBeats[turnBeats.length - 1], cards)
+  const speechKey = speech ? turnBeats[turnBeats.length - 1].key : ''
+
+  const speakBeat = () => {
+    if (!speech) return
+    liveVoiceRef.current?.stop()
+    liveVoiceRef.current = null
+    setVoiceError('')
+    spokenKeyRef.current = speechKey
+    lineVoiceRef.current?.speak(speech.text, { voice: speech.voice, plan: speech.plan, key: speechKey })
+  }
+
+  // Voz automática: cada quadro novo na tela é falado uma vez. O turno que
+  // acabou de ser narrado ao vivo já foi falado (spokenKeyRef).
+  useEffect(() => {
+    if (status !== 'ready' || busy || talkCard) return
+    if (!autoVoice) return
+    if (!speechKey || spokenKeyRef.current === speechKey) return
+    speakBeat()
+  }, [status, speechKey, autoVoice, busy, talkCard]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Trocar de quadro corta a fala do anterior.
+  useEffect(() => {
+    if (spokenKeyRef.current && spokenKeyRef.current !== speechKey) stopVoice()
+  }, [speechKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Na partida, o teclado começa no quadro: Espaço/Enter avançam em vez de
+  // acionar "Voltar ao jogo".
+  useEffect(() => {
+    if (embedded && status === 'ready') boxRef.current?.focus()
+  }, [embedded, status])
+
+  const toggleAutoVoice = () => {
+    const next = saveAutoVoice(!autoVoice)
+    setAutoVoice(next)
+    if (!next) stopVoice()
+  }
 
   const imageIds = useMemo(() => {
     const ids = new Set()
@@ -147,23 +230,29 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }
 
   useEffect(() => {
     const onKey = (event) => {
-      if (status !== 'ready' || beats.length === 0) return
+      if (status !== 'ready' || beats.length === 0 || talkCard) return
       const command = commandForKey(event.key, {
         tag: event.target?.tagName,
         editable: event.target?.isContentEditable,
         altKey: event.altKey,
         metaKey: event.metaKey,
         ctrlKey: event.ctrlKey,
+        shiftKey: event.shiftKey,
       })
       if (!command) return
       event.preventDefault()
+      // No quadro atual, avançar leva ao campo de resposta.
+      if (command.type === 'next' && advanceAction(cursor, beats.length, { playable }) === 'reply') {
+        document.getElementById('vn-reply-text')?.focus()
+        return
+      }
       // End leva ao último trecho, onde se age; não ao "fim do registro".
       const next = command.type === 'end' ? { type: 'jump', index: beats.length - 1 } : command
       setCursor((current) => reduceNovel(current, next, beats.length))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [status, beats.length])
+  }, [status, beats.length, cursor, playable, talkCard])
 
   const sendReply = async () => {
     const begun = beginReply({ busy: busyRef.current, text: draft, type: replyType })
@@ -177,6 +266,11 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }
     setStreamText('')
     const controller = new AbortController()
     abortRef.current = controller
+    // Voz automática: a narração é falada enquanto chega, pelo mesmo narrador
+    // ao vivo do jogo.
+    stopVoice()
+    setVoiceError('')
+    let live = null
     try {
       const result = await submitNovelAction(adventureId, {
         type: begun.type,
@@ -186,29 +280,53 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }
           if (submitGen.current !== generation) return
           setPhase('streaming')
           setStreamText((prev) => prev + String(token ?? ''))
+          if (!autoVoiceRef.current) return
+          if (!live) {
+            live = createLiveNarrator({
+              adventureId,
+              onError: (err) => setVoiceError(err?.message || 'A voz não respondeu.'),
+            })
+            liveVoiceRef.current = live
+            setVoiceState('playing')
+            const mine = live
+            mine.done.then(() => {
+              if (liveVoiceRef.current !== mine) return
+              liveVoiceRef.current = null
+              setVoiceState('idle')
+            })
+          }
+          live.push(String(token ?? ''))
         },
       })
       if (submitGen.current !== generation) return
       const applied = novelAfterSubmit(modelRef.current, result)
       if (applied.intent) {
+        live?.stop()
         setDraft('')
         setStreamText('')
         setNotice('Intenção enviada ao mestre. Nenhuma narração foi gerada.')
+        onTurn?.({ intent: applied.intent })
         return
       }
       if (!applied.committed) {
+        live?.stop()
         setStreamText('')
         setSubmitError('O stream terminou sem gravar a resposta.')
         return
       }
+      const last = applied.model.beats[applied.model.beats.length - 1]
+      // Falado ao vivo: a voz automática não repete o quadro novo.
+      if (live?.finish() && last) spokenKeyRef.current = last.key
       setModel(applied.model)
       setCursor({ index: Math.max(0, applied.model.beats.length - 1), rejected: '' })
       setDraft('')
       setStreamText('')
+      onTurn?.(result.done)
     } catch (err) {
+      live?.stop()
       if (submitGen.current !== generation || err?.name === 'AbortError') return
       setStreamText('')
-      setSubmitError(errorText(err))
+      setSubmitError(replyErrorText(err))
     } finally {
       if (submitGen.current === generation) {
         busyRef.current = false
@@ -304,12 +422,14 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }
           <StageMedia beat={stageBeat} images={images} />
           <div className="vn-scrim" />
           <div className="vn-foreground">
-            {stageBeat.cast.length > 0 && <Cast beat={stageBeat} images={images} />}
-            <div className="vn-box">
+            {stageBeat.cast.length > 0 && (
+              <Cast beat={stageBeat} images={images} cards={cards} onTalk={(card) => { stopVoice(); setTalkCard(card) }} />
+            )}
+            <div className="vn-box" ref={boxRef} tabIndex={-1}>
               {ended ? (
                 <EndPanel
                   onRestart={() => setCursor(initialCursor())}
-                  onLast={actHere ? () => setCursor({ index: beats.length - 1, rejected: '' }) : null}
+                  onLast={embedded ? () => setCursor({ index: beats.length - 1, rejected: '' }) : null}
                 />
               ) : (
                 <div aria-live="polite">
@@ -324,9 +444,20 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }
                   ))}
                 </div>
               )}
+              {!ended && (
+                <VoiceRow
+                  canSpeak={!!speech}
+                  state={voiceState}
+                  auto={autoVoice}
+                  error={voiceError}
+                  onPlay={speakBeat}
+                  onStop={stopVoice}
+                  onAuto={toggleAutoVoice}
+                />
+              )}
               {!writable && !busy && !ended && (
                 <p className="vn-note">
-                  {actHere
+                  {embedded
                     ? 'Você está revendo um trecho. End leva à cena atual, onde se age; o meio do replay não envia ação.'
                     : 'Para continuar a história, volte ao último beat e escreva a resposta. O meio do replay não envia ação.'}
                 </p>
@@ -371,27 +502,58 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct }
                 </button>
               </nav>
               <p className="vn-hint">
-                {actHere
-                  ? 'Setas, Home e End navegam o replay. Esc volta ao jogo no mesmo ponto.'
-                  : 'Setas, Home e End navegam o replay. No último beat, Enter ou Ctrl+Enter envia. Shift+Enter quebra a linha.'}
+                {embedded
+                  ? 'Espaço ou Enter avançam; setas, Home e End navegam. Na cena atual, Enter no campo envia. Esc volta ao jogo.'
+                  : 'Espaço ou Enter avançam; setas, Home e End navegam. No último beat, Enter ou Ctrl+Enter no campo envia. Shift+Enter quebra a linha.'}
               </p>
             </div>
           </div>
         </section>
       )}
+      {talkCard && (
+        <SceneConversation adventureId={adventureId} card={talkCard} onClose={() => setTalkCard(null)} />
+      )}
     </Root>
   )
 }
 
-// No replay embutido, agir volta ao compositor da partida: um só caminho
-// para a ação, com o rascunho e a vez que já estavam lá.
-function ActHere({ onAct }) {
+// O que não dá para fazer daqui (criar personagem, rodada simultânea, esperar
+// a vez) volta à tela do jogo, com o rascunho que já estava lá.
+function ActHere({ onAct, note }) {
   return (
     <div className="vn-reply">
+      <p className="vn-note" role="status">{note}</p>
       <button type="button" className="vn-btn vn-btn-primary" onClick={onAct}>
-        Agir nesta cena
+        Ir para o jogo
       </button>
-      <p className="vn-hint">Volta ao campo de ação do jogo, com o que você já tinha escrito.</p>
+    </div>
+  )
+}
+
+// Voz na caixa de diálogo: ouvir/parar o quadro e a voz automática.
+function VoiceRow({ canSpeak, state, auto, error, onPlay, onStop, onAuto }) {
+  const active = state !== 'idle'
+  return (
+    <div className="vn-voice">
+      <button
+        type="button"
+        className="vn-btn"
+        disabled={!active && !canSpeak}
+        onClick={active ? onStop : onPlay}
+        aria-label={active ? 'Parar a voz' : 'Ouvir este trecho'}
+      >
+        {state === 'loading' ? 'Preparando a voz…' : active ? '■ Parar' : '▶ Ouvir'}
+      </button>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={auto}
+        className={auto ? 'vn-btn vn-switch is-on' : 'vn-btn vn-switch'}
+        onClick={onAuto}
+      >
+        Voz automática: {auto ? 'ligada' : 'desligada'}
+      </button>
+      {error && <p className="vn-error" role="alert">{error}</p>}
     </div>
   )
 }
@@ -440,15 +602,30 @@ function StageMedia({ beat, images }) {
   )
 }
 
-function Cast({ beat, images }) {
+function Cast({ beat, images, cards, onTalk }) {
   return (
     <div className="vn-cast">
       {beat.cast.map((person) => {
         const id = person.portrait?.id || ''
         const media = id ? images.mediaFor(id) : null
         const failed = id ? images.failed(id) : !person.portrait
+        const talk = onTalk ? castTalkCard(person, cards) : null
+        const Person = talk ? 'button' : 'figure'
+        const personProps = talk
+          ? {
+              type: 'button',
+              onClick: () => onTalk(talk),
+              'aria-label': `Conversar com ${person.title}, sem gastar turno`,
+              title: `Conversar com ${person.title}`,
+            }
+          : {}
+        const Caption = talk ? 'span' : 'figcaption'
         return (
-          <figure key={person.title} className={person.speaking ? 'vn-person is-speaker' : 'vn-person'}>
+          <Person
+            key={person.title}
+            className={`vn-person${person.speaking ? ' is-speaker' : ''}${talk ? ' is-talk' : ''}`}
+            {...personProps}
+          >
             {media?.url && media.kind === 'video' ? (
               <video
                 className="vn-portrait"
@@ -466,8 +643,8 @@ function Cast({ beat, images }) {
                 {initials(person.title)}
               </div>
             )}
-            <figcaption>{person.title}</figcaption>
-          </figure>
+            <Caption className="vn-person-name">{person.title}</Caption>
+          </Person>
         )
       })}
     </div>
@@ -477,6 +654,7 @@ function Cast({ beat, images }) {
 function BeatBody({ beat, rejected, onChoice, showChoices = true }) {
   const quote = beat.kind === 'dialogue' && beat.text
   const navigation = showChoices ? presentChoices(beat.choices) : { navigationOnly: true, items: [] }
+  const turnView = beatTurnView(beat)
   return (
     <div className="vn-turn">
       <p className="vn-speaker">{beat.speakerLabel}</p>
@@ -487,6 +665,7 @@ function BeatBody({ beat, rejected, onChoice, showChoices = true }) {
           {beat.kind === 'scene' ? 'Ilustração registrada, sem legenda.' : 'Ação registrada, sem texto.'}
         </p>
       )}
+      {turnView && <div className="vn-result"><TurnResultCard view={turnView} /></div>}
       {navigation.items.length > 0 && (
         <div className="vn-choices">
           <p className="vn-choice-legend">Navegação do replay. Estes itens não enviam uma ação nova.</p>

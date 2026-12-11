@@ -39,6 +39,7 @@ export function createLineVoice({ adventureId = '', onState, onError, deps = {} 
   const makePlayer = deps.createPlayer || createPcmPlayer
   const readWav = deps.readWav || readPcm16Wav
   const ahead = deps.readAhead || readAhead
+  const planFor = deps.plan || ((text, signal) => api.voice.plan(text, adventureId, { signal }))
   let token = 0
   let controller = null
   let player = null
@@ -89,9 +90,11 @@ export function createLineVoice({ adventureId = '', onState, onError, deps = {} 
 
   // Resolve true quando a linha tocou até o fim; false se foi cortada, vazia
   // ou falhou (o erro vai para onError).
-  async function speak(text, { voice = null, key = text } = {}) {
+  // plan: pede ao servidor os trechos da narração (narrador + falas de NPC com
+  // voz no card); sem plano, a linha inteira sai na voz dada.
+  async function speak(text, { voice = null, key = text, plan = false } = {}) {
     stop()
-    const parts = lineParts(text, voice)
+    let parts = lineParts(text, voice)
     if (!parts.length) return false
     // A narração ao vivo do turno cede a vez.
     if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
@@ -104,6 +107,18 @@ export function createLineVoice({ adventureId = '', onState, onError, deps = {} 
     currentKey = key
     emit('loading', key)
     try {
+      if (plan) {
+        try {
+          const planned = await planFor(speakableLine(text), ctrl.signal)
+          const segments = Array.isArray(planned?.segments) ? planned.segments : []
+          const fromPlan = segments.flatMap((segment) => lineParts(segment?.text, segment?.voice || voice)
+            .map((part) => ({ ...part, emotion: segment?.emotion || part.emotion })))
+          if (fromPlan.length) parts = fromPlan
+        } catch (err) {
+          if (err?.name === 'AbortError') throw err
+        }
+        if (!mine()) return false
+      }
       let next = tts(parts[0], ctrl.signal)
       for (let i = 0; i < parts.length; i++) {
         const response = await next

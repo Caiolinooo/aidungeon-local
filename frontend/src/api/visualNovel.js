@@ -100,8 +100,10 @@ export function commandForKey(key, meta = {}) {
   if (meta.editable) return null
   const tag = String(meta.tag || '').toUpperCase()
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return null
-  if (key === ' ' || key === 'Spacebar') {
-    if (tag === 'BUTTON' || tag === 'A') return null
+  // Espaço e Enter avançam; num botão ou link, acionam o próprio controle.
+  if (key === ' ' || key === 'Spacebar' || key === 'Enter') {
+    if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return null
+    if (meta.shiftKey) return null
     return { type: 'next' }
   }
   if (key === 'ArrowRight') return { type: 'next' }
@@ -357,7 +359,7 @@ function mergeCastIds(beat, castIds, cards) {
     const key = norm(title)
     if (!key || seen.has(key)) continue
     seen.add(key)
-    cast.push({ title, portrait: portraitFromCard(card), speaking: false })
+    cast.push({ title, portrait: portraitFromCard(card), speaking: false, cardId: cardIdOf(card) })
     if (cast.length >= CAST_LIMIT) break
   }
   beat.cast = cast
@@ -533,6 +535,10 @@ function suggestionsBySeq(events) {
   return map
 }
 
+function cardIdOf(card) {
+  return card?.id == null ? '' : String(card.id)
+}
+
 function makeBeat(action, people) {
   const type = String(action?.type || '')
   const text = displayText(type, action?.text)
@@ -543,6 +549,8 @@ function makeBeat(action, people) {
     key: `${seqOf(action)}:${action?.id ?? ''}`,
     seq: seqOf(action),
     actionId: action?.id ?? null,
+    // Resultado do turno gravado na ação do jogador (chips da cena).
+    rules: action?.rules && typeof action.rules === 'object' ? action.rules : null,
     type,
     kind: kindOf(type),
     text,
@@ -583,41 +591,47 @@ function speakerOf(type, actor, people) {
   if (!PLAYER_TYPES.has(type)) return null
   if (actor) {
     const named = findPerson(people, actor)
-    return { name: named?.title || actor, portrait: named?.portrait || null }
+    return { name: named?.title || actor, portrait: named?.portrait || null, cardId: named?.cardId || '' }
   }
   const players = people.filter((card) => String(card.player_username || '').trim())
   if (players.length === 1) {
     const card = players[0]
-    return { name: 'Você', portrait: portraitFromCard(card) }
+    return { name: 'Você', portrait: portraitFromCard(card), cardId: cardIdOf(card) }
   }
-  return { name: 'Você', portrait: null }
+  return { name: 'Você', portrait: null, cardId: '' }
 }
 
 function findPerson(people, name) {
   const wanted = norm(name)
   if (!wanted) return null
   const exact = people.find((card) => norm(card.title) === wanted || norm(card.player_username) === wanted)
-  if (exact) return { title: String(exact.title || exact.player_username || name), portrait: portraitFromCard(exact) }
+  if (exact) {
+    return {
+      title: String(exact.title || exact.player_username || name),
+      portrait: portraitFromCard(exact),
+      cardId: cardIdOf(exact),
+    }
+  }
   return null
 }
 
 function castOf(text, speaker, people) {
   const found = []
   const seen = new Set()
-  const push = (title, portrait, speaking) => {
+  const push = (title, portrait, speaking, cardId) => {
     const key = norm(title)
     if (!key || seen.has(key)) return
     seen.add(key)
-    found.push({ title, portrait: portrait || null, speaking: !!speaking })
+    found.push({ title, portrait: portrait || null, speaking: !!speaking, cardId: cardId || '' })
   }
-  if (speaker?.name) push(speaker.name, speaker.portrait, true)
+  if (speaker?.name) push(speaker.name, speaker.portrait, true, speaker.cardId)
   const ranked = people
     .map((card) => ({ card, title: String(card.title || '').trim() }))
     .filter((item) => item.title.length >= 2 && mentioned(text, item.title))
     .sort((a, b) => b.title.length - a.title.length)
   for (const item of ranked) {
     if (found.length >= CAST_LIMIT) break
-    push(item.title, portraitFromCard(item.card), norm(item.title) === norm(speaker?.name))
+    push(item.title, portraitFromCard(item.card), norm(item.title) === norm(speaker?.name), cardIdOf(item.card))
   }
   return found
 }
@@ -770,6 +784,7 @@ function publishBeat(beat) {
     key: beat.key,
     seq: beat.seq,
     actionId: beat.actionId,
+    rules: beat.rules,
     type: beat.type,
     kind: beat.kind,
     text: beat.text,

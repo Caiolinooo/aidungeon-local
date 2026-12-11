@@ -42,6 +42,7 @@ import {
 import useSimHud from '../hooks/useSimHud.js'
 import WorldMap from '../components/WorldMap.jsx'
 import { travelBlocker, travelRequest } from '../components/worldMapView.js'
+import { novelActBlocker, takeStartView } from '../components/novelPlay.js'
 import { requestTravelIntent, travelTurnPath } from '../api/worldMap.js'
 import ReaderPreferencesModal from '../components/ReaderPreferencesModal.jsx'
 import { useTheme } from '../themeContext.jsx'
@@ -588,6 +589,8 @@ export default function Play() {
       setUiState(st.ui_state ?? {})
       setLive('')
       readyRef.current = true
+      // Mundo com start_view 'cena': a aventura nova abre na cena.
+      if (takeStartView(st, list)) setNovelOpen(true)
     } catch (e) {
       if (requestId !== adventureRequestRef.current) return
       setError(e)
@@ -2481,7 +2484,18 @@ export default function Play() {
       )}
       {novelOpen && (
         <Suspense fallback={null}>
-          <VisualNovelView adventureId={id} embedded onExit={closeNovel} onAct={actFromNovel} />
+          <VisualNovelView adventureId={id} embedded onExit={closeNovel} onAct={actFromNovel}
+            actNote={novelActBlocker({
+              needsCharacter, adventureOver, coopActive: coop.active,
+              turnBlocked: !queuesIntent && turnBlocked, generating,
+            })}
+            onTurn={() => {
+              refreshAdventure({ forceActions: true })
+              refreshPlayer()
+              setSimVersion((value) => value + 1)
+              setDockRefresh((value) => value + 1)
+            }}
+          />
         </Suspense>
       )}
       {mapOpen && (
