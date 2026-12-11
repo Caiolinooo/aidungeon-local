@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import AuthGate from './components/AuthGate.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
+import AskDialogHost from './components/AskDialogHost.jsx'
 import GlobalSearch from './components/GlobalSearch.jsx'
 import OfflineBanner from './components/OfflineBanner.jsx'
 import MaintenanceBanner from './components/MaintenanceBanner.jsx'
@@ -77,6 +78,7 @@ export default function App() {
                 </Routes>
               </BrowserRouter>
               <SceneShareHost />
+              <AskDialogHost />
             </div>
           </div>
         </div>

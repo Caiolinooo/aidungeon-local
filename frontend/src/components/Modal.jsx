@@ -8,7 +8,9 @@ import { useDialog } from '../hooks/useDialog.js'
 // Passe minimized + onMinimizedChange para controlar; senão o estado é interno.
 // No celular o painel é uma folha presa embaixo, de ponta a ponta. `icon` e
 // `subtitle` enriquecem o cabeçalho; `footer` fica fixo abaixo da rolagem, para
-// a ação principal não sumir em formulários longos.
+// a ação principal não sumir em formulários longos. `layer`: "raised" abre por
+// cima da gaveta e das paletas (z-50); "top" fica acima de tudo (perguntas).
+const LAYERS = { base: 'z-40', raised: 'z-[60]', top: 'z-[70]' }
 const chromeBtn = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-secondary transition hover:bg-surface hover:text-primary'
 
 export default function Modal({
@@ -22,7 +24,10 @@ export default function Modal({
   minimizable,
   minimized,
   onMinimizedChange,
+  layer = 'base',
+  bodyClassName = '',
 }) {
+  const z = LAYERS[layer] || LAYERS.base
   const canMinimize = minimizable ?? Boolean(wide)
   const [internalMinimized, setInternalMinimized] = useState(false)
   const controlled = minimized !== undefined
@@ -44,7 +49,7 @@ export default function Modal({
   return (
     <>
       <div
-        className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 backdrop-blur-sm animate-fade-in sm:items-center sm:p-4"
+        className={`fixed inset-0 ${z} flex items-end justify-center bg-black/60 backdrop-blur-sm animate-fade-in sm:items-center sm:p-4`}
         style={isMinimized ? { display: 'none' } : undefined}
         onPointerDown={(e) => {
           if (e.target === e.currentTarget) {
@@ -95,7 +100,7 @@ export default function Modal({
               </button>
             </div>
           </div>
-          <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 ${footer ? '' : 'pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4'}`}>{children}</div>
+          <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 ${footer ? '' : 'pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4'} ${bodyClassName}`}>{children}</div>
           {footer && (
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-subtle px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:pb-3">
               {footer}
@@ -104,7 +109,7 @@ export default function Modal({
         </div>
       </div>
       {isMinimized && (
-        <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-40 flex max-w-[min(20rem,calc(100vw-2rem))] items-center gap-2 rounded-full border border-subtle bg-elevated py-1.5 pl-3 pr-1.5 shadow-2xl">
+        <div className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 ${z} flex max-w-[min(20rem,calc(100vw-2rem))] items-center gap-2 rounded-full border border-subtle bg-elevated py-1.5 pl-3 pr-1.5 shadow-2xl`}>
           <span className="truncate text-sm font-medium text-primary">{title}</span>
           <button
             ref={restoreRef}
