@@ -246,7 +246,7 @@ def test_adventure_snapshot_excludes_runtime_and_keeps_links_and_scripts(client)
     blob = publications.canonical_json(snap)
     assert snap["opening_text"] == "OPENING-HARBOR-TEXT"
     assert snap["story_starts"] == [{
-        "id": "opening", "title": "Opening", "text": "OPENING-HARBOR-TEXT",
+        "id": "opening", "title": "Abertura", "text": "OPENING-HARBOR-TEXT",
     }]
     assert snap["character_rules"] == "No mercy"
     assert snap["image_style"] == "oil"

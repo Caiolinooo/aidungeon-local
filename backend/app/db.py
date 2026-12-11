@@ -190,7 +190,7 @@ _MAX_STORY_STARTS = 30
 _MAX_START_TITLE = 200
 _MAX_START_TEXT = 50000
 _MAX_START_ID = 80
-_DEFAULT_START_TITLE = "Opening"
+_DEFAULT_START_TITLE = "Abertura"
 
 
 def _parse_story_starts(raw: Any) -> list[dict]:

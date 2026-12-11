@@ -18,7 +18,7 @@ export function storyStartsFromScenario(scenario) {
   if (starts.length) return starts
   const opening = String(scenario?.opening_text || '')
   if (!opening.trim()) return []
-  return [{ id: newStoryStartId(), title: 'Opening', text: opening }]
+  return [{ id: newStoryStartId(), title: 'Abertura', text: opening }]
 }
 
 export function openingFromStarts(starts) {
@@ -31,14 +31,14 @@ export function applyOpeningText(starts, opening) {
   const text = String(opening ?? '')
   if (!text.trim()) return next
   if (next.length) next[0] = { ...next[0], text }
-  else next.push({ id: newStoryStartId(), title: 'Opening', text })
+  else next.push({ id: newStoryStartId(), title: 'Abertura', text })
   return next
 }
 
 export function replaceWithOpening(opening) {
   const text = String(opening ?? '')
   if (!text.trim()) return []
-  return [{ id: newStoryStartId(), title: 'Opening', text }]
+  return [{ id: newStoryStartId(), title: 'Abertura', text }]
 }
 
 export function storyStartsPayload(starts) {

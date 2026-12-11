@@ -42,7 +42,7 @@ def test_legacy_opening_migrates_to_default_start(client, tmp_db):
     conn.close()
     assert row[0] == "The tide is out."
     stored = json.loads(row[1])
-    assert stored[0]["title"] == "Opening"
+    assert stored[0]["title"] == "Abertura"
     assert stored[0]["text"] == "The tide is out."
 
     got = client.get(f"/api/scenarios/{scenario_id}")

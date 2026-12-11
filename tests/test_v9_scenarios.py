@@ -39,7 +39,7 @@ def test_patch_scenario_preserves_other_fields(client):
     assert body["plot_essentials"] == "You are a dock thief."
     assert body["authors_note"] == "Rain."
     assert body["opening_text"] == "The tide is out."
-    assert body["story_starts"][0]["title"] == "Opening"
+    assert body["story_starts"][0]["title"] == "Abertura"
     assert body["story_starts"][0]["text"] == "The tide is out."
     assert body["image_style"] == "ink sketch"
     assert body["tags"] == ["sea"]

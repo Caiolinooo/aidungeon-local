@@ -571,7 +571,7 @@ def _snapshot_scenario(source: dict) -> dict:
     starts = _starts(source.get("story_starts"))
     opening = starts[0]["text"] if starts else _text(source.get("opening_text")).strip()
     if not starts and opening:
-        starts = [{"id": "opening", "title": "Opening", "text": opening}]
+        starts = [{"id": "opening", "title": "Abertura", "text": opening}]
     packed = _pack(
         title=_text(source.get("title")).strip(),
         description=_text(source.get("description")),
@@ -598,7 +598,7 @@ def _snapshot_scenario(source: dict) -> dict:
 def _snapshot_adventure(conn, source: dict) -> dict:
     adventure_id = source["id"]
     opening = _opening_text(conn, adventure_id)
-    starts = [{"id": "opening", "title": "Opening", "text": opening}] if opening else []
+    starts = [{"id": "opening", "title": "Abertura", "text": opening}] if opening else []
     cards, id_to_key = _adventure_cards(conn, adventure_id)
     return _pack(
         title=_text(source.get("title")).strip(),
