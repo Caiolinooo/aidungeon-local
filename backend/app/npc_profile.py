@@ -482,11 +482,12 @@ def apply(conn, adventure_id: str, card: dict, data: dict, digest: str) -> dict:
 
 # ------------------------------------------------------------------- job
 def _ask(llm_cfg: dict, batch: list[tuple], titles: list[str], world_text: str,
-         transport: Any) -> dict[str, dict]:
+         transport: Any, task: str = "") -> dict[str, dict]:
     """{nome dobrado: item} da IA; {} quando ela falha (erro, JSON ruim ou vazio)."""
     extras = {card["id"]: {"items": items, "effects": effects, "powers": powers}
               for card, _, (items, effects, powers) in batch}
     messages = build_prompt([card for card, _, _ in batch], titles, world_text, extras=extras)
+    messages[0]["content"] += task
     try:
         content = llm_client.chat_completion(
             llm_cfg, messages, role="life", temperature=0.3, max_tokens=1600,
@@ -516,7 +517,9 @@ def run(adventure_id: str, transport=None) -> dict:
         llm_cfg = settings_store.effective_llm_settings(conn)
     batch = pending[:BATCH]
     titles = [c.get("title") or "" for c in cards if c.get("type") == "location"]
-    replies = _ask(llm_cfg, batch, titles, _world_text(adventure), transport)
+    from app.sim import world
+    replies = _ask(llm_cfg, batch, titles, _world_text(adventure), transport,
+                   world.task_instructions(adventure, "new_npc", block=True))
     profiled = fallback = 0
     with db.session() as conn:
         for card, digest, inputs in batch:

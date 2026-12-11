@@ -78,7 +78,7 @@ def decorate(conn: sqlite3.Connection, adventure_id: str, items: list[dict]) -> 
 
 
 def classify(llm_cfg: dict, items: list[dict], *, premise: str = "", level: int = 1,
-             transport: Any = None) -> dict[str, str]:
+             transport: Any = None, instructions: str = "") -> dict[str, str]:
     """{nome: nível} para os itens dados. Falha de LLM devolve {} (tenta depois)."""
     from app import llm_client, npc_assets
     if not items:
@@ -91,7 +91,7 @@ def classify(llm_cfg: dict, items: list[dict], *, premise: str = "", level: int 
     }, ensure_ascii=False)
     try:
         reply = llm_client.chat_completion(
-            llm_cfg, [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": user}],
+            llm_cfg, [{"role": "system", "content": _SYSTEM + instructions}, {"role": "user", "content": user}],
             role="sim_intent", temperature=0.1, max_tokens=60 + 28 * len(items),
             timeout_s=45, transport=transport)
         data = npc_assets._extract_json(reply)
@@ -149,6 +149,7 @@ def save_tiers(conn: sqlite3.Connection, adventure_id: str, graded: dict[str, st
 def queue_art(conn: sqlite3.Connection, adventure: dict, items: list[dict]) -> int:
     """Enfileira os ícones que faltam, poucos por vez. Devolve quantos faltam."""
     from app import jobs
+    from app.sim import world
     adventure_id = adventure["id"]
     meta = _rows(conn, adventure_id)
     active = _active_art_jobs(conn, adventure_id)
@@ -166,7 +167,8 @@ def queue_art(conn: sqlite3.Connection, adventure: dict, items: list[dict]) -> i
         jobs.enqueue(
             conn, "item_image", adventure_id, key,
             {"name": item["name"],
-             "prompt": art_prompt(item, adventure.get("image_style") or "")},
+             "prompt": art_prompt(item, ". ".join(part for part in (
+                 adventure.get("image_style") or "", world.task_instructions(adventure, "image.item")) if part))},
             priority=jobs.PRIORITY_BULK_PORTRAIT, supersede_key=f"item:{adventure_id}:{key}")
     return pending
 

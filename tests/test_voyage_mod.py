@@ -71,9 +71,9 @@ def test_adapt_turns_voyage_sections_into_a_local_package():
     package, skipped = voyage_mod.adapt(SECTIONS)
     clean = mods.normalize_package(package)
 
-    # Estilo primeiro, depois o prompt da história, depois os mais distantes.
-    assert clean["append"]["ai_instructions"] == (
-        "Estilo do narrador:\nSeco e direto.\n\nNunca repita a fala do jogador.\n\nMortos-vivos não falam.")
+    # O estilo segue nas instruções gerais; cada tarefa vai só para o prompt dela.
+    assert clean["append"]["ai_instructions"] == "Estilo do narrador:\nSeco e direto."
+    assert clean["ai_tasks"] == {"story": "Nunca repita a fala do jogador.", "new_npc": "Mortos-vivos não falam."}
     assert clean["append"]["plot_essentials"] == "O clima muda de hora em hora."
     assert clean["replacements"] == {"Elara": ["Thea", "Cora"]}
     assert [(c["title"], c["type"]) for c in clean["cards"]] == [("Recognized", "other"), ("Makarov", "item")]
@@ -99,11 +99,19 @@ def test_adapt_turns_voyage_sections_into_a_local_package():
 
 
 def test_long_instructions_stop_at_the_budget():
-    files = [_file(f"ai-instructions/generateStory/{n}.json", "x" * 3000) for n in range(4)]
+    # Tarefa sem equivalente local continua nas instruções gerais, até o orçamento.
+    files = [_file(f"ai-instructions/generateLearnedAbilities/{n}.json", "x" * 3000) for n in range(4)]
     package, skipped = voyage_mod.adapt([{"field": "aiInstructions", "label": "AI", "files": files}])
     assert len(package["append"]["ai_instructions"]) == 6002
     assert skipped == {"instruções além do limite": 2}
     mods.normalize_package(package)
+    # Tarefa com equivalente tem o limite dela.
+    files = [_file(f"ai-instructions/generateStory/{n}.json", "x" * 1400) for n in range(3)]
+    package, skipped = voyage_mod.adapt([{"field": "aiInstructions", "label": "AI", "files": files}])
+    assert package["append"]["ai_instructions"] == "" and len(package["ai_tasks"]["story"]) == 2801
+    assert skipped == {"instruções além do limite": 1}
+    assert mods.normalize_package(package)["ai_tasks"] == package["ai_tasks"]
+    assert not voyage_mod.is_empty(package)
     empty, _ = voyage_mod.adapt([{"field": "quests", "label": "Quests", "files": [_file("q.json", {"name": "x"})]}])
     assert voyage_mod.is_empty(empty)
 

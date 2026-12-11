@@ -1432,6 +1432,9 @@ def _execute_portrait(job: dict, transport: Any) -> dict:
     # O estilo da aventura ("golden hour ou noite") troca a luz da foto
     # de referência. O retrato com foto fica no estúdio neutro do prompt.
     scene_style = "" if reference_identity else (adv.get("image_style") or "")
+    if not reference_identity:
+        from app.sim import world as sim_world
+        scene_style = ". ".join(p for p in (scene_style, sim_world.task_instructions(adv, "image.npc")) if p)
     if reference_identity:
         # A ficha de roupa ("roupa de surf") descrevia outra vida e o Flux
         # trocava a pessoa. Só a roupa que a história mudou entra; o resto é a foto.

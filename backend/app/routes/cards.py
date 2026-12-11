@@ -15,6 +15,7 @@ from app.deps import get_http_transport
 from app.errors import GameError
 from app.schemas import CardBulkAction, CardEnrichRequest, CardRegenerateRequest, StoryCardUpsert
 from app import edit_log
+from app.sim import world as sim_world
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -270,6 +271,7 @@ def talk_to_npc(adventure_id: str, card_id: str, body: NpcMessage,
                  "fala no idioma do interlocutor. Respeite o que sabe, lembra e deseja. Pode fazer promessas. "
                  "Não avance o tempo, não resolva ações e não fale pelo jogador. Contexto da ficção:\n"
                  + json.dumps(context, ensure_ascii=False)}]
+    messages[0]["content"] += sim_world.task_instructions(adv, "dialogue", block=True)
     for row in reversed(history):
         question, separator, answer = row["text"].partition(f"\n{card['title']}: ")
         if separator:

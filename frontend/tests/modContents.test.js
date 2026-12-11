@@ -47,3 +47,9 @@ test('mover na ordem respeita as pontas', () => {
   assert.equal(movedOrder(same, 0, -1), same)
   assert.equal(movedOrder(same, 1, 1), same)
 })
+
+test('instruções por tarefa da IA aparecem no chip e na prévia', () => {
+  assert.deepEqual(contentChips({ ai_tasks: 2 }), ['2 instruções por tarefa da IA'])
+  const sections = previewSections({ adds: { ai_tasks: ['story', 'image.npc', 'nova'] } })
+  assert.deepEqual(sections[0].lines, ['Orienta a IA em: narração, imagem de NPC, nova'])
+})

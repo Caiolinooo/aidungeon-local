@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app import db, llm_client, npc_assets, npc_bonds, npc_life, world_facts
+from app.sim import world as sim_world
 
 log = logging.getLogger("aidungeon.action_check")
 
@@ -85,6 +86,7 @@ def collect_state(conn, adventure: dict, actions: list[dict], cards: list[dict],
         "recent_actions": _recent_actions(actions),
         "memories": [row.get("text") or "" for row in memories if (row.get("text") or "").strip()],
         "character_rules": adventure.get("character_rules") or "",
+        "task_instructions": sim_world.task_instructions(adventure, "action_info", block=True),
     }
 
 
@@ -286,6 +288,7 @@ def _bound_present(npcs: Any) -> Any:
 def _prompt_world(state: dict) -> dict:
     """Copia o mundo do prompt. Não altera o estado que o turno ainda lê."""
     world = dict(state)
+    world.pop("task_instructions", None)
     player = world.get("player")
     if isinstance(player, dict):
         world["player"] = _bound_player(player)
@@ -328,7 +331,7 @@ def _messages(action_text: str, action_type: str, state: dict) -> list[dict]:
         "world": _prompt_world(state),
     }
     return [
-        {"role": "system", "content": _SYSTEM},
+        {"role": "system", "content": _SYSTEM + str(state.get("task_instructions") or "")},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
 

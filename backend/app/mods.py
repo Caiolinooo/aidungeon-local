@@ -250,9 +250,16 @@ def normalize_package(raw: Any) -> dict:
         package["patch"] = patches
     if removals:
         package["remove"] = removals
+    if raw.get("ai_tasks"):
+        from app.sim import ai_tasks
+        tasks, task_errors = ai_tasks.clean(raw["ai_tasks"])
+        if task_errors:
+            raise ValueError(task_errors[0])
+        if tasks:
+            package["ai_tasks"] = tasks
     if (not cards and not links and not any(append.values())
             and not any(s.strip() for s in scripts.values()) and not triggers and not replacements
-            and not patches and not removals):
+            and not patches and not removals and "ai_tasks" not in package):
         raise ValueError("package is empty")
     encoded = canonical_json(package)
     if len(encoded) > _MAX_PACKAGE_CHARS:
@@ -425,6 +432,9 @@ def contents(package: dict | None) -> dict:
         out["patches"] = len(package["patch"])
     if package.get("remove"):
         out["removals"] = len(package["remove"])
+    if package.get("ai_tasks"):
+        from app.sim import ai_tasks
+        out["ai_tasks"] = len(ai_tasks.flat(package["ai_tasks"]))
     return out
 
 
@@ -1203,7 +1213,7 @@ def enabled_hook_scripts(conn: sqlite3.Connection, adventure_id: str, hook: str)
 # --- patch / remove: o que o mod altera no que já existe --------------------
 
 def _has_ops(package: dict) -> bool:
-    return bool(package.get("patch") or package.get("remove")
+    return bool(package.get("patch") or package.get("remove") or package.get("ai_tasks")
                 or any(isinstance(card, dict) and card.get("replace") for card in package.get("cards") or []))
 
 
@@ -1346,6 +1356,16 @@ def _run_ops(package: dict, work: dict, version_id: str | None = None) -> list[d
                     steps.append({**base, "kind": "card", "id": card["id"], "label": card["title"],
                                   "card": dict(card)})
                     cards.remove(card)
+    # Instruções por tarefa da IA: o texto do mod entra depois do que o mundo já diz.
+    from app.sim import ai_tasks
+    for task, text in ai_tasks.flat(package.get("ai_tasks")).items():
+        tasks = work.setdefault("ai_tasks", {})
+        before = ai_tasks.get(tasks, task)
+        if text in before:
+            continue
+        ai_tasks.put(tasks, task, f"{before} {text}" if before else text)
+        steps.append({"op": "patch", "kind": "ai_task", "task": task, "label": ai_tasks.HELP[task][0],
+                      "before": before, "after": ai_tasks.get(tasks, task)})
     return steps
 
 
@@ -1484,13 +1504,19 @@ def _apply_ops(conn: sqlite3.Connection, adventure_id: str, version_id: str, pac
                sim: dict) -> list[dict]:
     """Aplica os passos do pacote na aventura e grava o valor de antes de cada um."""
     world = sim.get("world") if isinstance(sim.get("world"), dict) else {}
-    work = {"cards": _adventure_cards(conn, adventure_id), "world": dict(world)}
+    work = {"cards": _adventure_cards(conn, adventure_id), "world": dict(world),
+            "ai_tasks": json.loads(json.dumps(world.get("ai_tasks"))) if isinstance(world.get("ai_tasks"), dict) else {}}
     steps = _run_ops(package, work, version_id)
     touched_world = False
     for step in steps:
         if step.get("missing") or step.get("invalid"):
             continue
-        if step["kind"] == "card" and step["op"] == "patch":
+        if step["kind"] == "ai_task":
+            touched_world = True
+            work["world"]["ai_tasks"] = work["ai_tasks"]
+            _record_override(conn, adventure_id, version_id, "ai_task", step["task"],
+                             {"text": step["before"]}, {"text": step["after"]})
+        elif step["kind"] == "card" and step["op"] == "patch":
             _write_card_fields(conn, step["id"], step["after"])
             _record_override(conn, adventure_id, version_id, "card", step["id"], step["before"], step["after"])
         elif step["kind"] == "card":
@@ -1538,6 +1564,15 @@ def _revert_overrides(conn: sqlite3.Connection, adventure_id: str, sim: dict) ->
             _write_card_fields(conn, row["target_id"], restore)
         elif kind == "card_removed":
             _restore_card(conn, adventure_id, before)
+        elif kind == "ai_task" and world is not None:
+            from app.sim import ai_tasks
+            tasks = json.loads(json.dumps(world.get("ai_tasks"))) if isinstance(world.get("ai_tasks"), dict) else {}
+            if isinstance(after, dict) and ai_tasks.get(tasks, row["target_id"]) == after.get("text"):
+                ai_tasks.put(tasks, row["target_id"], (before or {}).get("text") or "")
+                if tasks:
+                    world["ai_tasks"] = tasks
+                else:
+                    world.pop("ai_tasks", None)
         elif kind in ("world", "world_removed") and world is not None:
             section, _, name = row["target_id"].partition(":")
             rows_now = world.get(section)
@@ -1785,6 +1820,7 @@ def _adventure_state(conn: sqlite3.Connection, adventure_id: str) -> dict:
         "world": {section: list(world.get(section) or []) for section in world_sections()
                   if isinstance(world.get(section), list)},
         "triggers": [row.get("id") for row in quests.triggers_of(sim) if isinstance(row, dict)],
+        "ai_tasks": _flat_tasks(world.get("ai_tasks")),
         "appends": enabled_appends(conn, adventure_id),
         "replacements": {term: options for package in _enabled_packages(conn, adventure_id)
                          for term, options in (package.get("replacements") or {}).items()},
@@ -1801,7 +1837,8 @@ def _scenario_state(conn: sqlite3.Connection, scenario: dict, rows: list[dict],
     cards = [_card_model(f"cenario:{index}", card)
              for index, card in enumerate(scenario.get("story_cards") or []) if isinstance(card, dict)]
     work = {"cards": cards, "world": {section: list(config[section]) for section in world_sections()
-                                      if isinstance(config.get(section), list)}}
+                                      if isinstance(config.get(section), list)},
+            "ai_tasks": json.loads(json.dumps(config.get("ai_tasks"))) if isinstance(config.get("ai_tasks"), dict) else {}}
     triggers = [row.get("id") or f"mundo:{index}" for index, row in enumerate(config.get("triggers") or [])
                 if isinstance(row, dict)]
     appends: dict[str, list[str]] = {field: [] for field in APPEND_FIELDS}
@@ -1839,10 +1876,15 @@ def _scenario_state(conn: sqlite3.Connection, scenario: dict, rows: list[dict],
                 scripts[hook] += 1
     return {
         "cards": {card["id"]: card for card in work["cards"]}, "links": links, "current_card_id": None,
-        "world": work["world"], "triggers": triggers,
+        "world": work["world"], "triggers": triggers, "ai_tasks": _flat_tasks(work["ai_tasks"]),
         "appends": {field: "\n\n".join(parts) for field, parts in appends.items()},
         "replacements": replacements, "scripts": scripts, "mods": len(rows),
     }
+
+
+def _flat_tasks(tasks: Any) -> dict[str, str]:
+    from app.sim import ai_tasks
+    return ai_tasks.flat(tasks)
 
 
 def _short(value: Any, limit: int = 160) -> Any:
@@ -1863,6 +1905,8 @@ def _diff_report(before: dict, after: dict, steps: list[dict], *, max_mods: int 
         "instructions": [field for field in APPEND_FIELDS
                          if after["appends"].get(field) != before["appends"].get(field)],
         "scripts": [hook for hook, count in after["scripts"].items() if count != before["scripts"].get(hook, 0)],
+        "ai_tasks": [task for task, text in (after.get("ai_tasks") or {}).items()
+                     if (before.get("ai_tasks") or {}).get(task) != text],
     }
     changes: list[dict] = []
     removes: list[dict] = []

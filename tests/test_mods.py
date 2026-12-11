@@ -1088,3 +1088,44 @@ def test_replace_card_patches_the_existing_one_or_adds_it(client, mods_schema):
     with db.session() as conn:
         cards = {card["title"]: card for card in db.list_cards(conn, adv["id"])}
     assert cards["Ferreiro"]["entry"] == "Forja espadas." and "Alquimista" not in cards
+
+
+def test_mod_task_instructions_enter_the_world_and_leave_exactly(client, mods_schema):
+    from app.sim import state as sim_state, world
+    adv = _world_save()
+    with db.session() as conn:
+        sim = sim_state.load(db.get_adventure(conn, adv["id"]))
+        world.install(sim, {"ai_tasks": {"story": "Frases curtas.", "image": {"npc": "aquarela"}}})
+        db.set_sim_state(conn, adv["id"], sim)
+    before = _rows(adv["id"])["world"]
+    first = _publish(client, "A", package={"ai_tasks": {"story": "Nunca fale pelo jogador.",
+                                                         "dialogue": "NPCs tratam o jogador por você."}})
+    second = _publish(client, "B", package={"ai_tasks": {"story": "Termine a cena numa pergunta.",
+                                                          "image": {"npc": "fundo liso"}}})
+    from app import mods
+    assert mods.contents(mods.normalize_package({"ai_tasks": {"story": "a", "dialogue": "b"}}))["ai_tasks"] == 2
+    bad = client.post("/api/mods", json={"title": "X", "description": "", "visibility": "public",
+                                         "package": {"ai_tasks": {"poesia": "x"}}})
+    assert bad.status_code == 400
+
+    preview = client.post(f"/api/adventures/{adv['id']}/mods/preview",
+                          json={"mod_version_id": first["version"]["id"]}).json()
+    assert preview["adds"]["ai_tasks"] == ["story", "dialogue"] and preview["empty"] is False
+    assert _rows(adv["id"])["world"] == before
+
+    for made in (first, second):
+        _apply(client, adv["id"], made["version"]["id"])
+
+    def task(name: str) -> str:
+        with db.session() as conn:
+            return world.task_instructions(db.get_adventure(conn, adv["id"]), name)
+
+    # O texto do mundo primeiro, depois o de cada mod na ordem em que estão ligados.
+    assert task("story") == "Frases curtas. Nunca fale pelo jogador. Termine a cena numa pergunta."
+    assert task("dialogue") == "NPCs tratam o jogador por você."
+    assert task("image.npc") == "aquarela fundo liso"
+
+    assert client.post(f"/api/adventures/{adv['id']}/mods/{first['version']['id']}/disable").status_code == 200
+    assert task("story") == "Frases curtas. Termine a cena numa pergunta." and task("dialogue") == ""
+    assert client.delete(f"/api/adventures/{adv['id']}/mods/{second['version']['id']}").status_code == 200
+    assert _rows(adv["id"])["world"] == before

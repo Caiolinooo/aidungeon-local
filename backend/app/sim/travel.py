@@ -207,8 +207,10 @@ def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict, *, us
             title = dest.get("title") or "o destino"
             if rows:
                 row = _pick(rows, rng)
+                from app.sim import ai_tasks
+                hint = ai_tasks.instructions(sim, "encounter")
                 story.queue(sim, f"[Encontro na viagem até {title}] {row['name']}. {row['description']} "
-                                 "Apresente o encontro e pare, sem resolvê-lo.")
+                                 "Apresente o encontro e pare, sem resolvê-lo." + (f" {hint}" if hint else ""))
                 info["encounter"] = {"name": row["name"], "hostile": row["hostile"]}
                 if row["hostile"] and pack:
                     cards = db.list_cards(conn, adventure_id)

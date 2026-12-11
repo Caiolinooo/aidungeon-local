@@ -26,6 +26,7 @@ import re
 from typing import Any
 
 from app import db, llm_client, npc_assets
+from app.sim import world as sim_world
 
 log = logging.getLogger("aidungeon.world_map")
 
@@ -781,7 +782,7 @@ def generate_location(conn, adventure_id: str, *, name: str,
             "visual landmarks and story hooks. Preserve the reference's identity. "
             "Respect the world type and geographic hierarchy; do not invent a place "
             "that contradicts the established world or region."
-        ),
+        ) + sim_world.task_instructions(adventure, "location", block=True),
         web_search=False, language="pt", transport=transport,
     )
     card_data = result.get("card") or {}
@@ -816,6 +817,7 @@ def generate_location_prompt(conn, adventure_id: str, card: dict,
         card.get("title") or "",
         (card.get("entry") or "")[:700],
         adventure.get("image_style") or "",
+        sim_world.task_instructions(adventure, "image.location"),
         effects,
         "detailed environment, no people, no text, no watermark",
     ]

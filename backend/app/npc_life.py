@@ -176,8 +176,9 @@ def mind_prompt(cards: list[dict], memories: list[dict], *, reason: str,
                 lines.append(f"- ({row.get('kind') or 'event'}) {row.get('text') or ''}")
         blocks.append("\n".join(lines))
     user = f"Reason: {reason}\n\n" + "\n\n".join(blocks)
+    from app.sim import world
     return [
-        {"role": "system", "content": _MIND_SYSTEM},
+        {"role": "system", "content": _MIND_SYSTEM + world.task_instructions(adventure, "npc_updates", block=True)},
         {"role": "user", "content": user},
     ]
 
@@ -443,6 +444,8 @@ def _tick_one(adventure_id: str, card: dict, llm_cfg: dict, *, day: int,
     with db.session() as conn:
         count = _memory_count(conn, adventure_id, card["id"])
         memories = recent_for_cards(conn, adventure_id, [card["id"]])
+        from app.sim import world
+        task = world.task_instructions(db.get_adventure(conn, adventure_id), "npc_intents", block=True)
     ask_reflection = count >= reflection_after
     user = (
         npc_assets.card_canon_text(card)
@@ -457,7 +460,7 @@ def _tick_one(adventure_id: str, card: dict, llm_cfg: dict, *, day: int,
         )
     content = llm_client.chat_completion(
         llm_cfg,
-        [{"role": "system", "content": _TICK_SYSTEM},
+        [{"role": "system", "content": _TICK_SYSTEM + task},
          {"role": "user", "content": user}],
         role="chronicle", temperature=0.6, max_tokens=500, transport=transport,
     )

@@ -710,7 +710,7 @@ def post_enrich_items(adventure_id: str, info: auth.AuthInfo = Depends(auth.requ
     graded = item_meta.classify(
         llm_cfg, missing[:item_meta.TIER_BATCH], premise=adventure.get("plot_essentials") or "",
         level=int((actor or {}).get("level") or 1) if isinstance(actor, dict) else 1,
-        transport=transport) if missing else {}
+        transport=transport, instructions=world.task_instructions(adventure, "item", block=True)) if missing else {}
     with db.session() as conn:
         adventure, items, _ = inventory(conn)
         item_meta.save_tiers(conn, adventure_id, graded)

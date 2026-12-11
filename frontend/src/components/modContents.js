@@ -9,6 +9,7 @@ export function contentChips(contents) {
     c.cards ? plural(c.cards, 'card', 'cards') : '',
     c.patches ? plural(c.patches, 'alteração', 'alterações') : '',
     c.removals ? plural(c.removals, 'remoção', 'remoções') : '',
+    c.ai_tasks ? plural(c.ai_tasks, 'instrução por tarefa da IA', 'instruções por tarefa da IA') : '',
     c.scripts ? 'scripts' : '',
   ].filter(Boolean)
 }
@@ -17,6 +18,15 @@ const FIELD_NAMES = {
   title: 'título', type: 'tipo', triggers: 'gatilhos', entry: 'texto', pinned: 'fixado',
   ai_instructions: 'instruções à IA', plot_essentials: 'essencial da trama', authors_note: 'nota do autor',
   input_modifier: 'script de entrada', context_modifier: 'script de contexto', output_modifier: 'script de saída',
+}
+
+/** Nome de cada tarefa da IA que um mundo ou mod pode orientar. */
+export const TASK_NAMES = {
+  story: 'narração', action_info: 'julgar a ação', npc_intents: 'intenções dos NPCs',
+  npc_updates: 'mudanças nos NPCs', new_npc: 'NPC novo', dialogue: 'conversa com NPC', summary: 'resumo',
+  location: 'local novo', encounter: 'encontros', item: 'itens',
+  'image.npc': 'imagem de NPC', 'image.location': 'imagem de local', 'image.area': 'imagem de área',
+  'image.region': 'imagem de região', 'image.item': 'imagem de item',
 }
 
 function shown(value) {
@@ -44,6 +54,7 @@ export function previewSections(preview) {
     (adds.replacements || []).length ? `Troca de nomes: ${adds.replacements.slice(0, 8).join(', ')}${adds.replacements.length > 8 ? '…' : ''}` : '',
     ...(adds.instructions || []).map((field) => `Muda ${FIELD_NAMES[field] || field}`),
     ...(adds.scripts || []).map((hook) => `Muda ${FIELD_NAMES[hook] || hook}`),
+    (adds.ai_tasks || []).length ? `Orienta a IA em: ${adds.ai_tasks.map((task) => TASK_NAMES[task] || task).join(', ')}` : '',
   ].filter(Boolean)
   const changed = (preview.changes || []).flatMap((row) => (row.fields || []).map((field) =>
     `${row.label} · ${FIELD_NAMES[field.field] || field.field}: ${shown(field.before)} → ${shown(field.after)}`))
