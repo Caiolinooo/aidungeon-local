@@ -15,6 +15,7 @@
 //     - onended: callback opcional quando a reprodução termina
 //     - interrupt: true (default) corta a fala anterior; false segue
 //       depois que o pedaço anterior já acabou
+//     - speed: velocidade própria da voz (voz do mundo), vezes a de quem ouve
 //   stop: () => undefined  (para o player e a fila)
 
 let speaker = null
@@ -41,9 +42,10 @@ export function speakNarration({
   onended,
   onFirstSample,
   interrupt = true,
+  speed = 1,
 } = {}) {
   if (!speaker) return null
-  return speaker.speak({ response, signal, text, onended, onFirstSample, interrupt })
+  return speaker.speak({ response, signal, text, onended, onFirstSample, interrupt, speed })
 }
 
 // Para a fala em andamento no avatar. Retorna true se havia speaker

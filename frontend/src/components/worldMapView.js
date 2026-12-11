@@ -294,3 +294,18 @@ export function travelBlocker({ needsCharacter, adventureOver, coopActive, turnB
   if (generating) return 'Espere a narração terminar para viajar.'
   return ''
 }
+
+// ---- Ilustração do lugar escolhida pelo dono (arquivo ou galeria) ----
+export const ART_MAX_BYTES = 8 * 1024 * 1024
+const ART_TYPES = ['image/png', 'image/jpeg', 'image/webp']
+
+// Por que este arquivo não serve de ilustração (texto para o dono), ou '' se serve.
+export function artFileProblem(file) {
+  if (!file) return 'Escolha um arquivo de imagem.'
+  const type = String(file.type || '').toLowerCase()
+  const named = /\.(png|jpe?g|webp)$/i.test(String(file.name || ''))
+  if (type ? !ART_TYPES.includes(type) : !named) return 'Envie uma imagem PNG, JPEG ou WebP.'
+  if (!(file.size > 0)) return 'O arquivo está vazio.'
+  if (file.size > ART_MAX_BYTES) return 'A imagem passa de 8 MB.'
+  return ''
+}

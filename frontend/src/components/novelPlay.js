@@ -72,7 +72,8 @@ export function beatSpeech(beat, cards) {
   if (PLAYER_TYPES.has(beat?.type)) {
     const speaker = (beat.cast || []).find((person) => person?.speaking)
     const card = speaker ? cardFor(speaker, cards) : null
-    return { text, voice: String(card?.voice || '') || null, plan: false }
+    // voice_speed: velocidade da voz do mundo desta ficha (vem com a lista de fichas).
+    return { text, voice: String(card?.voice || '') || null, plan: false, speed: Number(card?.voice_speed) || 1 }
   }
   return { text, voice: null, plan: true }
 }

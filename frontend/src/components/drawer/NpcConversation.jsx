@@ -115,7 +115,7 @@ export default function NpcConversation({ adventureId, card, embedded = false })
               type="button"
               onClick={() => (speaking?.key === i
                 ? voiceRef.current?.stop()
-                : voiceRef.current?.speak(block.text, { voice: card.voice || null, key: i }))}
+                : voiceRef.current?.speak(block.text, { voice: card.voice || null, speed: card.voice_speed, key: i }))}
               aria-label={speaking?.key === i ? `Parar a voz de ${card.title}` : `Ouvir ${card.title}`}
               className="mt-1 inline-flex min-h-8 items-center rounded px-1.5 text-[11px] text-muted hover:bg-elevated hover:text-primary"
             >

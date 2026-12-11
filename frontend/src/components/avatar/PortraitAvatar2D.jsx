@@ -155,7 +155,7 @@ const PortraitAvatar2D = forwardRef(function PortraitAvatar2D(
     },
   }))
 
-  async function playback({ response, signal, onended, onFirstSample }, epoch) {
+  async function playback({ response, signal, onended, onFirstSample, speed = 1 }, epoch) {
     if (cancelledRef.current !== epoch || signal?.aborted) {
       await discard(response)
       throw abortError()
@@ -176,6 +176,7 @@ const PortraitAvatar2D = forwardRef(function PortraitAvatar2D(
     let noted = false
 
     const player = createPcmPlayer({
+      speed,
       onEnded: () => {
         const natural = !halted && mine() && !signal?.aborted
         if (playerRef.current === player) playerRef.current = null

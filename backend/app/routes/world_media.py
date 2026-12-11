@@ -5,6 +5,8 @@
 - DELETE /scenarios/{sid}/media/jobs/{jid}   cancelar
 - GET    /media/images/{id}                  arquivo (com Bearer)
 - DELETE /media/images/{id}                  dono ou admin
+- POST   /adventures/{aid}/map/locations/{cid}/illustration
+                                             ilustração do lugar: arquivo ou galeria (dono)
 - POST   /media/covers                       capa a partir da galeria
 - GET    /media/covers/{id}                  arquivo da capa, sem Bearer (<img>)
 
@@ -114,6 +116,43 @@ def delete_media_image(image_id: str,
         if not access.can_manage(info.user, image["owner"]):
             raise GameError(403, "forbidden", "only the owner or admin can delete this image")
         media_store.delete_media_image(conn, image_id)
+
+
+@router.post("/adventures/{adventure_id}/map/locations/{card_id}/illustration")
+def post_location_illustration(adventure_id: str, card_id: str,
+                               mode: str = Form(default="upload"),
+                               image_id: str = Form(default="", max_length=64),
+                               file: UploadFile | None = File(default=None),
+                               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """O dono escolhe a ilustração de um lugar do mapa: um arquivo enviado ou
+    uma imagem da própria galeria. A ilustração anterior continua na galeria."""
+    from app import events, world_map
+    if mode not in ("upload", "image_id"):
+        raise GameError.bad_request("validation_error", "mode must be upload or image_id")
+    content = file.file.read(media_store.MAX_UPLOAD_BYTES + 1) if mode == "upload" and file else b""
+    with db.session() as conn:
+        adventure = db.get_adventure(conn, adventure_id)
+        if not adventure or not db.can_access_adventure(conn, adventure, info.user):
+            raise GameError.not_found(f"adventure {adventure_id} not found")
+        if not db.is_adventure_owner(adventure, info.user):
+            raise GameError(403, "forbidden", "Só o dono da aventura escolhe a ilustração do lugar.")
+        card = db.get_card(conn, adventure_id, card_id)
+        if not card or (card.get("type") or "") != "location":
+            raise GameError.not_found("location not found")
+        if mode == "upload":
+            png, width, height = media_store.png_from_upload(content)
+            image = media_store.save_adventure_image(
+                conn, adventure_id, png, kind="location", ref_id=card_id,
+                width=width, height=height, uploaded_by=info.user)
+        else:
+            if not image_id.strip():
+                raise GameError.bad_request("validation_error", "image_id is required")
+            image = media_store.copy_into_adventure(
+                conn, info.user, image_id.strip(), adventure_id, kind="location", ref_id=card_id)
+        world_map.attach_location_image(conn, adventure_id, card_id, image["id"],
+                                        state_key=f"{'upload' if mode == 'upload' else 'gallery'}:{image['id']}")
+    events.publish(adventure_id, "card_changed", {"card_id": card_id, "action": "updated"})
+    return {"status": "ready", "card_id": card_id, "image": db.image_ref(image)}
 
 
 class CoverRequest(BaseModel):

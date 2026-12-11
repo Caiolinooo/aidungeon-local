@@ -48,3 +48,8 @@ export function putMusicSettings(endpoint) {
 export function getWorldVoices(scope, id, { signal } = {}) {
   return request(`/${scope === 'scenario' ? 'scenarios' : 'adventures'}/${id}/world-voices`, { signal })
 }
+
+// Grava o elenco inteiro de vozes do mundo (editor de cenário).
+export function putWorldVoices(scenarioId, voices) {
+  return request(`/scenarios/${scenarioId}/world-voices`, { method: 'PUT', body: { voices } })
+}

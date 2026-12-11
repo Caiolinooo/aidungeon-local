@@ -2,7 +2,7 @@
 // O retrato do dock e o botão de narração usam este player, um de cada vez:
 // se o dock está registrado, o botão entrega o Response só para ele.
 
-import { createTimeStretcher } from './timeStretch.js'
+import { combineSpeed, createTimeStretcher } from './timeStretch.js'
 import { ensureVoiceOutputLoaded, getVoiceOutput, onVoiceOutput } from './voiceOutput.js'
 
 export const PCM_FRAME_SAMPLES = 4096
@@ -309,7 +309,9 @@ onVoiceOutput((prefs) => {
   for (const gain of liveGains) setGain(gain, prefs.volume)
 })
 
-export function createPcmPlayer({ onEnded } = {}) {
+// speed: velocidade própria desta fala (voz do mundo), multiplicada pela
+// preferência de quem ouve.
+export function createPcmPlayer({ onEnded, speed: voiceSpeed = 1 } = {}) {
   let ctx = null
   let node = null
   let gain = null
@@ -364,7 +366,7 @@ export function createPcmPlayer({ onEnded } = {}) {
       const id = ++session
       ensureVoiceOutputLoaded()
       const output = getVoiceOutput()
-      stretcher = createTimeStretcher({ sampleRate, speed: output.speed })
+      stretcher = createTimeStretcher({ sampleRate, speed: combineSpeed(output.speed, voiceSpeed) })
       const context = sharedContextFor(sampleRate)
       ctx = context
       try {

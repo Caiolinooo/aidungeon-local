@@ -18,6 +18,15 @@ export function clampSpeed(value) {
   return Math.min(SPEED_MAX, Math.max(SPEED_MIN, n))
 }
 
+// Velocidade final de uma fala: a preferência de quem ouve vezes a velocidade
+// própria da voz (a que o autor deu à voz do mundo). O produto fica na mesma
+// faixa de 0,5× a 2×, que é onde o esticador mantém a fala inteligível.
+export function combineSpeed(listener, voice = 1) {
+  const own = Number(voice)
+  const factor = Number.isFinite(own) && own > 0 ? clampSpeed(own) : 1
+  return Math.round(clampSpeed(clampSpeed(listener) * factor) * 100) / 100
+}
+
 const EMPTY = new Int16Array(0)
 
 function toInt16(floats, length) {

@@ -252,4 +252,7 @@ def purge_trash(conn, now: datetime | None = None) -> int:
 def purge(conn, scenario_id: str) -> None:
     conn.execute("DELETE FROM scenario_revisions WHERE scenario_id=?", (scenario_id,))
     conn.execute("DELETE FROM scenario_sources WHERE scenario_id=?", (scenario_id,))
+    # Faixas e arte do mundo: os arquivos saem do disco, menos o que outro ainda usa.
+    from app import media_refs
+    media_refs.release_scenario(conn, scenario_id)
     db.delete_scenario(conn, scenario_id)

@@ -726,6 +726,8 @@ def map_payload(conn, adventure_id: str, *, viewer: str | None = None) -> dict:
         "realms": realms.public(sim),
         # Semente do terreno desenhado: deriva só do id da aventura.
         "terrain_seed": int(_unit("terrain", adventure_id) * 2_147_483_647),
+        # O dono escolhe a ilustração de um lugar (arquivo ou galeria).
+        "can_set_art": bool(viewer) and db.is_adventure_owner(adventure, viewer),
     }
 
 

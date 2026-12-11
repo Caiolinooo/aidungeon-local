@@ -31,15 +31,36 @@ export function filterVoices(voices, selected) {
   return (voices || []).filter((voice) => wanted.every((tag) => (voice.tags || []).includes(tag)))
 }
 
-// mode 'voice': a ficha guarda a voz do servidor (aventura em jogo).
-// mode 'id': a ficha guarda o id da voz do mundo (editor de cenário).
-export function isChosen(voice, value, mode = 'voice') {
+// mode 'voice': a ficha guarda a voz do servidor (aventura em jogo); duas
+// vozes do mundo podem usar a mesma, e `linkedId` (world_voice_id da ficha)
+// diz qual delas é. mode 'id': a ficha guarda o id da voz do mundo (editor).
+export function isChosen(voice, value, mode = 'voice', linkedId = '') {
   if (!value) return false
-  return mode === 'id' ? voice.id === value : voice.voice === value
+  if (mode === 'id') return voice.id === value
+  return voice.voice === value && (!linkedId || voice.id === linkedId)
 }
 
-export function chosenVoice(voices, value, mode = 'voice') {
-  return (voices || []).find((voice) => isChosen(voice, value, mode)) || null
+// A ligação da ficha só vale enquanto ela usa a voz do servidor daquela voz
+// do mundo: trocada à mão, a ligação caiu.
+export function linkedVoiceId(voices, value, voiceId) {
+  if (!value || !voiceId) return ''
+  return (voices || []).some((voice) => voice.id === voiceId && voice.voice === value) ? voiceId : ''
+}
+
+// Velocidade da fala de uma ficha, igual ao servidor (world_voices.card_speed):
+// a da voz do mundo ligada; sem ligação, a da única voz do mundo que usa
+// aquela voz do servidor; com duas ou mais, 1.
+export function voiceSpeed(voices, value, voiceId = '') {
+  if (!value) return 1
+  const list = voices || []
+  const linked = list.find((voice) => voice.id === voiceId && voice.voice === value)
+  if (linked) return Number(linked.speed) || 1
+  const same = list.filter((voice) => voice.voice === value)
+  return same.length === 1 ? Number(same[0].speed) || 1 : 1
+}
+
+export function chosenVoice(voices, value, mode = 'voice', linkedId = '') {
+  return (voices || []).find((voice) => isChosen(voice, value, mode, linkedId)) || null
 }
 
 export function voiceTitle(voice) {

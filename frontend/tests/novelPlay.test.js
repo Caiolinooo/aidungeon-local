@@ -83,6 +83,10 @@ test('a fala do jogador usa a voz do card dele; a narração pede o plano de voz
   assert.equal(said.voice, 'clone-ana')
   assert.equal(said.plan, false)
   assert.match(said.text, /Quem é você/)
+  // A fala sai na velocidade da voz do mundo da ficha (1 sem ela).
+  assert.equal(said.speed, 1)
+  const slow = CARDS.map((card) => (card.voice === 'clone-ana' ? { ...card, voice_speed: 0.8 } : card))
+  assert.equal(beatSpeech(model.beats[0], slow).speed, 0.8)
   assert.deepEqual(beatSpeech(model.beats[1], CARDS), { text: 'Mira sorri. "Uma amiga."', voice: null, plan: true })
   assert.equal(beatSpeech(model.beats[2], CARDS), null)
 })

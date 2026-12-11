@@ -231,14 +231,13 @@ def update_track(conn, track_id: str, *, name: str | None = None,
 
 
 def delete_track(conn, track_id: str) -> bool:
-    track = get_track(conn, track_id)
-    if not track:
+    """Tira a faixa da biblioteca. O arquivo sai do disco quando nenhuma outra
+    linha o guarda; faixa que uma publicação, um pacote ou outro cenário ainda
+    cita fica guardada, solta do cenário (ver app/media_refs.py)."""
+    from app import media_refs
+    if media_refs.remove(conn, "soundtrack_tracks", track_id) == "missing":
         return False
-    conn.execute("DELETE FROM soundtrack_tracks WHERE id=?", (track_id,))
-    try:
-        track_path(track).unlink(missing_ok=True)
-    except GameError:
-        pass
+    media_refs.sweep_detached(conn)
     return True
 
 

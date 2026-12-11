@@ -92,6 +92,9 @@ def purge(conn, adventure_id: str) -> bool:
     for row in conn.execute("SELECT id FROM images WHERE adventure_id=?", (adventure_id,)).fetchall():
         db.delete_image(conn, row["id"])
     conn.execute("DELETE FROM settings WHERE key LIKE ?", (f"script:{adventure_id}:%",))
+    # Faixas da campanha: o ON DELETE CASCADE tiraria as linhas e largaria os arquivos.
+    from app import media_refs
+    media_refs.release_adventure(conn, adventure_id)
     return db.delete_adventure(conn, adventure_id)
 
 

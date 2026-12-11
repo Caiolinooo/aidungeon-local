@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { getWorldMap, travelByLink, travelTo } from '../api/worldMap.js'
 import { useToast } from './Toast.jsx'
+import LocationArtChoice from './LocationArtChoice.jsx'
 import { setArea } from '../api/character.js'
 import {
   boundsOf, centerOn, fitView, hueOf, levelLabel, neighborInDirection, placed, pointOf,
@@ -429,7 +430,7 @@ function statusOf(location, reachable, pointIds) {
 }
 
 // Inspeção grátis: só lê o que o mapa já carregou. Viajar é botão explícito.
-function Inspector({ location, byId, reachable, points, image, busy, area, onArea, onTravel, onTravelLink, onImage, onSelect, onClose }) {
+function Inspector({ location, byId, reachable, points, image, busy, area, onArea, onTravel, onTravelLink, onImage, onSelect, onClose, adventureId, canSetArt, onArtChanged }) {
   const link = reachable[location.id]
   const pointIds = new Set(points.map((row) => row.id))
   const byPoint = !link && pointIds.has(location.id)
@@ -471,6 +472,9 @@ function Inspector({ location, byId, reachable, points, image, busy, area, onAre
         <button type="button" onClick={() => onImage(location)} disabled={busy} className="rounded-md border border-subtle px-3 py-2 text-xs text-secondary hover:bg-elevated disabled:opacity-40">
           {image ? 'Nova imagem' : 'Gerar imagem'}
         </button>
+        {canSetArt && (
+          <LocationArtChoice adventureId={adventureId} location={location} busy={busy} onDone={onArtChanged} />
+        )}
       </div>
       {location.current && location.travel_point && (
         <div className="mt-3">
@@ -631,6 +635,7 @@ export default function WorldMap({ adventure, open = true, onClose, onTravelled,
   const [reference, setReference] = useState('')
   const [webSearch, setWebSearch] = useState(true)
   const [worldType, setWorldType] = useState('real')
+  const [canSetArt, setCanSetArt] = useState(false)
   const shellRef = useRef(null)
   const shell = useSize(shellRef)
 
@@ -640,6 +645,8 @@ export default function WorldMap({ adventure, open = true, onClose, onTravelled,
     try {
       const next = await getWorldMap(adventure.id)
       setData(next)
+      // Só o dono escolhe a ilustração; as outras respostas do mapa não trazem isto.
+      setCanSetArt(Boolean(next?.can_set_art))
       return next
     } catch (e) {
       toast(e.message)
@@ -753,6 +760,9 @@ export default function WorldMap({ adventure, open = true, onClose, onTravelled,
       onTravel={travel}
       onTravelLink={travelLink}
       onImage={generateImage}
+      adventureId={adventure.id}
+      canSetArt={canSetArt}
+      onArtChanged={load}
       onSelect={setSelectedId}
       onClose={() => setSelectedId(null)}
     />

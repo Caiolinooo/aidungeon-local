@@ -273,7 +273,9 @@ def post_tts_plan(body: TtsPlanRequest,
     """Trechos da narração na ordem: voice null é o narrador.
 
     As falas de um NPC com voz no card saem com a voz dele e a emoção dele.
-    Uma voz que esta pessoa não pode usar fica com o narrador."""
+    Uma voz que esta pessoa não pode usar fica com o narrador. `speed` é a
+    velocidade da voz do mundo daquele NPC (1,0 sem ela): quem toca multiplica
+    pela preferência de quem ouve."""
     adventure_id = (body.adventure_id or "").strip()
     with db.session() as conn:
         narrator = settings_store.effective_voice_settings(conn)["narrator_voice"] or ""
@@ -294,7 +296,10 @@ def post_tts_plan(body: TtsPlanRequest,
             return cloned is not None and _may_use_clone(
                 conn, info.user, cloned, adventure_id, narrator)
 
-        segments = voice_plan.plan(body.text, cards, usable)
+        from app import world_voices
+        cast = world_voices.of_adventure(adventure) if cards else []
+        segments = voice_plan.plan(body.text, cards, usable,
+                                   lambda card: world_voices.card_speed(cast, card))
     emotions = npc_bonds.emotions_for_cards(cards, body.text, now=now) if cards else {}
     for segment in segments:
         card_id = segment.get("card_id")

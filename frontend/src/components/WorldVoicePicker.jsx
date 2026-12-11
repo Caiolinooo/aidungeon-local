@@ -1,9 +1,11 @@
 // Elenco de vozes do mundo com filtro por etiqueta (gênero, idade, tom).
 // Passe `voices` e `groups` já lidos, ou `scope` + `id` para ele buscar.
-// Mundo sem vozes declaradas: não mostra nada.
+// Mundo sem vozes declaradas: não mostra nada. `voiceId` é a voz do mundo
+// ligada à ficha (duas podem usar a mesma voz do servidor); `onVoices` recebe
+// o elenco quando ele chega.
 import { useEffect, useState } from 'react'
 import { getWorldVoices } from '../api/soundtrack.js'
-import { emptyFilterText, filterVoices, isChosen, tagGroups, toggleTag, voiceTitle } from './worldVoiceView.js'
+import { emptyFilterText, filterVoices, isChosen, linkedVoiceId, tagGroups, toggleTag, voiceTitle } from './worldVoiceView.js'
 
 const chip = 'rounded-full border px-2 py-0.5 text-[11px]'
 const off = 'border-zinc-700 text-zinc-300 hover:bg-zinc-800'
@@ -11,6 +13,7 @@ const on = 'border-emerald-600 bg-emerald-900/40 text-emerald-200'
 
 export default function WorldVoicePicker({
   scope = 'adventure', id = '', voices: given, groups: givenGroups, value = '', mode = 'voice', disabled = false, onPick,
+  voiceId = '', onVoices,
 }) {
   const [fetched, setFetched] = useState(null)
   const [selected, setSelected] = useState([])
@@ -19,7 +22,11 @@ export default function WorldVoicePicker({
     if (given || !id) return undefined
     const controller = new AbortController()
     getWorldVoices(scope, id, { signal: controller.signal })
-      .then((data) => { if (!controller.signal.aborted) setFetched(data) })
+      .then((data) => {
+        if (controller.signal.aborted) return
+        setFetched(data)
+        onVoices?.(data?.voices || [])
+      })
       .catch(() => { /* sem elenco: o seletor comum continua valendo */ })
     return () => controller.abort()
   }, [given, scope, id])
@@ -28,6 +35,7 @@ export default function WorldVoicePicker({
   if (voices.length === 0) return null
   const groups = tagGroups(voices, givenGroups || fetched?.tag_groups || {})
   const shown = filterVoices(voices, selected)
+  const linked = mode === 'voice' ? linkedVoiceId(voices, value, voiceId) : ''
 
   return (
     <div className="flex w-full flex-col gap-1.5" role="group" aria-label="Vozes do mundo">
@@ -50,7 +58,7 @@ export default function WorldVoicePicker({
       ))}
       <div className="flex flex-wrap items-center gap-1">
         {shown.map((voice) => {
-          const chosen = isChosen(voice, value, mode)
+          const chosen = isChosen(voice, value, mode, linked)
           return (
             <button
               key={voice.id}

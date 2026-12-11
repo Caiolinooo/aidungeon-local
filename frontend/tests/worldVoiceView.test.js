@@ -5,8 +5,10 @@ import {
   emptyFilterText,
   filterVoices,
   isChosen,
+  linkedVoiceId,
   tagGroups,
   toggleTag,
+  voiceSpeed,
   voiceTitle,
 } from '../src/components/worldVoiceView.js'
 
@@ -54,4 +56,28 @@ test('a ficha em jogo guarda a voz; a do cenário guarda o id', () => {
   assert.equal(chosenVoice(VOICES, 'X9'), null)
   assert.equal(voiceTitle(VOICES[0]), 'F2 · 0,9× · feminina, adulta, firme')
   assert.equal(voiceTitle(VOICES[2]), 'F1')
+})
+
+test('duas vozes do mundo na mesma voz do servidor: a ligação da ficha diz qual é e em que velocidade', () => {
+  const cast = [
+    { id: 'velho', name: 'Velho', voice: 'M1', speed: 0.8, tags: [] },
+    { id: 'garoto', name: 'Garoto', voice: 'M1', speed: 1.3, tags: [] },
+    { id: 'capita', name: 'Capitã', voice: 'F2', speed: 0.9, tags: [] },
+  ]
+  // Sem ligação, as duas aparecem marcadas (não dá para saber) e a fala sai em 1×.
+  assert.deepEqual(cast.filter((voice) => isChosen(voice, 'M1')).map((voice) => voice.id), ['velho', 'garoto'])
+  assert.equal(voiceSpeed(cast, 'M1'), 1)
+  // Com a ligação, só a escolhida.
+  const linked = linkedVoiceId(cast, 'M1', 'garoto')
+  assert.equal(linked, 'garoto')
+  assert.deepEqual(cast.filter((voice) => isChosen(voice, 'M1', 'voice', linked)).map((voice) => voice.id), ['garoto'])
+  assert.equal(chosenVoice(cast, 'M1', 'voice', linked).id, 'garoto')
+  assert.equal(voiceSpeed(cast, 'M1', 'garoto'), 1.3)
+  assert.equal(voiceSpeed(cast, 'M1', 'velho'), 0.8)
+  // Voz trocada à mão: a ligação antiga não vale; uma única voz do mundo naquele preset dá a velocidade.
+  assert.equal(linkedVoiceId(cast, 'F2', 'garoto'), '')
+  assert.equal(voiceSpeed(cast, 'F2', 'garoto'), 0.9)
+  assert.equal(voiceSpeed(cast, 'M3', 'garoto'), 1)
+  assert.equal(voiceSpeed(cast, ''), 1)
+  assert.equal(voiceSpeed(null, 'M1'), 1)
 })

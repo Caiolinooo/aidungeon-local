@@ -89,7 +89,7 @@ export function createLiveNarrator({ adventureId, onError } = {}) {
   const play = async ({ part, response }) => {
     if (stopped) return
     if (useAvatar !== false) {
-      const playback = speakNarration({ response, signal, text: part.text, interrupt: !played })
+      const playback = speakNarration({ response, signal, text: part.text, interrupt: !played, speed: part.speed })
       played = true
       if (playback) {
         useAvatar = true
@@ -101,7 +101,7 @@ export function createLiveNarrator({ adventureId, onError } = {}) {
     played = true
     let ended
     const done = new Promise((resolve) => { ended = resolve })
-    const current = createPcmPlayer({ onEnded: ended })
+    const current = createPcmPlayer({ onEnded: ended, speed: part.speed })
     player = current
     await readPcm16Wav(response, {
       onFormat: (fmt) => current.start(fmt.sampleRate),
@@ -128,6 +128,8 @@ export function createLiveNarrator({ adventureId, onError } = {}) {
           text: segment.text,
           voice: segment.voice || null,
           emotion: segment.emotion || emotionForLine(segment.text),
+          // Velocidade da voz do mundo deste NPC; o narrador fala em 1.
+          speed: segment.voice ? segment.speed || 1 : 1,
         }
         // Toca enquanto chega; o próximo pedido sai quando este acabou de
         // chegar, e o servidor de voz nunca fica com mais de um na fila.

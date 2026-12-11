@@ -7,12 +7,17 @@ explica como enviar faixas. Com endpoint, o pedido entra na fila de mídia
 
 Contrato do endpoint: POST JSON `{"prompt", "duration"}`; a resposta é o
 áudio (Content-Type audio/*) ou JSON `{"audio": "<base64>"}`.
+`tools/music_server.py` é um servidor pronto neste contrato (MusicGen).
+
+A resposta é lida com teto: passou do tamanho de uma faixa (40 MB), a leitura
+para e nada é gravado. O que chega e não é áudio que o jogo toca é recusado.
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import json
 from typing import Any
 
 import httpx
@@ -62,16 +67,58 @@ def request(conn, *, owner: str, prompt: str, name: str = "", seconds=None,
                  "seconds": clean_seconds(seconds)})
 
 
-def _audio_from(response: httpx.Response) -> bytes:
-    kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
-    if kind == "application/json":
+def _kind(response: httpx.Response) -> str:
+    return response.headers.get("content-type", "").split(";")[0].strip().lower()
+
+
+def _audio_from(response: httpx.Response, content: bytes | None = None) -> bytes:
+    raw_body = response.content if content is None else content
+    if _kind(response) == "application/json":
         try:
-            body = response.json()
+            body = json.loads(raw_body)
             raw = body.get("audio") or body.get("audio_base64") if isinstance(body, dict) else None
             return base64.b64decode(raw, validate=True) if isinstance(raw, str) else b""
         except (ValueError, binascii.Error):
             return b""
-    return response.content
+    return raw_body
+
+
+def _too_large() -> GameError:
+    return GameError(502, "music_generation_failed",
+                     "O modelo de música devolveu um áudio maior que 40 MB, o limite de uma faixa.")
+
+
+def _read_capped(response: httpx.Response) -> bytes:
+    """Corpo da resposta, parando assim que passa do teto (base64 ocupa 4/3)."""
+    limit = soundtrack.MAX_BYTES
+    if _kind(response) == "application/json":
+        limit = limit * 4 // 3 + 4096
+    declared = response.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        raise _too_large()
+    chunks: list[bytes] = []
+    size = 0
+    for chunk in response.iter_bytes():
+        size += len(chunk)
+        if size > limit:
+            raise _too_large()
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _error_detail(response: httpx.Response) -> str:
+    """Mensagem curta que o servidor de música mandou junto com o erro, se houver."""
+    try:
+        raw = b""
+        for chunk in response.iter_bytes():
+            raw += chunk
+            if len(raw) > 4096:
+                return ""
+        error = json.loads(raw).get("error")
+        message = error.get("message") if isinstance(error, dict) else None
+    except (ValueError, AttributeError, httpx.HTTPError):
+        return ""
+    return f": {' '.join(str(message).split())[:200]}" if message else ""
 
 
 @media_jobs.executor("music")
@@ -86,17 +133,30 @@ def _execute_music(job: dict, transport: Any) -> dict:
         kwargs["transport"] = transport
     try:
         with httpx.Client(**kwargs) as client:
-            response = client.post(url, json={"prompt": payload.get("prompt") or "",
-                                              "duration": clean_seconds(payload.get("seconds"))})
+            with client.stream("POST", url, json={"prompt": payload.get("prompt") or "",
+                                                  "duration": clean_seconds(payload.get("seconds"))}) as response:
+                if response.status_code >= 400:
+                    raise GameError(502, "music_generation_failed",
+                                    f"O modelo de música respondeu {response.status_code}"
+                                    f"{_error_detail(response)}.")
+                kind = _kind(response)
+                if kind != "application/json" and not kind.startswith("audio/") \
+                        and kind not in ("", "application/octet-stream"):
+                    raise GameError(502, "music_generation_failed",
+                                    f"O modelo de música devolveu {kind}, não áudio.")
+                content = _audio_from(response, _read_capped(response))
     except httpx.HTTPError as exc:
         raise GameError(502, "music_generation_failed",
                         f"O modelo de música não respondeu ({type(exc).__name__}).") from exc
-    if response.status_code >= 400:
-        raise GameError(502, "music_generation_failed",
-                        f"O modelo de música respondeu {response.status_code}.")
-    content = _audio_from(response)
     if not content:
         raise GameError(502, "music_generation_failed", "O modelo de música não devolveu áudio.")
+    if len(content) > soundtrack.MAX_BYTES:
+        raise _too_large()
+    try:
+        soundtrack.sniff(content)
+    except GameError:
+        raise GameError(502, "music_generation_failed",
+                        "O modelo de música devolveu um arquivo que não é áudio.") from None
     with db.session() as conn:
         scenario_id, adventure_id = job.get("scenario_id"), job.get("adventure_id")
         alive = (db.get_scenario(conn, scenario_id) if scenario_id

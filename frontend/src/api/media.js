@@ -109,6 +109,13 @@ export function setCardArt(adventureId, cardId, imageId) {
   return request(`/adventures/${adventureId}/cards/${cardId}/art`, { method: 'PUT', body: { image_id: imageId } })
 }
 
+// Ilustração de um lugar do mapa, pelo dono. mode: 'upload' (file) | 'image_id' (imageId).
+export function setLocationIllustration(adventureId, cardId, { mode, imageId, file } = {}) {
+  return request(`/adventures/${adventureId}/map/locations/${cardId}/illustration`, {
+    method: 'POST', body: form({ mode, image_id: imageId, file }),
+  })
+}
+
 // mode: 'generate' | 'upload' (file) | 'image_id' (imageId).
 export function setItemImage(adventureId, name, { mode, imageId, file } = {}) {
   return request(`/adventures/${adventureId}/sim/items/${encodeURIComponent(name)}/image`, {
