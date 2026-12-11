@@ -82,7 +82,7 @@ function PortraitThumb({ card, activeJob, blocked = '' }) {
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-elevated/60">
           <div className="h-5 w-5 animate-spin rounded-full border-2 border-subtle border-t-accent-pri" />
           <span className="text-[10px] font-medium text-primary">
-            {activeJob.status === 'pending' ? 'Queued…' : 'Generating…'}
+            {activeJob.status === 'pending' ? 'Na fila…' : 'Gerando…'}
           </span>
         </div>
       )}
@@ -378,7 +378,7 @@ function SheetPanel({ sheet, onChange, onRegenerateField }) {
             {REGEN_FIELDS.has(key) && (
               <button
                 type="button"
-                title={`Regenerate ${FIELD_LABELS[key] || key}`}
+                title={`Regerar ${FIELD_LABELS[key] || key}`}
                 onClick={(e) => {
                   e.preventDefault()
                   onRegenerateField?.(key)
@@ -399,7 +399,7 @@ function SheetPanel({ sheet, onChange, onRegenerateField }) {
       ))}
       <div className="min-w-0">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">Stats</span>
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">Atributos</span>
           <button
             type="button"
             title="Rolar 4d6, descarta o menor"
@@ -451,7 +451,7 @@ function SheetPanel({ sheet, onChange, onRegenerateField }) {
       </div>
       <div className="min-w-0">
         <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">
-          Bonds
+          Vínculos
         </span>
         <p className="text-[10px] text-muted">Atualizado a cada turno, a partir do que você faz.</p>
         <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-1 sm:grid-cols-3">
@@ -672,22 +672,22 @@ function NpcRow({
           <input
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
-            placeholder="NPC name"
+            placeholder="Nome do NPC"
             className={inputCls}
           />
           <textarea
             value={form.entry}
             onChange={(e) => setForm({ ...form, entry: e.target.value })}
             rows={3}
-            placeholder="NPC description"
+            placeholder="Descrição do NPC"
             className={`${inputCls} resize-y`}
           />
           <label className="flex flex-col gap-1">
             <span className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-muted">
-              <span>Portrait prompt</span>
+              <span>Prompt do retrato</span>
               <button
                 type="button"
-                title="Regenerate portrait prompt"
+                title="Regerar o prompt do retrato"
                 onClick={() => onRegenerateField?.(card, 'portrait_prompt')}
                 className="rounded border border-subtle px-1 text-[10px] normal-case tracking-normal text-secondary hover:bg-elevated"
               >
@@ -753,9 +753,9 @@ function NpcRow({
             className="flex items-center gap-1 text-left text-xs font-semibold uppercase tracking-wide text-muted hover:text-secondary"
           >
             <span>{sheetOpen ? '▾' : '▸'}</span>
-            <span>Character sheet</span>
+            <span>Ficha do personagem</span>
             {sheetHasContent(parseSheet(card.sheet)) && (
-              <span className="h-1.5 w-1.5 rounded-full bg-accent-500" title="Sheet filled" />
+              <span className="h-1.5 w-1.5 rounded-full bg-accent-500" title="Ficha preenchida" />
             )}
           </button>
           {sheetOpen && (
@@ -845,14 +845,14 @@ function NpcRow({
           onClick={() => onDeleteReference?.(card)}
           className="rounded-md border border-subtle px-2 py-1 text-xs text-secondary hover:bg-elevated"
         >
-          Remove photo
+          Remover foto
         </button>
         <button
           type="button"
           onClick={() => onDeletePortrait?.(card)}
           className="rounded-md border border-danger-900 px-2 py-1 text-xs text-danger-400 hover:bg-danger-950"
         >
-          Delete portrait
+          Apagar retrato
         </button>
         <button
           type="button"
@@ -861,7 +861,7 @@ function NpcRow({
           title={referencePath ? 'Gerar um retrato novo a partir da foto de referência' : 'Envie uma foto ou busque na Wikipedia primeiro'}
           className="rounded-md border border-accent-800 px-2 py-1 text-xs text-accent-pri hover:bg-accent-950 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          New image from photo
+          Nova imagem da foto
         </button>
       </div>
       <div className="mt-2 flex w-full min-w-0 flex-wrap justify-end gap-1">
@@ -870,7 +870,7 @@ function NpcRow({
           disabled={!dirty || saving}
           className="rounded-md bg-accent-pri px-2 py-1 text-xs font-medium text-canvas hover:bg-accent-hov disabled:opacity-50"
         >
-          {saving ? 'Salvando…' : 'Save'}
+          {saving ? 'Salvando…' : 'Salvar'}
         </button>
         <button
           onClick={() => onEnrich(card)}
@@ -878,15 +878,15 @@ function NpcRow({
           title="A IA preenche a ficha e um prompt detalhado de retrato a partir da descrição"
           className="rounded-md border border-accent-800 px-2 py-1 text-xs text-accent-pri hover:bg-accent-950 disabled:opacity-50"
         >
-          {enriching ? 'Enriching…' : '✨ Enrich'}
+          {enriching ? 'Enriquecendo…' : '✨ Enriquecer'}
         </button>
         <button
           onClick={() => onRegenerateAll?.(card)}
           disabled={regenerating}
-          title="Overwrite personality, humor, speech, goals, background, lifestyle, habits, likes and sentiments"
+          title="Reescreve personalidade, humor, fala, objetivos, história, rotina, manias, gostos e sentimentos"
           className="rounded-md border border-subtle px-2 py-1 text-xs text-secondary hover:bg-elevated disabled:opacity-50"
         >
-          {regenerating ? 'Regenerating…' : '🎲 Regenerate all'}
+          {regenerating ? 'Regerando…' : '🎲 Regerar tudo'}
         </button>
         <button
           type="button"
@@ -894,7 +894,7 @@ function NpcRow({
           disabled={!card.portrait?.id || jobActive}
           title={!card.portrait?.id
             ? 'Gere um retrato antes das referências 360°'
-            : jobActive ? 'Aguarde o job atual deste NPC terminar' : 'Gerar clipe e quatro vistas a partir do retrato'}
+            : jobActive ? 'Aguarde a tarefa atual deste NPC terminar' : 'Gerar clipe e quatro vistas a partir do retrato'}
           className="rounded-md border border-accent-800 px-2 py-1 text-xs text-accent-pri hover:bg-accent-950 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {turnaround?.master_image_id ? 'Refazer referências 360°' : 'Gerar referências 360°'}
@@ -905,7 +905,7 @@ function NpcRow({
           title="Nova imagem deste NPC, a partir do rosto salvo"
           className="rounded-md border border-subtle px-2 py-1 text-xs text-secondary hover:bg-elevated disabled:opacity-50"
         >
-          Regenerate portrait
+          Regerar retrato
         </button>
         <button
           onClick={() => onDelete(card)}
@@ -1038,7 +1038,7 @@ export default function NpcsTab({ adventure, currentUser }) {
     setNamingNpc(false)
     try {
       await api.createCard(adventure.id, { ...EMPTY_CARD, title })
-      toast('NPC created.', 'ok')
+      toast('NPC criado.', 'ok')
       reload()
     } catch (e) {
       toast(e.message)
@@ -1048,7 +1048,7 @@ export default function NpcsTab({ adventure, currentUser }) {
   const simulateDay = async () => {
     try {
       await api.simulateDay(adventure.id)
-      toast('Day queued.', 'ok')
+      toast('Dia na fila.', 'ok')
       fetchJobs()
     } catch (e) {
       toast(e.message)
@@ -1059,8 +1059,8 @@ export default function NpcsTab({ adventure, currentUser }) {
     try {
       const { jobs: queued } = await api.generateAllPortraits(adventure.id)
       toast(queued.length
-        ? `${queued.length} portrait job(s) queued.`
-        : 'Every NPC already has a saved portrait.', 'ok')
+        ? `${queued.length} retrato(s) na fila.`
+        : 'Todo NPC já tem retrato salvo.', 'ok')
       fetchJobs()
     } catch (e) {
       toast(e.message)
@@ -1079,7 +1079,7 @@ export default function NpcsTab({ adventure, currentUser }) {
     setSavingId(card.id)
     try {
       await api.updateCard(adventure.id, card.id, patch)
-      toast('NPC saved.', 'ok')
+      toast('NPC salvo.', 'ok')
       reload()
     } catch (e) {
       toast(e.message)
@@ -1098,7 +1098,7 @@ export default function NpcsTab({ adventure, currentUser }) {
       setCards((cs) => cs.map((c) => (c.id === card.id ? savedCard : c)))
       setWebSources(sources)
       if (gotPhoto && sources.length) {
-        toast(`NPC enriquecido com ${sources.length} fontes + foto real da Wikipedia! Clique em "New image from photo" ou "Regenerate portrait".`, 'ok')
+        toast(`NPC enriquecido com ${sources.length} fontes + foto real da Wikipedia! Clique em "Nova imagem da foto" ou "Regerar retrato".`, 'ok')
       } else if (gotPhoto) {
         toast('NPC enriquecido + foto real da Wikipedia salva!', 'ok')
       } else if (sources.length) {
@@ -1106,7 +1106,7 @@ export default function NpcsTab({ adventure, currentUser }) {
       } else if (webOn) {
         toast('NPC enriquecido, mas a busca não encontrou fontes úteis.', 'ok')
       } else {
-        toast('Sheet enriched.', 'ok')
+        toast('Ficha enriquecida.', 'ok')
       }
     } catch (e) {
       toast(e.message)
@@ -1122,7 +1122,7 @@ export default function NpcsTab({ adventure, currentUser }) {
       setCards((cs) => cs.map((c) => (c.id === card.id ? updated : c)))
       const sheet = parseSheet(updated.sheet)
       const who = sheet?.real_name || updated.title || 'NPC'
-      toast(`Foto real de ${who} salva da Wikipedia! Use "New image from photo" ou "Regenerate portrait".`, 'ok')
+      toast(`Foto real de ${who} salva da Wikipedia! Use "Nova imagem da foto" ou "Regerar retrato".`, 'ok')
     } catch (e) {
       toast(e.message)
     } finally {
@@ -1139,7 +1139,7 @@ export default function NpcsTab({ adventure, currentUser }) {
     try {
       const data = await api.regenerateCard(adventure.id, card.id, { scope: 'field', field })
       applyRegenerated(card.id, data)
-      toast('Field regenerated.', 'ok')
+      toast('Campo regerado.', 'ok')
     } catch (e) {
       toast(e.message)
     } finally {
@@ -1164,7 +1164,7 @@ export default function NpcsTab({ adventure, currentUser }) {
   const regenerate = async (card) => {
     try {
       await api.regeneratePortrait(adventure.id, card.id)
-      toast('Portrait job queued.', 'ok')
+      toast('Retrato na fila.', 'ok')
       fetchJobs()
     } catch (e) {
       toast(e.message)
@@ -1194,7 +1194,7 @@ export default function NpcsTab({ adventure, currentUser }) {
         updated = await api.uploadReference(adventure.id, card.id, file, mode)
         setCards((cs) => cs.map((c) => (c.id === card.id ? updated : c)))
       }
-      toast(queue.length > 1 ? `${queue.length} fotos salvas.` : 'Photo saved.', 'ok')
+      toast(queue.length > 1 ? `${queue.length} fotos salvas.` : 'Foto salva.', 'ok')
     } catch (e) {
       toast(e.message)
     }
@@ -1204,7 +1204,7 @@ export default function NpcsTab({ adventure, currentUser }) {
     try {
       const updated = await api.deleteReference(adventure.id, card.id)
       setCards((cs) => cs.map((c) => (c.id === card.id ? updated : c)))
-      toast('Photo removed.', 'ok')
+      toast('Foto removida.', 'ok')
     } catch (e) {
       toast(e.message)
     }
@@ -1214,7 +1214,7 @@ export default function NpcsTab({ adventure, currentUser }) {
     if (!ask(`portrait-${card.id}`, 'Apagar este retrato?')) return
     try {
       await api.deletePortrait(adventure.id, card.id)
-      toast('Portrait deleted.', 'ok')
+      toast('Retrato apagado.', 'ok')
       reload()
     } catch (e) {
       toast(e.message)
@@ -1224,7 +1224,7 @@ export default function NpcsTab({ adventure, currentUser }) {
   const portraitFromPhoto = async (card) => {
     try {
       await api.regeneratePortrait(adventure.id, card.id, { source: 'reference' })
-      toast('Portrait job queued.', 'ok')
+      toast('Retrato na fila.', 'ok')
       fetchJobs()
     } catch (e) {
       toast(e.message)
@@ -1235,7 +1235,7 @@ export default function NpcsTab({ adventure, currentUser }) {
     if (!ask(`npc-${card.id}`, `Apagar o NPC "${card.title || 'Sem título'}"?`)) return
     try {
       await api.deleteCard(adventure.id, card.id)
-      toast('NPC deleted.', 'ok')
+      toast('NPC apagado.', 'ok')
       reload()
     } catch (e) {
       toast(e.message)
@@ -1292,19 +1292,19 @@ export default function NpcsTab({ adventure, currentUser }) {
           </button>
           <button
             onClick={simulateDay}
-            title="Invent one off-screen day for every NPC"
+            title="Inventa um dia fora de cena para cada NPC"
             className="min-h-9 flex-1 rounded-md border border-subtle px-2 py-1.5 text-xs text-secondary hover:bg-elevated sm:flex-none sm:px-3 sm:text-sm"
           >
             <span className="sm:hidden">⏩ Dia</span>
-            <span className="hidden sm:inline">⏩ Simulate a day</span>
+            <span className="hidden sm:inline">⏩ Simular um dia</span>
           </button>
           <button
             onClick={generateAll}
-            title="Only NPCs that don't have a portrait yet. Saved faces stay."
+            title="Só os NPCs que ainda não têm retrato. Os rostos salvos ficam."
             className="min-h-9 flex-1 rounded-md border border-subtle px-2 py-1.5 text-xs text-secondary hover:bg-elevated sm:flex-none sm:px-3 sm:text-sm"
           >
             <span className="sm:hidden">Retratos</span>
-            <span className="hidden sm:inline">Generate missing portraits</span>
+            <span className="hidden sm:inline">Gerar retratos que faltam</span>
           </button>
         </div>
       </div>
@@ -1322,8 +1322,8 @@ export default function NpcsTab({ adventure, currentUser }) {
 
       {npcs.length === 0 && (
         <p className="rounded-lg border border-dashed border-subtle p-4 text-sm text-muted">
-          No NPCs yet. NPCs are fichas of type "character" — add one and
-          generate its portrait.
+          Nenhum NPC ainda. NPCs são fichas do tipo "Personagem" — adicione um e
+          gere o retrato.
         </p>
       )}
 
@@ -1362,7 +1362,7 @@ export default function NpcsTab({ adventure, currentUser }) {
               {showError && (
                 <div className="mt-1 flex items-start justify-between gap-2 rounded-lg border border-danger-900 bg-danger-950/60 px-3 py-2 text-xs text-danger-300">
                   <span className="break-words">
-                    {job.type === 'character_turnaround' ? '360° reference generation failed: ' : 'Portrait generation failed: '}
+                    {job.type === 'character_turnaround' ? 'As referências 360° falharam: ' : 'O retrato falhou: '}
                     {job.error}
                   </span>
                   <button

@@ -175,7 +175,7 @@ export default function CardsTab({ adventure }) {
         action: 'delete',
         card_ids: Array.from(selectedIds),
       })
-      toast(`Deleted ${count} card${count > 1 ? 's' : ''}.`, 'ok')
+      toast(`${count} ficha${count > 1 ? 's apagadas' : ' apagada'}.`, 'ok')
       setSelectedIds(new Set())
       reload()
     } catch (e) {
@@ -194,7 +194,7 @@ export default function CardsTab({ adventure }) {
         action: pinned ? 'pin' : 'unpin',
         card_ids: Array.from(selectedIds),
       })
-      toast(`${pinned ? 'Pinned' : 'Unpinned'} ${count} card${count > 1 ? 's' : ''}.`, 'ok')
+      toast(`${count} ficha${count > 1 ? 's' : ''} ${pinned ? 'fixada' : 'desafixada'}${count > 1 ? 's' : ''}.`, 'ok')
       setSelectedIds(new Set())
       reload()
     } catch (e) {
@@ -214,7 +214,7 @@ export default function CardsTab({ adventure }) {
         card_ids: Array.from(selectedIds),
         new_type: bulkType,
       })
-      toast(`Changed type of ${count} card${count > 1 ? 's' : ''} to "${bulkType}".`, 'ok')
+      toast(`Tipo de ${count} ficha${count > 1 ? 's' : ''} mudou para "${TYPE_LABELS[bulkType] || bulkType}".`, 'ok')
       setSelectedIds(new Set())
       reload()
     } catch (e) {
@@ -459,13 +459,13 @@ export default function CardsTab({ adventure }) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-primary">
-                {selectedIds.size} selected
+                {selectedIds.size} selecionada{selectedIds.size > 1 ? 's' : ''}
               </span>
               <button
                 onClick={toggleSelectAll}
                 className="text-[11px] text-accent-pri hover:underline"
               >
-                {isAllSelected ? 'Deselect all' : 'Selecionar todas'}
+                {isAllSelected ? 'Desmarcar todas' : 'Selecionar todas'}
               </button>
             </div>
 
@@ -579,7 +579,7 @@ export default function CardsTab({ adventure }) {
                       {c.title || 'Sem título'}
                     </span>
                     {c.pinned && (
-                      <span title="Pinned — always included in LLM context" className="text-amber-500">
+                      <span title="Fixada — sempre entra no contexto da IA" className="text-amber-500">
                         <Pin className="w-3.5 h-3.5 fill-amber-500" />
                       </span>
                     )}
@@ -591,12 +591,12 @@ export default function CardsTab({ adventure }) {
                     </span>
                     {sheet?.status && (
                       <span className={`rounded-md px-1.5 py-0.5 text-[10px] uppercase font-semibold ${STATUS_STYLE[sheet.status] || 'bg-elevated'}`}>
-                        {sheet.status}
+                        {({ dead: 'morto', missing: 'desaparecido', injured: 'ferido', alive: 'vivo' })[sheet.status] || sheet.status}
                       </span>
                     )}
                     {c.triggers?.length > 0 && (
                       <span className="text-[11px] text-muted truncate">
-                        triggers: {c.triggers.slice(0, 4).join(', ')}{c.triggers.length > 4 ? '…' : ''}
+                        gatilhos: {c.triggers.slice(0, 4).join(', ')}{c.triggers.length > 4 ? '…' : ''}
                       </span>
                     )}
                   </div>
@@ -644,7 +644,7 @@ export default function CardsTab({ adventure }) {
       {/* Edit / Create Modal */}
       {editing && (
         <Modal
-          title={editing === 'new' ? 'Nova ficha' : `Edit: ${editing.title || 'Sem título'}`}
+          title={editing === 'new' ? 'Nova ficha' : `Editar: ${editing.title || 'Sem título'}`}
           onClose={() => setEditing(null)}
           wide
         >
@@ -656,7 +656,7 @@ export default function CardsTab({ adventure }) {
               <input
                 value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}
-                placeholder="e.g. Iron Gate, Sir Gareth, Obsidian Citadel"
+                placeholder="ex.: Portão de Ferro, Sir Gareth, Cidadela de Obsidiana"
                 className="w-full rounded-xl border border-subtle bg-surface px-3 py-2 text-sm text-primary outline-none focus:border-accent-pri transition"
               />
             </label>
@@ -664,7 +664,7 @@ export default function CardsTab({ adventure }) {
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted">
-                  Type
+                  Tipo
                 </span>
                 <select
                   value={form.type}
@@ -673,7 +673,7 @@ export default function CardsTab({ adventure }) {
                 >
                   {CARD_TYPES.map((t) => (
                     <option key={t} value={t}>
-                      {t}
+                      {TYPE_LABELS[t] || t}
                     </option>
                   ))}
                 </select>
@@ -703,24 +703,24 @@ export default function CardsTab({ adventure }) {
 
             <label className="block">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted">
-                Triggers (keywords, comma-separated)
+                Gatilhos (palavras-chave, separadas por vírgula)
               </span>
               <TagInput
                 value={form.triggers}
                 onChange={(triggers) => setForm({ ...form, triggers })}
-                placeholder="e.g. dragon, wyrm, smaug"
+                placeholder="ex.: dragão, serpe, smaug"
               />
             </label>
 
             <label className="block">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted">
-                Lore / Entry
+                Texto da ficha
               </span>
               <textarea
                 value={form.entry}
                 onChange={(e) => setForm({ ...form, entry: e.target.value })}
                 rows={5}
-                placeholder="Detailed description, historical facts, secrets, or behavior rules..."
+                placeholder="Descrição detalhada, fatos históricos, segredos ou regras de comportamento..."
                 className="w-full resize-y rounded-xl border border-subtle bg-surface px-3 py-2 text-sm text-primary outline-none focus:border-accent-pri transition"
               />
             </label>
@@ -734,7 +734,7 @@ export default function CardsTab({ adventure }) {
                   className="flex items-center gap-1.5 rounded-xl border border-accent-pri/40 bg-accent-pri/20 px-3 py-2 text-xs font-semibold text-accent-pri hover:bg-accent-pri/30 transition disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${enriching ? 'animate-spin' : 'hidden'}`} />
-                  <span>{enriching ? 'Enriching…' : '✨ Enriquecer com IA'}</span>
+                  <span>{enriching ? 'Enriquecendo…' : '✨ Enriquecer com IA'}</span>
                 </button>
                 <label className="flex items-center gap-1.5 text-xs text-secondary cursor-pointer">
                   <input

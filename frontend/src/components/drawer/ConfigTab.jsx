@@ -107,7 +107,7 @@ export default function ConfigTab({ adventure = null }) {
   const clearKey = async () => {
     try {
       await api.putLlmSettings({ api_key: '' }) // string vazia remove a chave (contrato)
-      toast('API key cleared.', 'ok')
+      toast('Chave da API removida.', 'ok')
       load()
     } catch (e) {
       toast(e.message)
@@ -127,13 +127,13 @@ export default function ConfigTab({ adventure = null }) {
         <div className="rounded-lg border border-subtle bg-surface/40 p-3 text-sm">
           <div className="flex items-center gap-2">
             <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${HEALTH_STYLE[health.status] ?? HEALTH_STYLE.error}`}>
-              {health.status}
+              {({ ok: 'ok', degraded: 'instável', unreachable: 'fora do ar', auth_error: 'chave recusada', error: 'erro' })[health.status] || health.status}
             </span>
             <span className="text-secondary">{health.provider}</span>
           </div>
           <div className="mt-2 text-xs text-muted">
             <div>
-              Model discovered:{' '}
+              Modelo encontrado:{' '}
               <span className="text-secondary">{health.model_discovered ?? settings.model_discovered ?? '—'}</span>
             </div>
             {health.details && <div className="mt-1 text-muted">{health.details}</div>}
@@ -153,7 +153,7 @@ export default function ConfigTab({ adventure = null }) {
 
       <label className="block">
         <span className={labelCls}>
-          API key {settings.api_key ? `(atual: ${settings.api_key})` : '(none set)'} — write-only
+          Chave da API {settings.api_key ? `(atual: ${settings.api_key})` : '(nenhuma)'} — só escrita
         </span>
         <div className="flex gap-2">
           <input
@@ -161,7 +161,7 @@ export default function ConfigTab({ adventure = null }) {
             autoComplete="new-password"
             value={form.api_key}
             onChange={(e) => setForm({ ...form, api_key: e.target.value })}
-            placeholder="Leave blank to keep current key"
+            placeholder="Em branco mantém a chave atual"
             className={inputCls}
           />
           {settings.api_key && (
@@ -169,7 +169,7 @@ export default function ConfigTab({ adventure = null }) {
               onClick={clearKey}
               className="shrink-0 rounded-lg border border-danger-900 px-3 text-xs text-danger-400 hover:bg-danger-950"
             >
-              Clear
+              Remover
             </button>
           )}
         </div>
@@ -177,7 +177,7 @@ export default function ConfigTab({ adventure = null }) {
 
       <div className="grid grid-cols-2 gap-3">
         <label className="block">
-          <span className={labelCls}>Context size (max {contextSizeMax.toLocaleString()})</span>
+          <span className={labelCls}>Tamanho do contexto (máx. {contextSizeMax.toLocaleString()})</span>
           <input
             type="number"
             min={4096}
@@ -190,7 +190,7 @@ export default function ConfigTab({ adventure = null }) {
 
         </label>
         <label className="block">
-          <span className={labelCls}>Timeout (s)</span>
+          <span className={labelCls}>Tempo limite (s)</span>
           <input
             type="number"
             min={1}
@@ -210,7 +210,7 @@ export default function ConfigTab({ adventure = null }) {
             onChange={(e) => setForm({ ...form, streaming: e.target.checked })}
             className="accent-accent-600"
           />
-          Streaming
+          Transmitir tokens
         </label>
         <label className="flex items-center gap-2 text-sm text-secondary">
           <input
@@ -277,7 +277,7 @@ const EMPTY_SCRIPTS = { input_modifier: '', context_modifier: '', output_modifie
 function scriptSourceLabel(source) {
   if (source === 'adventure') return 'Vale o script desta aventura.'
   if (source === 'global') return 'Vazio aqui: o turno usa o script global.'
-  return 'Nenhum script neste hook.'
+  return 'Nenhum script neste gancho.'
 }
 
 function AdventureScriptsSection({ adventure, inputCls, labelCls }) {
@@ -364,7 +364,7 @@ function AdventureScriptsSection({ adventure, inputCls, labelCls }) {
 
   const clearHook = (key) => persist(
     { [key]: '' },
-    'Hook removido. Se existir script global, o turno volta a usá-lo.',
+    'Gancho removido. Se existir script global, o turno volta a usá-lo.',
   )
 
   const busy = loading || saving
@@ -376,10 +376,10 @@ function AdventureScriptsSection({ adventure, inputCls, labelCls }) {
           Scripts da aventura
         </h3>
         <p className="mt-0.5 text-xs text-muted">
-          Cada hook salvo aqui substitui só o da aventura aberta. Campo vazio não grava nada nesta aventura:
-          o turno usa <code>script:global:*</code> daquele hook, se existir. Limpar apaga a chave da aventura
-          e devolve esse fallback. O global não muda nesta tela. O script é validado ao salvar e só roda nos
-          hooks do turno.
+          Cada gancho salvo aqui substitui só o da aventura aberta. Campo vazio não grava nada nesta aventura:
+          o turno usa <code>script:global:*</code> daquele gancho, se existir. Limpar apaga a chave da aventura
+          e volta a valer o global. O global não muda nesta tela. O script é validado ao salvar e só roda nos
+          ganchos do turno.
         </p>
       </div>
 
@@ -413,7 +413,7 @@ function AdventureScriptsSection({ adventure, inputCls, labelCls }) {
                   disabled={busy}
                   spellCheck={false}
                   aria-label={`Script de ${hook.label}`}
-                  placeholder="Vazio = usar o script global deste hook"
+                  placeholder="Vazio = usar o script global deste gancho"
                   className={`${inputCls} resize-y font-mono text-xs disabled:opacity-60`}
                 />
                 <div className="mt-1 flex justify-end">
@@ -671,7 +671,7 @@ function VoiceSettingsSection({ inputCls, labelCls }) {
           />
         )}
         <label className="block">
-          <span className={labelCls}>Timeout (s)</span>
+          <span className={labelCls}>Tempo limite (s)</span>
           <input
             type="number"
             min={1}
@@ -787,7 +787,7 @@ function ImageSettingsSection({ inputCls, labelCls }) {
   const clearKey = async () => {
     try {
       await api.putImageSettings({ openai_api_key: '' }) // string vazia remove a chave (contrato)
-      toast('OpenAI image API key cleared.', 'ok')
+      toast('Chave da API de imagem removida.', 'ok')
       load()
     } catch (e) {
       toast(e.message)
@@ -822,10 +822,10 @@ function ImageSettingsSection({ inputCls, labelCls }) {
             onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
             className="accent-accent-600"
           />
-          Enabled
+          Ligadas
         </label>
         <label className="flex flex-1 items-center gap-2 text-sm text-secondary">
-          <span className="text-xs font-semibold uppercase tracking-wide text-muted">Provider</span>
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted">Provedor</span>
           <select
             value={form.provider}
             onChange={(e) => setForm({ ...form, provider: e.target.value })}
@@ -876,7 +876,7 @@ function ImageSettingsSection({ inputCls, labelCls }) {
       ) : form.provider === 'sdwebui' ? (
         <>
           <label className="block">
-            <span className={labelCls}>sdwebui base URL</span>
+            <span className={labelCls}>URL base do sdwebui</span>
             <input
               value={form.sdwebui_base_url}
               onChange={(e) => setForm({ ...form, sdwebui_base_url: e.target.value })}
@@ -898,7 +898,7 @@ function ImageSettingsSection({ inputCls, labelCls }) {
               />
             </label>
             <label className="block">
-              <span className={labelCls}>Width</span>
+              <span className={labelCls}>Largura</span>
               <input
                 type="number"
                 min={64}
@@ -909,7 +909,7 @@ function ImageSettingsSection({ inputCls, labelCls }) {
               />
             </label>
             <label className="block">
-              <span className={labelCls}>Height</span>
+              <span className={labelCls}>Altura</span>
               <input
                 type="number"
                 min={64}
@@ -921,7 +921,7 @@ function ImageSettingsSection({ inputCls, labelCls }) {
             </label>
           </div>
           <label className="block">
-            <span className={labelCls}>Negative prompt</span>
+            <span className={labelCls}>Prompt negativo</span>
             <textarea
               value={form.negative_prompt}
               onChange={(e) => setForm({ ...form, negative_prompt: e.target.value })}
@@ -933,7 +933,7 @@ function ImageSettingsSection({ inputCls, labelCls }) {
       ) : (
         <>
           <label className="block">
-            <span className={labelCls}>OpenAI-compatible base URL</span>
+            <span className={labelCls}>URL base (compatível com OpenAI)</span>
             <input
               value={form.openai_base_url}
               onChange={(e) => setForm({ ...form, openai_base_url: e.target.value })}
@@ -943,7 +943,7 @@ function ImageSettingsSection({ inputCls, labelCls }) {
           </label>
           <label className="block">
             <span className={labelCls}>
-              API key {loaded.openai_api_key ? `(current: ${loaded.openai_api_key})` : '(none set)'} — write-only
+              Chave da API {loaded.openai_api_key ? `(atual: ${loaded.openai_api_key})` : '(nenhuma)'} — só escrita
             </span>
             <div className="flex gap-2">
               <input
@@ -951,7 +951,7 @@ function ImageSettingsSection({ inputCls, labelCls }) {
                 autoComplete="new-password"
                 value={form.openai_api_key}
                 onChange={(e) => setForm({ ...form, openai_api_key: e.target.value })}
-                placeholder={loaded.openai_api_key ? `Current: ${loaded.openai_api_key}` : 'Leave blank to keep current key'}
+                placeholder={loaded.openai_api_key ? `Atual: ${loaded.openai_api_key}` : 'Em branco mantém a chave atual'}
                 className={inputCls}
               />
               {loaded.openai_api_key && (
@@ -959,7 +959,7 @@ function ImageSettingsSection({ inputCls, labelCls }) {
                   onClick={clearKey}
                   className="shrink-0 rounded-lg border border-danger-900 px-3 text-xs text-danger-400 hover:bg-danger-950"
                 >
-                  Clear
+                  Remover
                 </button>
               )}
             </div>
@@ -988,11 +988,11 @@ function ImageSettingsSection({ inputCls, labelCls }) {
       )}
 
       <label className="block">
-        <span className={labelCls}>Style suffix</span>
+        <span className={labelCls}>Sufixo de estilo</span>
         <input
           value={form.style_suffix}
           onChange={(e) => setForm({ ...form, style_suffix: e.target.value })}
-          placeholder="appended to every image prompt (e.g. 'digital painting, cinematic light')"
+          placeholder="vai no fim de todo prompt de imagem (ex.: 'digital painting, cinematic light')"
           className={inputCls}
         />
       </label>

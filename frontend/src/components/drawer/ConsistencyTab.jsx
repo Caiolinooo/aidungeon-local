@@ -112,7 +112,7 @@ export default function ConsistencyTab({ adventure }) {
         <div className="flex min-w-0 items-center gap-2">
           <ShieldCheck className="h-4 w-4 shrink-0 text-accent-pri" />
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-primary">Cross-check</p>
+            <p className="text-sm font-semibold text-primary">Checagem cruzada</p>
             <p className="truncate text-[11px] text-muted">
               {report
                 ? `${checks.length} verificações · ${counts.ok || 0} ok · ${counts.warn || 0} aviso(s) · ${counts.error || 0} erro(s)`
