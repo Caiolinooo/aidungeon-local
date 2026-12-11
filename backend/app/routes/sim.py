@@ -383,13 +383,19 @@ def _character_view(sim: dict, actor: dict | None) -> dict:
         "slots": gear.slots(sim),
         "armor_class": gear.armor_class(actor) if actor else None,
         "resources": gear.public_resources(sim, actor),
-        "traits": traits.public(sim, actor, pack),
+        "traits": _usable_traits(sim, actor, traits.public(sim, actor, pack)),
         "party": party_mod.public(sim),
         "ended": ending.ended(sim),
         "premade": premade.public(sim, actor),
         "attribute_names": world.attribute_names(sim),
         "realms": realms.public(sim),
     }
+
+
+def _usable_traits(sim: dict, actor: dict | None, view: dict) -> dict:
+    """Aba Regras e atalhos "Usar": cada poder diz se dá para usar agora e por quê."""
+    gear.mark_powers(sim, actor, view.get("powers"))
+    return view
 
 
 def _mutate_actor(adventure_id: str, user: str, fn) -> dict:

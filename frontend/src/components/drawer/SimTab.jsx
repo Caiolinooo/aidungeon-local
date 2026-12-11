@@ -419,7 +419,8 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
                     )}
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || itemInfo[row.name]?.usable === false}
+                      title={itemInfo[row.name]?.usable_reason || undefined}
                       className="text-[11px] text-accent-pri hover:underline disabled:opacity-40"
                       onClick={() => act({ kind: 'use_item', item: row.name })}
                     >
