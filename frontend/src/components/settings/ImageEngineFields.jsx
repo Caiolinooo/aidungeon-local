@@ -373,7 +373,7 @@ export default function ImageEngineFields({ form, onChange, inputCls, labelCls }
           />
         </label>
         <label className="block">
-          <span className={labelCls}>Frames</span>
+          <span className={labelCls}>Quadros</span>
           <input
             type="number"
             min="5"

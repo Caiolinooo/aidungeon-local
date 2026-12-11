@@ -274,7 +274,7 @@ export default function ProviderProfilesTab({
             className="flex items-center gap-1.5 rounded-xl border border-subtle bg-elevated px-3 py-1.5 text-xs font-semibold text-secondary hover:text-primary transition"
           >
             <Download className="w-3.5 h-3.5 text-accent-pri" />
-            <span>Salvar setup atual</span>
+            <span>Salvar configuração atual</span>
           </button>
           <button
             type="button"
@@ -299,7 +299,7 @@ export default function ProviderProfilesTab({
             </h3>
             <p className="text-[11px] text-secondary mt-0.5">
               Salva todas as URLs, modelos e chaves ativas agora em um único perfil (no servidor, sem precisar redigitar senhas).
-              Ideal para guardar seu setup Local / VM antes de testar APIs externas.
+              Ideal para guardar sua configuração Local / VM antes de testar APIs externas.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -450,7 +450,7 @@ export default function ProviderProfilesTab({
                     ? 'Chave será removida ao salvar'
                     : draft.api_key_masked
                       ? `Atual: ${draft.api_key_masked} (em branco mantém)`
-                      : 'Cole sua API key (opcional para servidores locais)'
+                      : 'Cole sua chave de API (opcional para servidores locais)'
                 }
                 className={inputCls}
               />
@@ -857,8 +857,8 @@ export default function ProviderProfilesTab({
           <div className="space-y-1">
             <h3 className="text-sm font-bold text-primary">Nenhum perfil de provedor salvo ainda</h3>
             <p className="text-xs text-secondary max-w-md mx-auto">
-              Capture seu setup atual da VM/local ou crie perfis para OpenAI, OpenRouter, Together, Groq, Fireworks, etc.
-              Você salva cada API key uma só vez e reaproveita em todas as soluções do provedor.
+              Capture sua configuração atual da VM/local ou crie perfis para OpenAI, OpenRouter, Together, Groq, Fireworks, etc.
+              Você salva cada chave de API uma só vez e reaproveita em todas as soluções do provedor.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -868,7 +868,7 @@ export default function ProviderProfilesTab({
               className="flex items-center gap-1.5 rounded-xl border border-subtle bg-elevated px-3.5 py-2 text-xs font-semibold text-primary hover:border-accent-pri/50 transition"
             >
               <Download className="w-3.5 h-3.5 text-accent-pri" />
-              <span>Salvar setup atual como perfil</span>
+              <span>Salvar configuração atual como perfil</span>
             </button>
             <button
               type="button"

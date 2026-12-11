@@ -164,7 +164,7 @@ export default function Settings() {
     { label: '128k', val: 131072 },
   ]
     .filter((preset) => preset.val <= contextSizeMax)
-    .concat([{ label: `${Math.round(contextSizeMax / 1024)}k Max`, val: contextSizeMax }])
+    .concat([{ label: `${Math.round(contextSizeMax / 1024)}k máx.`, val: contextSizeMax }])
 
   const voiceOptions = [
     ...(voiceForm.voices || ['M1', 'M2', 'M3', 'F1', 'F2', 'F3']).map((voice) => ({
@@ -392,9 +392,9 @@ export default function Settings() {
         active: res.active || { llm: null, image: null, voice: null, embeddings: null },
         templates: res.templates || providerProfiles.templates,
       })
-      toast(`Setup atual salvo no perfil "${res.profile?.name}".`, 'ok')
+      toast(`Configuração atual salva no perfil "${res.profile?.name}".`, 'ok')
     } catch (e) {
-      toast('Falha ao capturar setup atual: ' + e.message)
+      toast('Falha ao capturar a configuração atual: ' + e.message)
       throw e
     }
   }
@@ -855,7 +855,7 @@ export default function Settings() {
                     {llmHealth && (
                       <span className="flex items-center gap-1 rounded-full bg-accent-950/60 border border-accent-800 px-2.5 py-1 text-[11px] font-mono text-accent-pri">
                         <span className="w-1.5 h-1.5 rounded-full bg-accent-500 animate-pulse" />
-                        {llmHealth.status === 'ok' ? 'Online' : 'Warning'}
+                        {llmHealth.status === 'ok' ? 'Online' : 'Aviso'}
                       </span>
                     )}
                   </div>
@@ -875,7 +875,7 @@ export default function Settings() {
                   {/* Server Connection */}
                   <div className="rounded-2xl border border-subtle bg-surface p-4 space-y-4">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                      Endpoint & Model
+                      Endpoint e modelo
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <SettingField label="URL base" labelClassName={labelCls}>
@@ -1122,7 +1122,7 @@ export default function Settings() {
                             imageForm.provider === 'openai_compatible' ? 'bg-surface text-primary shadow font-semibold' : 'text-secondary'
                           }`}
                         >
-                          OpenAI Compatible
+                          Compatível com OpenAI
                         </button>
                       </div>
                     </div>
@@ -1259,7 +1259,7 @@ export default function Settings() {
                             type="text"
                             value={imageForm.style_suffix || ''}
                             onChange={(e) => setImageForm({ ...imageForm, style_suffix: e.target.value })}
-                            placeholder="e.g. photorealistic photograph, natural skin texture"
+                            placeholder="ex.: photorealistic photograph, natural skin texture"
                             className={inputCls}
                           />
                         </div>
@@ -1274,7 +1274,7 @@ export default function Settings() {
                         />
 
                         <p className="text-xs text-secondary">
-                          Os nomes dos arquivos continuam no settings. Este formulário não pede filename.
+                          Os nomes dos arquivos continuam nas configurações. Este formulário não pede o nome do arquivo.
                         </p>
                       </div>
                     ) : (
@@ -1634,7 +1634,7 @@ export default function Settings() {
                   {/* Embeddings Vector Engine */}
                   <div className="rounded-2xl border border-subtle bg-surface p-4 space-y-4">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                      Semantic Embeddings (Retrieval-Augmented Context)
+                      Embeddings semânticos (contexto por busca)
                     </h3>
                     <label className="flex items-center gap-2 text-xs font-semibold text-primary cursor-pointer">
                       <input
@@ -1755,7 +1755,7 @@ export default function Settings() {
                           onChange={(e) =>
                             setScriptingForm({ ...scriptingForm, input_modifier: e.target.value })
                           }
-                          placeholder="# Example:&#10;def modify(action):&#10;    action['text'] = action['text'].strip()&#10;    return action"
+                          placeholder="# Exemplo:&#10;def modify(action):&#10;    action['text'] = action['text'].strip()&#10;    return action"
                           className={`${inputCls} font-mono`}
                         />
                       </SettingField>
@@ -1767,7 +1767,7 @@ export default function Settings() {
                           onChange={(e) =>
                             setScriptingForm({ ...scriptingForm, context_modifier: e.target.value })
                           }
-                          placeholder="# Example:&#10;def modify(context):&#10;    # context is a list of {role, content}&#10;    return context"
+                          placeholder="# Exemplo:&#10;def modify(context):&#10;    # context é uma lista de {role, content}&#10;    return context"
                           className={`${inputCls} font-mono`}
                         />
                       </SettingField>
@@ -1779,7 +1779,7 @@ export default function Settings() {
                           onChange={(e) =>
                             setScriptingForm({ ...scriptingForm, output_modifier: e.target.value })
                           }
-                          placeholder="# Example:&#10;def modify(text):&#10;    return text.replace('  ', ' ')"
+                          placeholder="# Exemplo:&#10;def modify(text):&#10;    return text.replace('  ', ' ')"
                           className={`${inputCls} font-mono`}
                         />
                       </SettingField>
