@@ -1815,3 +1815,36 @@ def post_scene_art_restore(adventure_id: str, signature: str) -> dict:
         ref = _scene_art_ref(conn, adventure_id, signature)
         scene_art.restore_previous(conn, adventure_id, ref)
         return scene_art.state(conn, adventure_id, ref)
+
+
+# ----------------------------------------------------------------- galeria
+@router.get("/images")
+def list_my_images(mine: bool = Query(default=False),
+                   adventure_id: str = Query(default="", max_length=64),
+                   kind: str = Query(default="", max_length=20),
+                   q: str = Query(default="", max_length=200),
+                   favorite: bool = Query(default=False),
+                   collection: str = Query(default="", max_length=120),
+                   limit: int = Query(default=120, ge=1, le=500),
+                   offset: int = Query(default=0, ge=0),
+                   info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Imagens das aventuras de quem pede: as que possui e as que divide.
+
+    Não existe listagem geral: sem `mine=1` a rota recusa, para ninguém
+    receber por engano a arte de outra pessoa.
+    """
+    from app import gallery
+    if not mine:
+        raise GameError.bad_request("validation_error", "use mine=1")
+    with db.session() as conn:
+        return gallery.search(conn, info.user, adventure_id=adventure_id, kind=kind, q=q,
+                              favorite=favorite, collection=collection,
+                              limit=limit, offset=offset)
+
+
+@router.delete("/images/{image_id}", status_code=204)
+def delete_image(image_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> None:
+    """Apaga uma imagem da galeria. Dono da aventura, admin ou quem a enviou."""
+    from app import gallery
+    with db.session() as conn:
+        gallery.delete_image(conn, info.user, image_id)

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../../api.js'
 import { useToast } from '../Toast.jsx'
 import { useSceneClip } from '../useSceneClip.js'
@@ -63,7 +64,8 @@ export default function AvatarsTab({ adventure }) {
   if (npcs.length === 0) {
     return (
       <p className="text-sm text-muted">
-        Nenhum personagem ainda. Crie fichas na aba NPCs para ver os retratos.
+        Nenhum personagem ainda. Crie fichas na aba NPCs para ver os retratos.{' '}
+        <Link to="/galeria" className="text-accent-pri hover:underline">Abrir galeria</Link>
       </p>
     )
   }
@@ -73,9 +75,13 @@ export default function AvatarsTab({ adventure }) {
 
   return (
     <div>
-      <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-secondary">
-        Retratos ({npcs.length})
-      </h3>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-secondary">
+          Retratos ({npcs.length})
+        </h3>
+        {/* Todas as imagens das minhas aventuras, com favoritas e coleções. */}
+        <Link to="/galeria" className="text-xs text-accent-pri hover:underline">Abrir galeria</Link>
+      </div>
 
       <div className="mb-3 flex gap-2 overflow-x-auto pb-1">
         {npcs.map((c) => {

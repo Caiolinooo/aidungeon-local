@@ -52,3 +52,40 @@ export function restoreSceneArt(adventureId, signature) {
 }
 
 export { query as mediaQuery }
+
+// ------------------------------------------------------------------ galeria
+// GET /api/images?mine=1 — só aventuras que a pessoa possui ou divide.
+export function listMyImages(filters = {}) {
+  const { adventureId, kind, q, favorite, collection, limit, offset } = filters
+  return request(`/images${query({
+    mine: 1, adventure_id: adventureId, kind, q, favorite: favorite ? 1 : '', collection, limit, offset,
+  })}`)
+}
+
+export function markImage(imageId, { collection = '', on = true } = {}) {
+  return request(`/gallery/images/${imageId}/mark`, { method: 'PUT', body: { collection, on } })
+}
+
+export function renameCollection(name, newName) {
+  return request('/gallery/collections', { method: 'PATCH', body: { name, new_name: newName } })
+}
+
+export function deleteCollection(name) {
+  return request(`/gallery/collections/${encodeURIComponent(name)}`, { method: 'DELETE' })
+}
+
+export function deleteImage(imageId) {
+  return request(`/images/${imageId}`, { method: 'DELETE' })
+}
+
+export function getPortraitProgress(adventureId) {
+  return request(`/gallery/adventures/${adventureId}/portraits`)
+}
+
+export function queueMissingPortraits(adventureId) {
+  return request(`/gallery/adventures/${adventureId}/portraits`, { method: 'POST', body: {} })
+}
+
+export function fetchImageFile(imageId) {
+  return fetchBlob(`/images/${imageId}`)
+}
