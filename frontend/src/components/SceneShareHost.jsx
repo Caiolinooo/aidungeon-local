@@ -2,10 +2,14 @@ import { useCallback, useEffect, useState } from 'react'
 
 import {
   createSceneShare, listSceneShares, patchSceneShare, previewSceneShare, revokeSceneShare,
+  setSceneSharePlayers,
 } from '../api/community.js'
 import Modal from './Modal.jsx'
 import { useToast } from './Toast.jsx'
-import { QUICK_RANGES, clampRange, lastTurns, rangeLabel, sceneLines, shareUrl } from './sharedSceneView.js'
+import {
+  PLAYER_RULES, QUICK_RANGES, canTogglePublic, clampRange, lastTurns, rangeLabel, sceneLines,
+  shareLinkNote, shareScope, shareUrl,
+} from './sharedSceneView.js'
 
 export const SHARE_SCENE_EVENT = 'aidl:share-scene'
 
@@ -40,7 +44,7 @@ function ShareScene({ adventureId, onClose }) {
 
   // A prévia acompanha a faixa (com um respiro enquanto a pessoa digita).
   useEffect(() => {
-    if (!meta || meta.last_seq == null) return undefined
+    if (!meta || meta.last_seq == null || meta.can_share === false) return undefined
     let cancel = false
     const timer = setTimeout(() => {
       previewSceneShare(adventureId, range.from, range.to)
@@ -81,7 +85,7 @@ function ShareScene({ adventureId, onClose }) {
   const create = () => run(async () => {
     const fixed = clampRange(range.from, range.to, meta.first_seq, meta.last_seq, meta.max_turns)
     const share = await createSceneShare(adventureId, {
-      from_seq: fixed.from, to_seq: fixed.to, title, public: open,
+      from_seq: fixed.from, to_seq: fixed.to, title, public: open && shareScope(meta).canPublic,
     })
     setTitle('')
     await copy(share.path)
@@ -90,10 +94,68 @@ function ShareScene({ adventureId, onClose }) {
   if (!meta) {
     return <Modal title="Compartilhar cena" onClose={onClose}><p className="text-sm text-muted">Carregando…</p></Modal>
   }
-  if (meta.last_seq == null) {
+  const scope = shareScope(meta)
+  const links = meta.shares.length > 0 && (
+    <div>
+      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Links ativos</div>
+      <ul className="flex flex-col gap-2">
+        {meta.shares.map((share) => (
+          <li key={share.token} className="flex flex-wrap items-center gap-2 rounded-lg border border-subtle p-2 text-sm">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-primary">{share.title || rangeLabel(share.from_seq, share.to_seq)}</span>
+              <span className="text-xs text-muted">{shareLinkNote(share, scope)}</span>
+            </span>
+            {!share.paused && (
+              <>
+                <button type="button" onClick={() => copy(share.path)} className="rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary hover:bg-elevated">Copiar</button>
+                <a href={share.path} target="_blank" rel="noreferrer" className="rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary hover:bg-elevated">Abrir</a>
+              </>
+            )}
+            {canTogglePublic(share) && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => run(() => patchSceneShare(adventureId, share.token, { public: !share.public }))}
+                className="rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary hover:bg-elevated disabled:opacity-50"
+              >
+                {share.public ? 'Exigir login' : 'Tornar público'}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => run(async () => { await revokeSceneShare(adventureId, share.token); toast('Link revogado.') })}
+              className="rounded-lg border border-danger-900 px-3 py-1.5 text-xs text-danger-300 hover:bg-danger-950 disabled:opacity-50"
+            >
+              Revogar
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+  const playersRule = scope.owner && (
+    <label className="flex flex-col gap-1 text-xs text-muted" data-testid="share-players-rule">
+      Jogadores da mesa
+      <select
+        value={meta.players || 'accounts'}
+        disabled={busy}
+        onChange={(event) => run(() => setSceneSharePlayers(adventureId, event.target.value))}
+        className={inputCls}
+      >
+        {PLAYER_RULES.map((rule) => <option key={rule.value} value={rule.value}>{rule.label}</option>)}
+      </select>
+      <span>Eles só compartilham cenas de que participaram, e você é avisado a cada link.</span>
+    </label>
+  )
+  if (!scope.canShare || !scope.hasTurns) {
     return (
       <Modal title="Compartilhar cena" onClose={onClose}>
-        <p className="text-sm text-muted">Esta aventura ainda não tem turnos para compartilhar.</p>
+        <div className="flex flex-col gap-4" data-testid="share-scene">
+          <p className="text-sm text-muted">{scope.blocked || scope.empty}</p>
+          {playersRule}
+          {links}
+        </div>
       </Modal>
     )
   }
@@ -101,10 +163,7 @@ function ShareScene({ adventureId, onClose }) {
   return (
     <Modal title="Compartilhar cena" onClose={onClose} wide minimizable={false}>
       <div className="flex flex-col gap-4" data-testid="share-scene">
-        <p className="text-sm text-secondary">
-          O link mostra só os turnos escolhidos: texto, quem fala e as imagens de cena deles.
-          Fichas, memória, o resto da história e o chat da mesa ficam de fora.
-        </p>
+        <p className="text-sm text-secondary">{scope.intro}</p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-[7rem_7rem_1fr]">
           <label className="flex flex-col gap-1 text-xs text-muted">
             Do turno
@@ -178,47 +237,18 @@ function ShareScene({ adventureId, onClose }) {
             Criar link
           </button>
         </div>
-        <label className="flex min-h-9 items-center gap-2 text-sm text-primary">
-          <input type="checkbox" checked={open} onChange={(event) => setOpen(event.target.checked)} />
-          Público: abre sem login
-          <span className="text-xs text-muted">(desmarcado, só contas deste servidor veem)</span>
-        </label>
-
-        {meta.shares.length > 0 && (
-          <div>
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Links ativos</div>
-            <ul className="flex flex-col gap-2">
-              {meta.shares.map((share) => (
-                <li key={share.token} className="flex flex-wrap items-center gap-2 rounded-lg border border-subtle p-2 text-sm">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-primary">{share.title || rangeLabel(share.from_seq, share.to_seq)}</span>
-                    <span className="text-xs text-muted">
-                      {rangeLabel(share.from_seq, share.to_seq)} · {share.public ? 'público' : 'só contas do servidor'}
-                    </span>
-                  </span>
-                  <button type="button" onClick={() => copy(share.path)} className="rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary hover:bg-elevated">Copiar</button>
-                  <a href={share.path} target="_blank" rel="noreferrer" className="rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary hover:bg-elevated">Abrir</a>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => run(() => patchSceneShare(adventureId, share.token, { public: !share.public }))}
-                    className="rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary hover:bg-elevated disabled:opacity-50"
-                  >
-                    {share.public ? 'Exigir login' : 'Tornar público'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => run(async () => { await revokeSceneShare(adventureId, share.token); toast('Link revogado.') })}
-                    className="rounded-lg border border-danger-900 px-3 py-1.5 text-xs text-danger-300 hover:bg-danger-950 disabled:opacity-50"
-                  >
-                    Revogar
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
+        {scope.canPublic ? (
+          <label className="flex min-h-9 items-center gap-2 text-sm text-primary">
+            <input type="checkbox" checked={open} onChange={(event) => setOpen(event.target.checked)} />
+            Público: abre sem login
+            <span className="text-xs text-muted">(desmarcado, só contas deste servidor veem)</span>
+          </label>
+        ) : (
+          <p className="text-xs text-muted">Nesta mesa, o seu link abre só para contas deste servidor.</p>
         )}
+        {playersRule}
+
+        {links}
       </div>
     </Modal>
   )

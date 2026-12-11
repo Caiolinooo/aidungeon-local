@@ -1,8 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { usePrefsSync } from './hooks/usePrefsSync.js';
-
-const THEME_KEY = 'aidl_theme';
-const PREFS_KEY = 'aidl_reader_prefs';
+import { PREFS_KEY, THEME_KEY } from './prefsSync.js';
 
 const DEFAULT_PREFS = {
   fontSize: 19, // 14 to 22

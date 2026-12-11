@@ -24,6 +24,13 @@ export function notificationView(item = {}) {
       }
     case 'follow':
       return { text: `${by} começou a seguir você.`, to: p.by ? profilePath(p.by) : '/catalog' }
+    case 'scene_share':
+      // Para o dono da mesa: um jogador criou um link de cena (dá para revogar
+      // em Mais ações → Compartilhar cena).
+      return {
+        text: `${by} compartilhou uma cena de ${p.title ? `«${p.title}»` : 'uma mesa sua'}.`,
+        to: p.adventure_id ? `/play/${encodeURIComponent(p.adventure_id)}` : '/',
+      }
     default:
       return { text: 'Novidade no servidor.', to: '/catalog' }
   }
