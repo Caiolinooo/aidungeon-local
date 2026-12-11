@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   boundsOf, convexHull, fitView, neighborInDirection, reachableFrom, regionBorders,
-  roadsOf, spacingOf, terrainCells, zoomView,
+  roadsOf, spacingOf, terrainCells, zoomView, artFileProblem, ART_MAX_BYTES,
 } from '../src/components/worldMapView.js'
 
 const loc = (id, x, y, extra = {}) => ({ id, title: id, position: { x, y }, links: [], ...extra })
@@ -132,4 +132,16 @@ test('travel request and the guards that hold a trip', async () => {
   assert.match(travelBlocker({ generating: true }), /narração/)
   assert.match(travelBlocker({ adventureOver: true, coopActive: true }), /terminou/)
   assert.match(travelBlocker({ needsCharacter: true }), /personagem/)
+})
+
+test('a ilustração enviada pelo dono precisa ser PNG, JPEG ou WebP de até 8 MB', () => {
+  assert.equal(artFileProblem(null), 'Escolha um arquivo de imagem.')
+  assert.equal(artFileProblem({ name: 'porto.png', type: 'image/png', size: 2048 }), '')
+  assert.equal(artFileProblem({ name: 'porto.JPG', type: 'image/jpeg', size: 2048 }), '')
+  // Navegador que não informa o tipo: vale a extensão.
+  assert.equal(artFileProblem({ name: 'porto.webp', type: '', size: 2048 }), '')
+  assert.equal(artFileProblem({ name: 'porto.gif', type: 'image/gif', size: 2048 }), 'Envie uma imagem PNG, JPEG ou WebP.')
+  assert.equal(artFileProblem({ name: 'porto.txt', type: '', size: 2048 }), 'Envie uma imagem PNG, JPEG ou WebP.')
+  assert.equal(artFileProblem({ name: 'porto.png', type: 'image/png', size: 0 }), 'O arquivo está vazio.')
+  assert.equal(artFileProblem({ name: 'porto.png', type: 'image/png', size: ART_MAX_BYTES + 1 }), 'A imagem passa de 8 MB.')
 })

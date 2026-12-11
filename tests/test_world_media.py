@@ -271,3 +271,111 @@ def test_cancelled_world_art_job_publishes_nothing(client, tmp_path, monkeypatch
     with db.session() as conn:
         assert conn.execute("SELECT COUNT(*) FROM media_images").fetchone()[0] == 0
     assert client.delete(f"{base}/jobs/nope").status_code == 404
+
+
+# ------------------------------------ ilustração do lugar escolhida pelo dono
+def _place(tmp_path) -> tuple[dict, dict]:
+    with db.session() as conn:
+        adv = db.insert_adventure(conn, title="Costa", owner="tester")
+        porto = db.insert_card(conn, adv["id"], type="location", title="Porto")
+    return adv, porto
+
+
+def test_owner_uploads_or_picks_the_illustration_of_a_place(client, tmp_path):
+    use_tmp_storage(tmp_path)
+    adv, porto = _place(tmp_path)
+    path = f"/api/adventures/{adv['id']}/map/locations/{porto['id']}/illustration"
+    assert client.get(f"/api/adventures/{adv['id']}/map").json()["can_set_art"] is True
+
+    sent = client.post(path, data={"mode": "upload"}, files={"file": ("porto.jpg", _jpeg(), "image/jpeg")})
+    assert sent.status_code == 200, sent.text
+    uploaded = sent.json()
+    assert uploaded["status"] == "ready" and uploaded["card_id"] == porto["id"]
+    with db.session() as conn:
+        latest = world_map.latest_location_image(conn, adv["id"], porto["id"])
+        row = db.get_image(conn, uploaded["image"]["id"])
+        assert conn.execute("SELECT uploaded_by FROM images WHERE id=?",
+                            (row["id"],)).fetchone()[0] == "tester"
+    assert latest["id"] == uploaded["image"]["id"] and row["kind"] == "location"
+    assert Path(row["file_path"]).read_bytes().startswith(b"\x89PNG")
+    # O mapa já mostra a ilustração nova no lugar.
+    shown = {loc["id"]: loc for loc in client.get(f"/api/adventures/{adv['id']}/map").json()["locations"]}
+    assert shown[porto["id"]]["image"]["id"] == uploaded["image"]["id"]
+
+    # Da galeria: uma cópia própria; a enviada antes continua guardada.
+    mine = _gallery_image(tmp_path, "tester")
+    picked = client.post(path, data={"mode": "image_id", "image_id": mine["id"]})
+    assert picked.status_code == 200, picked.text
+    with db.session() as conn:
+        assert world_map.latest_location_image(conn, adv["id"], porto["id"])["id"] == picked.json()["image"]["id"]
+        assert db.get_image(conn, uploaded["image"]["id"]) is not None
+    assert picked.json()["image"]["id"] not in (mine["id"], uploaded["image"]["id"])
+
+
+def test_place_illustration_is_owner_only_and_validated(client, tmp_path):
+    use_tmp_storage(tmp_path)
+    adv, porto = _place(tmp_path)
+    ana, beto = _user("ana"), _user("beto")
+    with db.session() as conn:
+        ada = db.insert_card(conn, adv["id"], type="character", title="Ada")
+        db.share_adventure(conn, adv["id"], "ana")
+    path = f"/api/adventures/{adv['id']}/map/locations/{porto['id']}/illustration"
+    upload = {"files": {"file": ("porto.jpg", _jpeg(), "image/jpeg")}, "data": {"mode": "upload"}}
+    # Participante vê o mapa, mas não troca a ilustração; estranho nem vê a aventura.
+    assert client.get(f"/api/adventures/{adv['id']}/map", headers=ana).json()["can_set_art"] is False
+    assert client.post(path, headers=ana, **upload).status_code == 403
+    assert client.post(path, headers=beto, **upload).status_code == 404
+    # Só lugar tem ilustração; arquivo ruim e imagem de outra pessoa são recusados.
+    assert client.post(path.replace(porto["id"], ada["id"]), **upload).status_code == 404
+    assert client.post(path, data={"mode": "upload"},
+                       files={"file": ("x.txt", b"nada", "text/plain")}).status_code == 422
+    assert client.post(path, data={"mode": "upload"}).status_code == 400
+    assert client.post(path, data={"mode": "generate"}).status_code == 400
+    assert client.post(path, data={"mode": "image_id"}).status_code == 400
+    theirs = _gallery_image(tmp_path, "beto")
+    assert client.post(path, data={"mode": "image_id", "image_id": theirs["id"]}).status_code == 404
+    with db.session() as conn:
+        assert world_map.latest_location_image(conn, adv["id"], porto["id"]) is None
+
+
+def test_card_art_from_the_scenario_editor_uses_the_world_loras(client, tmp_path, monkeypatch):
+    from app import image_client
+    use_tmp_storage(tmp_path)
+    seen: list[dict] = []
+
+    def fake_generate(cfg, prompt, *, adventure_id, image_id, **kwargs):
+        seen.append(cfg)
+        directory = tmp_path / "imgs" / adventure_id
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{image_id}.png"
+        path.write_bytes(PNG_BYTES)
+        return {"file_path": str(path), "width": 1024, "height": 1024, "provider": "comfyui"}
+
+    monkeypatch.setattr(image_client, "generate_image", fake_generate)
+    # Este ComfyUI tem só um dos dois LoRAs do mundo.
+    monkeypatch.setattr(image_client, "installed_loras",
+                        lambda cfg, transport=None: ["aquarela.safetensors", "do-modelo.safetensors"])
+    with db.session() as conn:
+        db.set_setting(conn, "image.provider", json.dumps("comfyui"))
+        db.set_setting(conn, "image.comfyui_loras", json.dumps([{"name": "do-modelo.safetensors", "strength": 0.5}]))
+    _enable_images()
+    scenario = _scenario(client)
+    world = {"rules": "d20", "image_loras": [
+        {"name": "aquarela.safetensors", "strength": 0.7, "trigger": "watercolor wash"},
+        {"name": "ausente.safetensors", "strength": 0.9}]}
+    assert client.put(f"/api/scenarios/{scenario['id']}/world", json={"config": world}).status_code == 200
+    base = f"/api/scenarios/{scenario['id']}/media"
+    form = {"mode": "generate", "title": "Ada Vane", "card_type": "character", "entry": "Capitã do porto."}
+    assert client.post(f"{base}/cards", data=form).status_code == 200
+    assert jobs.process_pending(pipeline_transport()) == 1
+    assert len(seen) == 1
+    # O LoRA do mundo entra na frente do LoRA do modelo; o que a máquina não tem fica de fora.
+    assert [item["name"] for item in seen[0]["comfyui_loras"]] == ["aquarela.safetensors", "do-modelo.safetensors"]
+    assert seen[0]["comfyui_loras"][0]["strength"] == 0.7
+    assert seen[0]["lora_trigger"] == "watercolor wash"
+
+    # Mundo sem LoRA: a arte sai só com os do modelo, como antes.
+    other = _scenario(client)
+    assert client.post(f"/api/scenarios/{other['id']}/media/cards", data=form).status_code == 200
+    assert jobs.process_pending(pipeline_transport()) == 1
+    assert [item["name"] for item in seen[1]["comfyui_loras"]] == ["do-modelo.safetensors"]

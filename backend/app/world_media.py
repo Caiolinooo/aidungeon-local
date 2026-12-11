@@ -87,6 +87,34 @@ def request_generation(conn, scenario: dict, *, owner: str, title: str, card_typ
                               ref=card_key(title), payload=payload)
 
 
+def scenario_image_settings(conn, scenario: dict | None) -> dict:
+    """Config de imagem com os LoRAs de estilo do mundo do cenário na frente
+    dos LoRAs do modelo, como a arte dentro do jogo (image_client.effective_settings
+    com aventura). LoRA que este ComfyUI não tem fica de fora."""
+    from app import image_client
+    from app.sim import world
+    cfg = image_client.effective_settings(conn)
+    if (cfg.get("provider") or "") != "comfyui":
+        return cfg
+    config = (scenario or {}).get("world_config")
+    try:
+        wanted = world.clean_loras((config or {}).get("image_loras") or []) if isinstance(config, dict) else []
+    except ValueError:
+        wanted = []
+    if not wanted:
+        return cfg
+    have = image_client.installed_loras(cfg)
+    extra = wanted if have is None else [item for item in wanted if item["name"] in have]
+    if extra:
+        names = {item["name"] for item in extra}
+        cfg["comfyui_loras"] = extra + [
+            item for item in cfg.get("comfyui_loras") or [] if item.get("name") not in names]
+        triggers = [item["trigger"] for item in extra if item.get("trigger")]
+        if triggers:
+            cfg["lora_trigger"] = ", ".join(triggers)
+    return cfg
+
+
 @media_jobs.executor("card_image")
 def _execute_card_image(job: dict, transport: Any) -> dict:
     from app import image_client, image_english, settings_store
@@ -97,7 +125,8 @@ def _execute_card_image(job: dict, transport: Any) -> dict:
     if not prompt or not scenario_id:
         raise GameError(500, "generation_failed", "card image job has no prompt")
     with db.session() as conn:
-        img_cfg = image_client.effective_settings(conn)
+        # Com os LoRAs de estilo do mundo, como a arte dentro do jogo.
+        img_cfg = scenario_image_settings(conn, db.get_scenario(conn, scenario_id))
         llm_cfg = settings_store.effective_llm_settings(conn)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_generation_disabled",
