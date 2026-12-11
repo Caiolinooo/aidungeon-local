@@ -121,6 +121,35 @@ _STATIC_FIELDS = {
     "triggers": [("id", "text", 40), ("when", "json", None), ("apply", "json", None), ("recurring", "bool", None)],
 }
 
+# Campos que o exemplo do mundo não mostra, e detalhes de campos compostos:
+# `fields` descreve as linhas de dentro, `options` as escolhas, `ref` a seção de
+# onde vem o valor.
+_EXTRA_FIELDS = {
+    "quests": [("xp", "number", None), ("delivery", "object", None)],
+    "factions": [("rep", "number", None)],
+    "items": [("value", "number", None), ("tier", "text", 40), ("text", "text", 4000), ("dice", "text", 40),
+              ("ability", "text", 40), ("skill", "text", 40), ("heal", "text", 40), ("damage_type", "text", 40)],
+}
+_FIELD_DETAILS = {
+    ("shops", "stock"): {"type": "rows", "fields": [
+        {"key": "name", "type": "text", "max_chars": 80}, {"key": "qty", "type": "number"},
+        {"key": "price", "type": "number"}]},
+    ("shops", "faction"): {"ref": "factions"},
+    ("quests", "delivery"): {"fields": [
+        {"key": "npc", "type": "text", "max_chars": 80}, {"key": "item", "type": "text", "max_chars": 80},
+        {"key": "gold", "type": "number"}]},
+}
+
+
+def _options(key: str, name: str) -> list[str] | None:
+    """Escolhas de um campo, lidas das tabelas do motor."""
+    from app.sim import quests, world
+    if (key, name) == ("quests", "status"):
+        return list(quests.STATUSES)
+    if (key, name) == ("game_modes", "difficulty"):
+        return list(world.DIFFICULTY)
+    return None
+
 
 def _type_of(value) -> str:
     if isinstance(value, bool):
@@ -222,6 +251,12 @@ def _section(key: str) -> dict:
                    fields=_example_fields(template) if isinstance(template, list) else [])
     if out["kind"] == "list":
         names = [field["key"] for field in out["fields"]]
+        out["fields"] += [_field(*spec) for spec in _EXTRA_FIELDS.get(key, []) if spec[0] not in names]
+        for field in out["fields"]:
+            field.update(_FIELD_DETAILS.get((key, field["key"]), {}))
+            options = _options(key, field["key"])
+            if options:
+                field["options"] = options
         out["name_field"] = next((name for name in ("name", "title", "id") if name in names), names[0] if names else "")
     if template is not None and out["kind"] != "managed":
         out["example"] = template[0] if isinstance(template, list) and template else template

@@ -8,7 +8,7 @@ import json
 import pytest
 
 from app import db, users, world_assist, world_schema
-from app.sim import state as sim_state, world
+from app.sim import quests, state as sim_state, world
 
 from conftest import TEST_AUTH_USER, add_action, make_adventure
 
@@ -164,6 +164,7 @@ def test_world_schema_is_generated_from_the_world_tables(client):
     fields = {field["key"]: field for field in items["fields"]}
     assert fields["name"] == {"key": "name", "type": "text", "max_chars": 80}
     assert fields["description"]["max_chars"] == 400 and fields["bonuses"]["type"] == "json"
+    assert fields["value"]["type"] == "number" and fields["text"]["max_chars"] == 4000
     assert {f["key"]: f["type"] for f in sections["encounters"]["fields"]}["hostile"] == "bool"
     assert {f["key"]: f["type"] for f in sections["npc_types"]["fields"]}["resistances"] == "tags"
     assert sections["narrator"] == {"key": "narrator", "label": "Instruções ao narrador", "kind": "text",
@@ -173,7 +174,17 @@ def test_world_schema_is_generated_from_the_world_tables(client):
     assert sections["mods"]["kind"] == "managed"
     tasks = {field["key"]: field for field in sections["ai_tasks"]["fields"]}
     assert tasks["story"]["label"] == "Narração" and tasks["image.npc"]["max_chars"] == 400
-    # Todo exemplo de lista passa na validação do mundo com os campos anunciados.
+    # Campos compostos dizem o que têm dentro; escolhas vêm das tabelas do motor.
+    shop = {field["key"]: field for field in sections["shops"]["fields"]}
+    assert shop["stock"]["type"] == "rows" and [f["key"] for f in shop["stock"]["fields"]] == ["name", "qty", "price"]
+    assert shop["faction"]["ref"] == "factions"
+    quest = {field["key"]: field for field in sections["quests"]["fields"]}
+    assert quest["status"]["options"] == list(quests.STATUSES) and quest["xp"]["type"] == "number"
+    assert quest["delivery"]["type"] == "object" and [f["key"] for f in quest["delivery"]["fields"]] == ["npc", "item", "gold"]
+    assert {field["key"]: field for field in sections["factions"]["fields"]}["rep"]["type"] == "number"
+    modes = {field["key"]: field for field in sections["game_modes"]["fields"]}
+    assert modes["difficulty"]["options"] == list(world.DIFFICULTY)
+    # O exemplo de cada lista só usa campos que o esquema anuncia.
     for key, row in sections.items():
         if row["kind"] == "list" and "example" in row:
             assert set(row["example"]) <= {field["key"] for field in row["fields"]} | {"text", "value", "weight"}, key

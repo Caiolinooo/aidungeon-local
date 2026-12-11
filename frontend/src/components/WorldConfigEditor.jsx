@@ -28,6 +28,8 @@ export default function WorldConfigEditor({ scenarioId }) {
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  // JSON que está salvo no servidor, para o editor visual saber o que falta salvar.
+  const [saved, setSaved] = useState(null)
 
   useEffect(() => {
     // Carrega uma vez: fechar e abrir de novo não apaga o que foi editado.
@@ -38,6 +40,7 @@ export default function WorldConfigEditor({ scenarioId }) {
         if (!alive) return
         const config = res?.config || {}
         setText(Object.keys(config).length ? JSON.stringify(config, null, 2) : '')
+        setSaved(JSON.stringify(config))
         setLoaded(true)
       })
       .catch((e) => toast(e.message))
@@ -72,6 +75,7 @@ export default function WorldConfigEditor({ scenarioId }) {
       return
     }
     const res = await putScenarioWorld(scenarioId, parsed.config)
+    setSaved(JSON.stringify(parsed.config))
     setReport({ ok: true, errors: [], warnings: res?.warnings || [], saved: true })
     toast('Mundo salvo. Vale para aventuras novas deste cenário.')
   })
@@ -100,6 +104,10 @@ export default function WorldConfigEditor({ scenarioId }) {
             Entra em cada aventura nova criada deste cenário. Quem joga não vê este JSON; os segredos só chegam ao narrador e ao painel do dono.
           </p>
           {loaded && parsed.config && <WorldEntitiesEditor config={parsed.config} disabled={busy || !loaded}
+            scenarioId={scenarioId} saved={saved} onSaved={(config, res) => {
+              setSaved(JSON.stringify(config))
+              setReport({ ok: true, errors: [], warnings: res?.warnings || [], saved: true })
+            }}
             onChange={config => { setText(JSON.stringify(config, null, 2)); setReport(null) }} />}
           <details>
             <summary className="cursor-pointer text-xs text-zinc-400">Configuração completa (JSON)</summary>

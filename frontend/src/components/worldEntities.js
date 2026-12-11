@@ -1,0 +1,218 @@
+// Lógica pura do editor visual do mundo. O esquema vem do servidor
+// (GET /scenarios/world/schema); aqui ficam as operações sobre o JSON.
+
+const FIELD_LABELS = {
+  id: 'Identificador', name: 'Nome', title: 'Título', description: 'Descrição', category: 'Categoria',
+  slot: 'Espaço de equipamento', bonuses: 'Bônus', gold: 'Ouro', stock: 'Estoque', faction: 'Facção',
+  qty: 'Quantidade', price: 'Preço', xp: 'Experiência ao concluir', delivery: 'Entrega a NPC',
+  npc: 'Entregar a', item: 'Item pedido', rep: 'Reputação inicial', status: 'Estado', stages: 'Estágios',
+  progress_target: 'Meta de progresso', members: 'Membros', backstory: 'História', traits: 'Traços',
+  attributes: 'Atributos', items: 'Itens', instructions: 'Instruções', npc_instructions: 'Instruções para NPCs',
+  difficulty: 'Dificuldade', permadeath: 'Morte definitiva', min: 'A partir de', max: 'Máximo',
+  initial: 'Valor inicial', recharge: 'Recarga', color: 'Cor', usage: 'Uso', region: 'Região', realm: 'Reino',
+  hostile: 'Hostil', weight: 'Peso', theme: 'Tema', secrets: 'Segredos', beats: 'O que acontece',
+  target_turns: 'Duração em turnos', when: 'Quando', apply: 'Efeitos', recurring: 'Repete', known: 'Conhecido',
+  strength: 'Força', trigger: 'Palavra de ativação', min_level: 'Nível mínimo', cooldown: 'Espera', value: 'Valor',
+  tier: 'Raridade', text: 'Texto para ler', narrative: 'Como aparece na história', powers: 'Poderes',
+  skills: 'Perícias', resources: 'Recursos', kinds: 'Tipos', bonus: 'Bônus', creature: 'Criatura',
+  toughness: 'Resistência', conclusion: 'Desfecho', min_quests: 'Missões antes de revelar',
+  dice: 'Dado', ability: 'Atributo', skill: 'Perícia', heal: 'Cura', damage_type: 'Tipo de dano',
+}
+
+export function fieldLabel(field) {
+  return field.label || FIELD_LABELS[field.key] || field.key
+}
+
+export function inferType(value) {
+  if (typeof value === 'boolean') return 'bool'
+  if (typeof value === 'number') return 'number'
+  if (typeof value === 'string') return 'text'
+  if (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string')) return 'tags'
+  return 'json'
+}
+
+function isEmpty(value) {
+  return value === undefined || value === null || value === ''
+    || (Array.isArray(value) && value.length === 0)
+    || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0)
+}
+
+/** Lê "image.npc" dentro de { image: { npc } }. */
+export function getPath(obj, key) {
+  let node = obj
+  for (const part of String(key).split('.')) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return undefined
+    node = node[part]
+  }
+  return node
+}
+
+/** Cópia de `obj` com o campo trocado. Valor vazio tira a chave (e o pai que ficar vazio). */
+export function setPath(obj, key, value, { keepEmpty = false } = {}) {
+  const [head, ...rest] = String(key).split('.')
+  const next = { ...(obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {}) }
+  const inner = rest.length ? setPath(next[head], rest.join('.'), value, { keepEmpty }) : value
+  if (isEmpty(inner) && !(keepEmpty && rest.length === 0)) delete next[head]
+  else next[head] = inner
+  return next
+}
+
+/** Troca uma seção inteira; seção vazia sai do JSON. */
+export function setSection(config, key, value) {
+  const next = { ...config }
+  if (isEmpty(value)) delete next[key]
+  else next[key] = value
+  return next
+}
+
+function rowsOf(config, key) {
+  const rows = config ? config[key] : null
+  return Array.isArray(rows) ? rows : []
+}
+
+/** Seções para o seletor, com a contagem do que já existe. */
+export function sectionOptions(schema, config) {
+  return ((schema && schema.sections) || []).map((section) => {
+    const value = config ? config[section.key] : undefined
+    const count = section.kind === 'list' ? rowsOf(config, section.key).length : isEmpty(value) ? 0 : 1
+    const mark = section.kind === 'list' ? (count ? ` (${count})` : '') : count ? ' •' : ''
+    return { key: section.key, label: `${section.label || section.key}${mark}`, count }
+  })
+}
+
+/** Campos de uma linha: os do esquema e as chaves extras que a linha já tem. */
+export function rowFields(section, row) {
+  const fields = [...((section && section.fields) || [])]
+  const known = new Set(fields.map((field) => field.key.split('.')[0]))
+  if (row && typeof row === 'object' && !Array.isArray(row)) {
+    for (const [key, value] of Object.entries(row)) {
+      if (!known.has(key)) fields.push({ key, type: inferType(value), extra: true })
+    }
+  }
+  return fields
+}
+
+export function rowTitle(section, row, index) {
+  const name = row && typeof row === 'object' ? row[section.name_field] || row.name || row.title || row.id : row
+  const text = typeof name === 'string' ? name.trim() : ''
+  return text || `Sem nome (${index + 1})`
+}
+
+/** Linha nova no fim. Devolve { config, index } ou { error } quando a seção está cheia. */
+export function addRow(config, section) {
+  const rows = rowsOf(config, section.key)
+  if (section.max_rows && rows.length >= section.max_rows) {
+    return { error: `Esta seção aceita no máximo ${section.max_rows}.` }
+  }
+  const row = section.name_field ? { [section.name_field]: '' } : {}
+  return { config: { ...config, [section.key]: [...rows, row] }, index: rows.length }
+}
+
+export function removeRow(config, key, index) {
+  return setSection(config, key, rowsOf(config, key).filter((_, i) => i !== index))
+}
+
+/** Sobe (-1) ou desce (+1) uma linha. Devolve { config, index } com a posição nova. */
+export function moveRow(config, key, index, delta) {
+  const rows = [...rowsOf(config, key)]
+  const target = index + delta
+  if (index < 0 || index >= rows.length || target < 0 || target >= rows.length) return { config, index }
+  ;[rows[index], rows[target]] = [rows[target], rows[index]]
+  return { config: { ...config, [key]: rows }, index: target }
+}
+
+/** Troca um campo de uma linha. O nome fica mesmo vazio, para a linha não sumir ao renomear. */
+export function updateRow(config, section, index, fieldKey, value) {
+  const rows = rowsOf(config, section.key).map((row, i) => (
+    i === index ? setPath(row, fieldKey, value, { keepEmpty: fieldKey === section.name_field }) : row
+  ))
+  return { ...config, [section.key]: rows }
+}
+
+/** Texto que o campo mostra para tipos que se editam como texto. */
+export function fieldText(field, value) {
+  if (value === undefined || value === null) return ''
+  if (field.type === 'tags') return Array.isArray(value) ? value.join(', ') : String(value)
+  if (field.type === 'json') return JSON.stringify(value, null, 2)
+  return String(value)
+}
+
+/** Converte o que foi digitado. Devolve { value } ou { error }. */
+export function parseField(field, text) {
+  const raw = String(text ?? '')
+  if (field.type === 'number') {
+    if (!raw.trim()) return { value: undefined }
+    const number = Number(raw.replace(',', '.'))
+    return Number.isFinite(number) ? { value: number } : { error: 'Use um número.' }
+  }
+  if (field.type === 'tags') {
+    return { value: raw.split(/[,\n]/).map((item) => item.trim()).filter(Boolean) }
+  }
+  if (field.type === 'json') {
+    if (!raw.trim()) return { value: undefined }
+    try {
+      return { value: JSON.parse(raw) }
+    } catch (err) {
+      return { error: `JSON inválido: ${err.message}` }
+    }
+  }
+  return { value: field.max_chars ? raw.slice(0, field.max_chars) : raw }
+}
+
+/** Escolhas de um campo que aponta para outra seção (ex.: a facção do comerciante). */
+export function refOptions(config, ref, current) {
+  const options = rowsOf(config, ref)
+    .filter((row) => row && typeof row === 'object' && (row.id || row.name))
+    .map((row) => ({ value: row.id || row.name, label: row.name || row.id }))
+  if (current && !options.some((option) => option.value === current)) options.push({ value: current, label: current })
+  return options
+}
+
+/** Texto e tom do indicador de salvamento. */
+export function saveLabel({ dirty, saving, error }) {
+  if (saving) return { text: 'salvando…', tone: 'busy' }
+  if (error) return { text: `não salvou: ${error}`, tone: 'danger' }
+  if (dirty) return { text: 'alterações não salvas', tone: 'warn' }
+  return { text: 'salvo', tone: 'ok' }
+}
+
+/**
+ * O que o salvamento automático faz agora. Só entra quando a edição visual
+ * começou de um mundo já salvo (`armed`): colar um JSON ou carregar o exemplo
+ * não grava nada sem o autor mandar.
+ */
+export function autosaveStep({ dirty, armed, saving, canSave }) {
+  if (!canSave || !dirty) return 'idle'
+  if (saving) return 'wait'
+  return armed ? 'save' : 'manual'
+}
+
+/** Põe um registro no começo dos recentes, sem repetir. */
+export function touchRecent(recents, entry, max = 6) {
+  const same = (item) => item.section === entry.section && (item.name || '') === (entry.name || '')
+  return [entry, ...(Array.isArray(recents) ? recents : []).filter((item) => item && !same(item))].slice(0, max)
+}
+
+/** Renomear uma linha não a tira dos recentes. */
+export function renameRecent(recents, section, from, to) {
+  return (Array.isArray(recents) ? recents : []).map((item) => (
+    item.section === section && item.name === from ? { ...item, name: to } : item
+  ))
+}
+
+/** Recentes que ainda existem no mundo, com o rótulo e a posição de agora. */
+export function resolveRecents(recents, config, schema) {
+  const sections = new Map(((schema && schema.sections) || []).map((section) => [section.key, section]))
+  const out = []
+  for (const item of Array.isArray(recents) ? recents : []) {
+    const section = item && sections.get(item.section)
+    if (!section) continue
+    if (section.kind !== 'list') {
+      out.push({ section: section.key, index: -1, label: section.label || section.key })
+      continue
+    }
+    const index = rowsOf(config, section.key).findIndex((row, i) => rowTitle(section, row, i) === item.name)
+    if (index >= 0) out.push({ section: section.key, index, label: `${section.label || section.key} › ${item.name}` })
+  }
+  return out
+}
