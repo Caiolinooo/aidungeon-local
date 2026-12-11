@@ -38,6 +38,7 @@ import TurnResultCard from '../components/TurnResultCard.jsx'
 import SceneConversation from '../components/SceneConversation.jsx'
 import { castCardAction } from '../components/sceneTalk.js'
 import { friendlyTurnError, turnErrorKind } from '../components/playMessages.js'
+import RecapCard, { useRecap } from '../components/RecapCard.jsx'
 import {
   IDEAS_FAILED_TEXT, NO_IDEAS_TEXT, choiceFill, choiceTypeLabel, usableChoices,
 } from '../components/composerView.js'
@@ -1027,6 +1028,8 @@ export default function Play() {
   const simHud = useSimHud(id, hudTrigger)
   // Depois do turno que narrou o fim, nada de ação nem Continuar até o dono reabrir.
   const adventureOver = adventureClosed(simHud)
+  // "Anteriormente…": resumo ao reabrir depois de horas ou de turnos perdidos.
+  const recap = useRecap(id, adventure, actions)
 
   const openInspectorTab = useCallback((tab) => {
     setInspectorTab(tab)
@@ -2133,6 +2136,7 @@ export default function Play() {
 
         {/* Prosa no centro; os retratos ficam na fileira de cima. */}
         <div className="play-story-pane flex min-h-0 min-w-0 max-w-full flex-1 flex-col bg-canvas">
+          <RecapCard view={recap.view} onDismiss={recap.dismiss} widthClass={colWidthCls} />
           <main
             ref={feedRef}
             onScroll={onFeedScroll}
