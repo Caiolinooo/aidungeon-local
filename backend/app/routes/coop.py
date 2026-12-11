@@ -7,7 +7,6 @@ caminho da aventura, porque quem entra ainda não é participante.
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -73,6 +72,8 @@ class NpcLineBody(BaseModel):
 
 class JoinBody(BaseModel):
     code: str = Field(..., min_length=4, max_length=16)
+    # Herói salvo de quem entra ("Meus heróis"); vazio = criar um personagem novo.
+    hero_id: str = Field("", max_length=64)
 
 
 def _visible(conn, adventure_id: str, user: str, *, passive: bool = False) -> dict:
@@ -421,24 +422,18 @@ def delete_invite(adventure_id: str, code: str,
         return {"revoked": True}
 
 
+@join_router.get("/join/{code}")
+def join_preview(code: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Antes de entrar: nome da mesa, lugares e se aceita um herói salvo."""
+    with db.session() as conn:
+        return coop.invite_preview(conn, code, info.user)
+
+
 @join_router.post("/join")
 def join(body: JoinBody, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
-    """Quem tem conta local entra na mesa pelo código e vai criar o personagem."""
+    """Quem tem conta local entra na mesa pelo código. Com `hero_id` já entra com
+    um dos seus heróis salvos; sem ele, vai criar o personagem na mesa."""
     with db.session() as conn:
         adventure_id = coop.redeem_invite(conn, body.code)
-        adv = db.get_adventure(conn, adventure_id)
-        if adv is None:
-            raise GameError(404, "invite_not_found", "convite inválido ou vencido")
-        already = db.can_access_adventure(conn, adv, info.user)
-        if not already:
-            coop.require_seat(conn, adv)
-            try:
-                db.share_adventure(conn, adventure_id, info.user)
-            except sqlite3.IntegrityError:
-                already = True
-            else:
-                events.record(conn, adventure_id, "sharing_changed",
-                              {"username": info.user, "shared": True}, actor=info.user)
-        needs_character = db.player_character(conn, adventure_id, info.user) is None
-    return {"adventure_id": adventure_id, "joined": not already,
-            "needs_character": needs_character}
+    return coop.join_table(adventure_id, info.user, hero_id=body.hero_id,
+                           gate=lambda conn: coop.invited_adventure(conn, body.code))

@@ -24,6 +24,9 @@ o mestre resolver. O dono pode pausar o relógio da rodada aberta
 
 O chat da mesa mora em `coop_chat`: não vira ação, não entra em
 `world_events` e nunca chega ao contexto do narrador.
+
+Entrada (código de convite ou mesa aberta): `join_table` inclui o jogador e,
+se ele escolheu um dos seus heróis salvos, já o põe como personagem dele.
 """
 
 from __future__ import annotations
@@ -1304,3 +1307,88 @@ def redeem_invite(conn: sqlite3.Connection, code: str) -> str:
     if row is None or row["revoked_at"] or row["expires_at"] <= db.utcnow():
         raise GameError(404, "invite_not_found", "convite inválido ou vencido")
     return row["adventure_id"]
+
+
+def invited_adventure(conn: sqlite3.Connection, code: str) -> dict:
+    adv = db.get_adventure(conn, redeem_invite(conn, code))
+    if adv is None:
+        raise GameError(404, "invite_not_found", "convite inválido ou vencido")
+    return adv
+
+
+def invite_preview(conn: sqlite3.Connection, code: str, user: str) -> dict:
+    """O que quem tem o código vê antes de entrar: nome da mesa, lugares e se dá
+    para trazer um herói salvo. Nada da história."""
+    from app import saved_heroes
+    from app.sim import premade, state as sim_state
+    adv = invited_adventure(conn, code)
+    sim = sim_state.load(adv)
+    players = len(db.adventure_participants(conn, adv))
+    limit = table_config(conn, adv["id"])["max_seats"]
+    joined = db.can_access_adventure(conn, adv, user)
+    return {
+        "title": adv.get("title") or "", "owner": adv.get("owner") or "",
+        "players": players, "max_seats": limit, "full": not joined and players >= limit,
+        "joined": joined,
+        "needs_character": db.player_character(conn, adv["id"], user) is None,
+        "heroes_allowed": premade.custom_allowed(sim),
+        "hero_carry": saved_heroes.carry_allowed(sim),
+    }
+
+
+# ------------------------------------------------------------------ entrada
+HERO_KEPT = "Você já tem personagem nesta mesa; o herói não foi usado."
+
+
+def enter(conn: sqlite3.Connection, adv: dict, user: str, *, hero_id: str = "") -> dict:
+    """Inclui `user` na mesa (se ainda não está e há lugar) e, com `hero_id`,
+    põe o herói salvo dele como personagem.
+
+    O herói só entra para quem ainda não tem personagem na mesa: a ficha que o
+    jogador já montou ali nunca é trocada pela entrada. Herói de outra conta,
+    ou recusado pelo mundo, levanta erro, e a transação de quem chama desfaz
+    a entrada junto.
+    """
+    from app import events, saved_heroes
+    adventure_id = adv["id"]
+    # Herói de outra conta (ou apagado) é 404 antes de qualquer mudança na mesa.
+    hero = saved_heroes.get(conn, user, hero_id) if hero_id else None
+    already = db.can_access_adventure(conn, adv, user)
+    if not already:
+        require_seat(conn, adv)
+        try:
+            db.share_adventure(conn, adventure_id, user)
+        except sqlite3.IntegrityError as exc:
+            if "FOREIGN KEY" in str(exc):
+                raise GameError(403, "forbidden", "só contas deste servidor entram na mesa") from exc
+            already = True
+        else:
+            events.record(conn, adventure_id, "sharing_changed",
+                          {"username": user, "shared": True}, actor=user)
+    out: dict = {"adventure_id": adventure_id, "joined": not already}
+    if hero is not None:
+        if db.player_character(conn, adventure_id, user) is not None:
+            out["hero"] = {"applied": False, "name": hero["name"], "carried": False,
+                           "message": HERO_KEPT}
+        else:
+            placed = saved_heroes.place(conn, adventure_id, user, hero_id)
+            out["hero"] = {"applied": True, "name": placed["card"].get("title") or hero["name"],
+                           "carried": placed["carried"], "message": ""}
+    out["needs_character"] = db.player_character(conn, adventure_id, user) is None
+    return out
+
+
+def join_table(adventure_id: str, user: str, *, hero_id: str = "", gate) -> dict:
+    """Entrada completa numa transação só, sob o lock de escrita da aventura
+    (o herói mexe no estado do motor, que a narração também grava).
+
+    `gate(conn)` confere o direito de entrar (convite válido, mesa aberta) e
+    devolve a aventura, ou levanta o erro de quem não pode.
+    """
+    from app import events, game_engine
+    with game_engine.appending(adventure_id) as conn:
+        result = enter(conn, gate(conn), user, hero_id=hero_id)
+    if (result.get("hero") or {}).get("applied"):
+        events.publish(adventure_id, "character_changed", {"username": user})
+        notify(adventure_id, user)
+    return result

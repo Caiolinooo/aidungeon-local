@@ -4,6 +4,8 @@ import { Users as UsersIcon } from 'lucide-react'
 
 import { api } from '../api.js'
 import { getOpenTable, joinOpenTable, listOpenTables, setOpenTable } from '../api/community.js'
+import HeroChoice from './HeroChoice.jsx'
+import { joinNotice } from './heroView.js'
 import Modal from './Modal.jsx'
 import { useToast } from './Toast.jsx'
 import { joinLabel, tableLine } from './openTablesView.js'
@@ -98,6 +100,7 @@ export default function OpenTables() {
   const [me, setMe] = useState('')
   const [joining, setJoining] = useState('')
   const [confirm, setConfirm] = useState(null)
+  const [heroId, setHeroId] = useState('')
   const [openMine, setOpenMine] = useState(false)
 
   const load = useCallback(() => {
@@ -116,7 +119,8 @@ export default function OpenTables() {
     }
     setJoining(table.adventure_id)
     try {
-      const result = await joinOpenTable(table.adventure_id)
+      const result = await joinOpenTable(table.adventure_id, heroId)
+      if (joinNotice(result)) toast(joinNotice(result), result.hero?.applied ? 'success' : undefined)
       navigate(`/play/${result.adventure_id}`)
     } catch (error) {
       toast(error.message)
@@ -169,6 +173,7 @@ export default function OpenTables() {
             <ul className="list-disc space-y-1 pl-5 text-sm text-primary">
               {data.orientation.map((line) => <li key={line}>{line}</li>)}
             </ul>
+            <HeroChoice value={heroId} onChange={setHeroId} disabled={Boolean(joining)} />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setConfirm(null)} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-elevated">
                 Agora não

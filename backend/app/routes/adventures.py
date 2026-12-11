@@ -892,17 +892,10 @@ def character_from_hero(adventure_id: str, body: HeroUse,
                         info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     """Entra na aventura com um herói salvo. Nível e itens só vêm se o anfitrião permitiu."""
     from app import saved_heroes
-    from app.sim import packs, quests, state as sim_state
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        adv = _visible_adventure(conn, adventure_id, info.user)
-        sim = sim_state.load(adv)
-        pack = packs.load_pack(sim["pack"]) if sim.get("pack") else None
-        try:
-            card = saved_heroes.apply(conn, adventure_id, info.user, body.hero_id, sim, pack)
-        except quests.QuestError as exc:
-            raise GameError.bad_request(exc.code, exc.message) from exc
-        db.set_sim_state(conn, adventure_id, sim)
-        payload = {"card": _character_view(conn, card), "carried": saved_heroes.carry_allowed(sim)}
+        _visible_adventure(conn, adventure_id, info.user)
+        placed = saved_heroes.place(conn, adventure_id, info.user, body.hero_id)
+        payload = {"card": _character_view(conn, placed["card"]), "carried": placed["carried"]}
     events.publish(adventure_id, "character_changed", {"username": info.user})
     return payload

@@ -20,3 +20,46 @@ export function heroForCharacter(heroes = [], name = '') {
   if (!wanted) return null
   return (heroes || []).find((hero) => String(hero?.name || '').trim().toLowerCase() === wanted) || null
 }
+
+// --------------------------------------------- entrar numa mesa com um herói
+export const NEW_CHARACTER = { id: '', name: 'Novo personagem', hint: 'Você cria a ficha ao entrar na mesa.' }
+
+/** Opções de "com quem você entra": personagem novo primeiro, depois os heróis salvos. */
+export function joinChoices(heroes = []) {
+  return [
+    NEW_CHARACTER,
+    ...(heroes || []).filter((hero) => hero?.id).map((hero) => ({
+      id: hero.id, name: hero.name || 'Herói', hint: heroFacts(hero) || 'Herói salvo', hero,
+    })),
+  ]
+}
+
+/** A escolha só aparece quando muda algo: há heróis salvos, a mesa aceita
+ * personagem próprio, tem lugar e o jogador ainda não tem personagem nela. */
+export function needsHeroChoice(preview, heroes = []) {
+  return Boolean(preview && preview.heroes_allowed && preview.needs_character
+    && !preview.full && (heroes || []).length > 0)
+}
+
+/** "Mesa de Ana · 2 de 5 lugares", para quem ainda vai entrar. */
+export function inviteLine(preview = {}) {
+  const who = preview?.owner ? `Mesa de ${preview.owner}` : 'Mesa'
+  const max = Number(preview?.max_seats) || 0
+  return max ? `${who} · ${Number(preview.players) || 0} de ${max} lugares` : who
+}
+
+/** O que o herói escolhido leva. `carry`: regra do anfitrião (null = ainda não se sabe). */
+export function carryHint(hero, carry = null) {
+  if (!hero || !heroHasProgress(hero)) return ''
+  if (carry === true) return 'O anfitrião desta mesa deixa trazer nível e itens.'
+  if (carry === false) return 'Nesta mesa o herói começa no nível 1, sem os itens guardados.'
+  return 'Nível e itens só entram se o anfitrião da mesa permitir.'
+}
+
+/** Aviso depois de entrar com `hero_id`; vazio quando não há o que dizer. */
+export function joinNotice(result) {
+  const hero = result?.hero
+  if (!hero) return ''
+  if (!hero.applied) return hero.message || 'O herói não foi usado nesta mesa.'
+  return `Você entrou como ${hero.name || 'seu herói'}.${hero.carried ? ' Nível e itens vieram junto.' : ''}`
+}

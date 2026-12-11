@@ -74,6 +74,15 @@ export const createInvite = (id) => request(`${base(id)}/invites`, { method: 'PO
 export const revokeInvite = (id, code) =>
   request(`${base(id)}/invites/${encodeURIComponent(code)}`, { method: 'DELETE' })
 
-// Devolve { adventure_id, joined, needs_character }.
-export const joinByCode = (code) =>
-  request('/coop/join', { method: 'POST', body: { code: String(code || '').trim() } })
+// Antes de entrar: { title, owner, players, max_seats, full, joined,
+// needs_character, heroes_allowed, hero_carry }.
+export const previewInvite = (code) =>
+  request(`/coop/join/${encodeURIComponent(String(code || '').trim())}`)
+
+// Devolve { adventure_id, joined, needs_character }. Com `heroId` (um dos heróis
+// salvos de quem entra) vem também `hero: { applied, name, carried, message }`.
+export const joinByCode = (code, heroId = '') =>
+  request('/coop/join', {
+    method: 'POST',
+    body: { code: String(code || '').trim(), ...(heroId ? { hero_id: heroId } : {}) },
+  })
