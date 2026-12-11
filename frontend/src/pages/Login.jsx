@@ -1,21 +1,26 @@
 import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { getToken, setToken } from '../auth.js'
+import { returnPath } from '../components/authReturn.js'
 import { Lock, User, Eye, EyeOff, ShieldCheck } from 'lucide-react'
 
 // Login Page (public route "/login" — SPA statics do not require a token).
-// Success: POST /api/auth/login → setToken → redirect to "/".
+// Success: POST /api/auth/login → setToken → back to where the person came from
+// (an invite link /entrar/CODE survives the login), or "/".
 export default function Login() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const after = returnPath(location.state?.from)
+  const invited = after.startsWith('/entrar')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
 
-  // Already authenticated → go directly to Home
-  if (getToken()) return <Navigate to="/" replace />
+  // Already authenticated → go straight to the requested page (or Home)
+  if (getToken()) return <Navigate to={after} replace />
 
   const submit = async (e) => {
     e.preventDefault()
@@ -25,7 +30,7 @@ export default function Login() {
     try {
       const res = await api.login(username.trim(), password)
       setToken(res.token)
-      navigate('/', { replace: true })
+      navigate(after, { replace: true })
     } catch (err) {
       if (err.status === 401) setError('Usuário ou senha inválidos.')
       else if (err.status === 429) setError('Tentativas demais. Espere 1 minuto.')
@@ -46,7 +51,9 @@ export default function Login() {
           <h1 className="text-2xl font-bold tracking-tight text-primary">
             AI Dungeon <span className="text-accent-pri">Local</span>
           </h1>
-          <p className="mt-1 text-xs text-muted">Entre para continuar a aventura.</p>
+          <p className="mt-1 text-xs text-muted">
+            {invited ? 'Entre para aceitar o convite da mesa.' : 'Entre para continuar a aventura.'}
+          </p>
         </header>
 
         <form onSubmit={submit} className="flex flex-col gap-4">
