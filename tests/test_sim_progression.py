@@ -181,6 +181,28 @@ def test_hud_and_view_expose_the_vital_state(client):
     assert fixed["vital"]["state"] == "near_death" and fixed["actor"]["down"] is False
 
 
+def test_stabilize_button_rescues_another_player(client):
+    adv = make_adventure(title="Mesa", owner=TEST_AUTH_USER)
+    base = f"/api/adventures/{adv['id']}/sim"
+    assert client.put(f"{base}/pack", json={"pack": "d20"}).status_code == 200
+    with db.session() as conn:
+        sim = db.get_adventure(conn, adv["id"])["sim_state"]
+        mira = rules.ensure_actor(sim, packs.load_pack("d20"), "Mira", "Mira",
+                                  {"str": 10, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10})
+        mira["hp"], mira["down"], mira["dying"] = 0, True, {"turns": 2, "by": ""}
+        db.set_sim_state(conn, adv["id"], sim)
+    view = client.get(base).json()
+    assert view["allies_down"] == [{"name": "Mira", "state": "dying", "state_label": "Morrendo", "dying_turns": 2}]
+    res = client.post(f"{base}/action", json={"kind": "stabilize", "target": "Mira"})
+    assert res.status_code == 200, res.text
+    assert res.json()["allies_down"] == []
+    with db.session() as conn:
+        mira = db.get_adventure(conn, adv["id"])["sim_state"]["actors"]["Mira"]
+    assert mira["down"] is False and "dying" not in mira and mira["hp"] == vitality.stable_hp(mira)
+    nobody = client.post(f"{base}/action", json={"kind": "stabilize", "target": "Mira"})
+    assert nobody.status_code == 409
+
+
 # --- 3. dificuldade do modo nos dados ---------------------------------------
 
 def test_easy_mode_lowers_the_d20_target_and_shows_among_the_steps():

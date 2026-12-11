@@ -33,6 +33,8 @@ import AdventureJobs from '../components/AdventureJobs.jsx'
 import GenerationPreferences from '../components/GenerationPreferences.jsx'
 import LiveFeed from '../components/LiveFeed.jsx'
 import MiniHud from '../components/MiniHud.jsx'
+import LevelUpCard from '../components/LevelUpCard.jsx'
+import useLevelUp from '../hooks/useLevelUp.js'
 import TurnResultCard from '../components/TurnResultCard.jsx'
 import SceneConversation from '../components/SceneConversation.jsx'
 import { castCardAction } from '../components/sceneTalk.js'
@@ -1017,6 +1019,7 @@ export default function Play() {
   const lastFeedAction = Array.isArray(actions) && actions.length > 0 ? actions[actions.length - 1] : null
   const hudTrigger = `${simVersion}|${Array.isArray(actions) ? actions.length : -1}|${lastFeedAction?.id ?? ''}|${lastFeedAction?.text?.length ?? 0}`
   const simHud = useSimHud(id, hudTrigger)
+  const levelUp = useLevelUp(id, rulesChips, simHud)
   // Depois do turno que narrou o fim, nada de ação nem Continuar até o dono reabrir.
   const adventureOver = adventureClosed(simHud)
 
@@ -1990,7 +1993,8 @@ export default function Play() {
           playerCard={playerCard}
           hud={simHud}
           scene={sceneInfo}
-          onOpenCharacter={openCharacter}
+          onOpenCharacter={levelUp.pending > 0 ? levelUp.show : openCharacter}
+          characterBadge={levelUp.pending}
           onOpenJournal={openJournal}
           onOpenMap={openMap}
           onOpenNovel={openNovel}
@@ -2430,6 +2434,14 @@ export default function Play() {
             setCharacterOpen(false)
             toast('Personagem salvo.', 'ok')
           }}
+        />
+      )}
+      {levelUp.open && (
+        <LevelUpCard
+          adventureId={id}
+          version={simVersion}
+          onClose={levelUp.close}
+          onOpenSheet={() => { levelUp.close(); openCharacter() }}
         />
       )}
       {talkCard && (
