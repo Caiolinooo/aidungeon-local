@@ -99,3 +99,17 @@ test('NPC morto ou sumido abre a ficha, não a conversa (o servidor recusaria)',
 test('sem o id da sua ficha, o cartão de um jogador não é "você"', () => {
   assert.equal(castCardAction({ id: 'p', type: 'character', player_username: 'qa' }, ''), 'sheet')
 })
+
+test('NPC morto ou sumido: a ficha diz por que não dá para conversar', async () => {
+  const { castCardAction, silentReason } = await import('../src/components/sceneTalk.js')
+  const dead = { id: 'n1', type: 'character', title: 'Kaelen', sheet: '{"status":"dead"}' }
+  const missing = { id: 'n2', type: 'character', title: 'Mira', sheet: { status: 'missing' } }
+  const alive = { id: 'n3', type: 'character', title: 'Vora', sheet: '{"status":"injured"}' }
+  assert.equal(castCardAction(dead), 'sheet')
+  assert.equal(silentReason(dead), 'morto')
+  assert.equal(castCardAction(missing), 'sheet')
+  assert.equal(silentReason(missing), 'sumido')
+  assert.equal(castCardAction(alive), 'talk')
+  assert.equal(silentReason(alive), '')
+  assert.equal(silentReason(null), '')
+})

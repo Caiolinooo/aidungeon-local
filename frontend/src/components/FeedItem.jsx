@@ -5,8 +5,10 @@
 //   do                     → rótulo "You" (ou o actor) + blockquote
 //   say                    → "You say" / "{actor} says" + blockquote com aspas
 //   see                    → card de mídia (ação "See"): action.image = {id, url, prompt, media_type?}
-// Hover revela o botão Edit (qualquer bloco, inclusive respostas da IA).
-import { useEffect, useRef, useState } from 'react'
+// Hover revela o botão Edit nas ações do jogador. Narração (start, continue,
+// story) tem o menu "…": Copiar, Ouvir, Editar e "Conversar com <nome>"; o
+// nome de quem fala também abre a conversa quando é um NPC da aventura.
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api.js'
 import Modal from './Modal.jsx'
 import { useToast } from './Toast.jsx'
@@ -29,7 +31,12 @@ import {
 } from '../liveNarration.js'
 import { emotionForLine, splitNarration } from '../ttsText.js'
 import { loosenProse, proseBlocks } from '../prose.js'
-import { Edit2, Volume2, Square, Loader2, Eye, EyeOff } from 'lucide-react'
+import { Edit2, Volume2, Square, Loader2, Eye, EyeOff, MessageCircle } from 'lucide-react'
+import TurnMenu from './TurnMenu.jsx'
+import { shortName, speakerCard, turnMenuItems, turnTalkCards } from './feedTalk.js'
+
+// O menu "…" pede ao NarrateButton deste trecho para falar ou parar.
+const NARRATE_TOGGLE = 'aidl:narrate-toggle'
 
 // Trechos para falar, na ordem: o narrador (voice null, o back usa a voz do
 // narrador de agora) e as falas dos NPCs com voz no card. Sem o plano, a
@@ -87,14 +94,42 @@ function playerBody(type, text, actor) {
   return base
 }
 
-export default function FeedItem({ action, onEdit, disabled, isLatest = false, adventureId = '', speakers = [] }) {
+export default function FeedItem({
+  action, onEdit, disabled, isLatest = false, adventureId = '', speakers = [],
+  talkCards = [], onTalk = null,
+}) {
+  const toast = useToast()
   const { type, text, edited_at } = action
   const actor = (action.actor || '').trim()
   const isPlayer = type === 'do' || type === 'say'
   const isSee = type === 'see'
+  const isProse = !isPlayer && !isSee
   // do/say vêm formatados do backend ("\n> You ...\n") — exibe sem o wrapper
   const display = isPlayer ? playerBody(type, text, actor) : text
   const shown = isPlayer || isSee ? display : loosenProse(text)
+  const [narrating, setNarrating] = useState(false)
+  const blocks = useMemo(() => (isProse ? proseBlocks(text, speakers) : []), [isProse, text, speakers])
+  const talkable = onTalk ? talkCards : []
+  const menuItems = isProse
+    ? turnMenuItems({ narrating, canEdit: !disabled, talkCards: turnTalkCards(blocks, talkable) })
+    : []
+
+  const onMenu = async (item) => {
+    if (item.card) {
+      onTalk?.(item.card)
+    } else if (item.id === 'edit') {
+      onEdit(action)
+    } else if (item.id === 'listen') {
+      window.dispatchEvent(new CustomEvent(NARRATE_TOGGLE, { detail: { actionId: action.id } }))
+    } else if (item.id === 'copy') {
+      try {
+        await navigator.clipboard.writeText(shown || '')
+        toast('Texto copiado.', 'ok')
+      } catch {
+        toast('Não foi possível copiar o texto.')
+      }
+    }
+  }
 
   return (
     <div
@@ -102,17 +137,28 @@ export default function FeedItem({ action, onEdit, disabled, isLatest = false, a
       data-latest={isLatest ? 'true' : undefined}
       className="group relative px-1 pb-7 pt-1"
     >
-      <button
-        onClick={() => onEdit(action)}
-        disabled={disabled}
-        title="Editar ação"
-        className="absolute right-2 top-1 flex items-center gap-1 rounded-lg border border-subtle bg-surface px-2 py-1 text-xs text-secondary hover:text-primary hover:bg-elevated transition disabled:opacity-40 max-sm:inline-flex sm:hidden sm:group-hover:inline-flex"
-      >
-        <Edit2 className="w-3 h-3" />
-        <span>Editar</span>
-      </button>
+      {isProse ? (
+        <TurnMenu items={menuItems} onSelect={onMenu} narrating={narrating} />
+      ) : (
+        <button
+          onClick={() => onEdit(action)}
+          disabled={disabled}
+          title="Editar ação"
+          className="absolute right-2 top-1 flex items-center gap-1 rounded-lg border border-subtle bg-surface px-2 py-1 text-xs text-secondary hover:text-primary hover:bg-elevated transition disabled:opacity-40 max-sm:inline-flex sm:hidden sm:group-hover:inline-flex"
+        >
+          <Edit2 className="w-3 h-3" />
+          <span>Editar</span>
+        </button>
+      )}
 
-      {!isPlayer && !isSee && <NarrateButton text={display} actionId={action.id} adventureId={adventureId} />}
+      {isProse && (
+        <NarrateButton
+          text={display}
+          actionId={action.id}
+          adventureId={adventureId}
+          onActiveChange={setNarrating}
+        />
+      )}
 
 
       {isSee ? (
@@ -127,7 +173,7 @@ export default function FeedItem({ action, onEdit, disabled, isLatest = false, a
           </p>
         </blockquote>
       ) : (
-        <StoryProse text={text} speakers={speakers} muted={type === 'story'} fallback={shown} />
+        <StoryProse blocks={blocks} muted={type === 'story'} fallback={shown} talkCards={talkable} onTalk={onTalk} />
       )}
 
       {edited_at && (
@@ -139,8 +185,9 @@ export default function FeedItem({ action, onEdit, disabled, isLatest = false, a
 
 // Narração no estilo Voyage: parágrafo corrido e, nas falas, o nome de quem
 // fala em destaque com a fala em itálico ao lado de uma linha fina.
-function StoryProse({ text, speakers, muted, fallback }) {
-  const blocks = proseBlocks(text, speakers)
+// Quando quem fala é um NPC da aventura, o nome é um botão que abre a conversa
+// particular com ele (a mesma do clique no retrato; não gasta turno).
+function StoryProse({ blocks, muted, fallback, talkCards = [], onTalk = null }) {
   if (blocks.length === 0) {
     return <p className="whitespace-pre-wrap font-prose text-primary">{fallback}</p>
   }
@@ -149,18 +196,45 @@ function StoryProse({ text, speakers, muted, fallback }) {
       {blocks.map((block, index) => (
         block.kind === 'dialogue' ? (
           <div key={index} className="border-l-2 border-warn-400/60 pl-4">
+            {index === 0 && <MenuGutter />}
             {block.speaker && (
-              <div className="mb-1 font-sans text-[11px] font-bold uppercase tracking-[0.16em] text-warn-300">
-                {block.speaker}
-              </div>
+              <SpeakerLabel
+                speaker={block.speaker}
+                card={onTalk ? speakerCard(block.speaker, talkCards) : null}
+                onTalk={onTalk}
+              />
             )}
             <p className="whitespace-pre-wrap italic">{block.text}</p>
           </div>
         ) : (
-          <p key={index} className="whitespace-pre-wrap">{block.text}</p>
+          <p key={index} className="whitespace-pre-wrap">{index === 0 && <MenuGutter />}{block.text}</p>
         )
       ))}
     </div>
+  )
+}
+
+// No celular o botão "…" fica sempre à vista no canto: a primeira linha do
+// texto contorna o espaço dele em vez de passar por baixo.
+function MenuGutter() {
+  return <span aria-hidden="true" className="float-right h-8 w-11 sm:hidden" />
+}
+
+function SpeakerLabel({ speaker, card, onTalk }) {
+  const cls = 'mb-1 font-sans text-[11px] font-bold uppercase not-italic tracking-[0.16em] text-warn-300'
+  if (!card) return <div className={cls}>{speaker}</div>
+  const name = shortName(card.title) || speaker
+  return (
+    <button
+      type="button"
+      onClick={() => onTalk(card)}
+      title={`Conversar com ${name} (não gasta turno)`}
+      aria-label={`${speaker}. Conversar com ${name}, sem gastar turno`}
+      className={`${cls} -ml-1 flex min-h-8 items-center gap-1.5 rounded px-1 text-left underline-offset-4 transition hover:text-warn-200 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-pri`}
+    >
+      <span>{speaker}</span>
+      <MessageCircle className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
+    </button>
   )
 }
 
@@ -177,9 +251,14 @@ function abortError() {
 // fim da fala; começar o próximo antes disso abriria duas sínteses, então o
 // dock continua em série. `playing` começa no primeiro bloco.
 // Clique durante loading/play = stop.
-function NarrateButton({ text, actionId, adventureId = '' }) {
+function NarrateButton({ text, actionId, adventureId = '', onActiveChange = null }) {
   const toast = useToast()
   const [state, setState] = useState('idle') // idle | loading | playing
+  const stateRef = useRef(state)
+  stateRef.current = state
+  useEffect(() => {
+    onActiveChange?.(state !== 'idle')
+  }, [state, onActiveChange])
   const playerRef = useRef(null)
   // true enquanto a fala está a cargo do avatar (stop delegado ao bus).
   const viaAvatarRef = useRef(false)
@@ -381,8 +460,18 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
     const onAutoNarrate = (event) => {
       if (String(event.detail?.actionId) === String(actionId)) play()
     }
+    // "Ouvir" / "Parar de ouvir" do menu "…" deste trecho.
+    const onToggle = (event) => {
+      if (String(event.detail?.actionId) !== String(actionId)) return
+      if (stateRef.current === 'idle') play()
+      else stop()
+    }
     window.addEventListener('aidl:auto-narrate', onAutoNarrate)
-    return () => window.removeEventListener('aidl:auto-narrate', onAutoNarrate)
+    window.addEventListener(NARRATE_TOGGLE, onToggle)
+    return () => {
+      window.removeEventListener('aidl:auto-narrate', onAutoNarrate)
+      window.removeEventListener(NARRATE_TOGGLE, onToggle)
+    }
   }, [actionId, text])
 
   return (
@@ -395,7 +484,7 @@ function NarrateButton({ text, actionId, adventureId = '' }) {
           ? 'inline-flex border-warn-500/50 bg-warn-500/15 text-warn-300'
           : state === 'loading'
             ? 'inline-flex border-accent-pri/50 bg-accent-pri/15 text-accent-pri'
-            : 'border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated max-sm:inline-flex sm:hidden sm:group-hover:inline-flex'
+            : 'hidden border-subtle bg-surface text-secondary hover:text-primary hover:bg-elevated sm:group-hover:inline-flex'
       }`}
     >
       {state === 'loading' ? (

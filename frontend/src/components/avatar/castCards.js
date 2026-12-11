@@ -22,3 +22,24 @@ export function cardVitals(card, hud, playerCardId = '') {
   const named = (rows) => (Array.isArray(rows) ? rows : []).find((row) => headName(row?.name) === wanted)
   return vitals(named(hud.party), 'party') || vitals(named(hud.foes), 'foe')
 }
+
+// Dano ou cura entre duas leituras da vida do mesmo cartão. null quando não
+// há o que mostrar (primeira leitura, vida desconhecida ou sem mudança).
+export function vitalsChange(before, after) {
+  if (!before || !after) return null
+  const from = Number(before.hp)
+  const to = Number(after.hp)
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from === to) return null
+  const amount = Math.abs(to - from)
+  const kind = to < from ? 'damage' : 'heal'
+  return { kind, amount, label: kind === 'damage' ? `-${amount}` : `+${amount}` }
+}
+
+// Frase para leitor de tela: "Raptor perdeu 3 de vida".
+export function vitalsChangeText(name, change) {
+  if (!change) return ''
+  const who = String(name || '').split(',')[0].trim() || 'Personagem'
+  return change.kind === 'damage'
+    ? `${who} perdeu ${change.amount} de vida`
+    : `${who} recuperou ${change.amount} de vida`
+}

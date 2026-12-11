@@ -1,0 +1,63 @@
+/* Dano e cura nos cartões da cena: um clarão curto e o número subindo. */
+.cast-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  animation: cast-flash 0.9s ease-out;
+}
+
+.cast-flash-damage {
+  background: rgb(var(--danger-500) / 0.55);
+}
+
+.cast-flash-heal {
+  background: rgb(34 197 94 / 0.45);
+}
+
+.cast-float {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.9), 0 0 6px rgb(0 0 0 / 0.7);
+  animation: cast-float 1.5s ease-out forwards;
+}
+
+.cast-float-damage {
+  color: rgb(254 202 202);
+}
+
+.cast-float-heal {
+  color: rgb(187 247 208);
+}
+
+@keyframes cast-flash {
+  0% { opacity: 0; }
+  15% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes cast-float {
+  0% { opacity: 0; transform: translate(-50%, -20%); }
+  15% { opacity: 1; transform: translate(-50%, -50%); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -130%); }
+}
+
+/* Movimento reduzido: sem clarão nem subida; o número fica parado e some. */
+@media (prefers-reduced-motion: reduce) {
+  .cast-flash {
+    animation: none;
+  }
+
+  .cast-float {
+    animation: none;
+  }
+}
