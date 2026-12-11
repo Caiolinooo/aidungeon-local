@@ -51,6 +51,9 @@ import {
 } from '../components/turnResultView.js'
 import useSimHud from '../hooks/useSimHud.js'
 import WorldMap from '../components/WorldMap.jsx'
+import { travelBlocker, travelRequest } from '../components/worldMapView.js'
+import { novelActBlocker, takeStartView } from '../components/novelPlay.js'
+import { requestTravelIntent, travelTurnPath } from '../api/worldMap.js'
 import ReaderPreferencesModal from '../components/ReaderPreferencesModal.jsx'
 import { useTheme } from '../themeContext.jsx'
 import { useDialog } from '../hooks/useDialog'
@@ -80,6 +83,7 @@ import {
   Upload,
   Puzzle,
   Type,
+  HelpCircle,
 } from 'lucide-react'
 
 // Dock de retratos 2D, carregado sob demanda.
@@ -476,6 +480,7 @@ export default function Play() {
   const [mapOpen, setMapOpen] = useState(false)
   // Conversa aberta pelo retrato da cena (card do NPC) e o replay por cima do jogo.
   const [talkCard, setTalkCard] = useState(null)
+  const [askOpen, setAskOpen] = useState(false)
   const [novelOpen, setNovelOpen] = useState(false)
   const focusComposerRef = useRef(false)
   const closeMap = useCallback(() => setMapOpen(false), [])
@@ -605,6 +610,8 @@ export default function Play() {
       setUiState(st.ui_state ?? {})
       setLive('')
       readyRef.current = true
+      // Mundo com start_view 'cena': a aventura nova abre na cena.
+      if (takeStartView(st, list)) setNovelOpen(true)
     } catch (e) {
       if (requestId !== adventureRequestRef.current) return
       setError(e)
@@ -1078,6 +1085,7 @@ export default function Play() {
   }, [novelOpen])
   useEffect(() => {
     setTalkCard(null)
+    setAskOpen(false)
     setNovelOpen(false)
   }, [id])
 
@@ -1352,6 +1360,7 @@ export default function Play() {
         onEvent: (name, data) => {
           if (abortRef.current !== ctrl) return
           if (name === 'action_check') handleCheckData(data)
+          if (name === 'travel' && data?.trip?.notes?.length) toast(data.trip.notes.join(' '), 'ok')
           if (name === 'rules_roll' && data?.action_id != null) {
             setRulesChips((prev) => ({ ...prev, [String(data.action_id)]: data }))
             setSimVersion((v) => v + 1)
@@ -1574,6 +1583,36 @@ export default function Play() {
       null,
       applyStreamedAction,
     )
+  }
+
+  // Viagem pelo mapa é um turno: o mapa fecha e a chegada entra no feed.
+  const travelFromMap = async (target) => {
+    const body = travelRequest(target)
+    const blocked = travelBlocker({
+      needsCharacter, adventureOver, coopActive: coop.active,
+      turnBlocked: !queuesIntent && turnBlocked, generating,
+    })
+    if (!body || blocked) {
+      if (blocked) toast(blocked)
+      return
+    }
+    if (queuesIntent) {
+      try {
+        const intent = (await requestTravelIntent(id, body))?.intent
+        if (intent?.id) setIntents((prev) => (prev.some((item) => item.id === intent.id) ? prev : [...prev, intent]))
+        toast('Pedido de viagem enviado ao mestre')
+        closeMap()
+      } catch (e) {
+        toast(e.message || 'Não foi possível pedir a viagem')
+      }
+      return
+    }
+    closeMap()
+    streamMetaRef.current = { type: 'do' }
+    sentTextRef.current = ''
+    await runStream('action', travelTurnPath(id), body, applyStreamedAction)
+    refreshPlayer()
+    setDockRefresh((value) => value + 1)
   }
 
   const rejectIntent = async (intent) => {
@@ -2073,6 +2112,9 @@ export default function Play() {
                   onClick={() => { setMobileMenuOpen(false); duplicateCampaign() }}
                 >
                   {duplicating ? 'Duplicando…' : 'Duplicar campanha'}
+                </MenuItem>
+                <MenuItem icon={HelpCircle} onClick={() => { setMobileMenuOpen(false); setAskOpen(true) }}>
+                  Perguntar ao narrador
                 </MenuItem>
                 {canShare && (
                   <>
@@ -2577,17 +2619,28 @@ export default function Play() {
           }}
         />
       )}
-      {talkCard && (
+      {(talkCard || askOpen) && (
         <SceneConversation
           adventureId={id}
           card={talkCard}
-          onClose={() => setTalkCard(null)}
-          onOpenSheet={() => { setTalkCard(null); openNpcs() }}
+          onClose={() => { setTalkCard(null); setAskOpen(false) }}
+          onOpenSheet={() => { setTalkCard(null); setAskOpen(false); openNpcs() }}
         />
       )}
       {novelOpen && (
         <Suspense fallback={null}>
-          <VisualNovelView adventureId={id} embedded onExit={closeNovel} onAct={actFromNovel} />
+          <VisualNovelView adventureId={id} embedded onExit={closeNovel} onAct={actFromNovel}
+            actNote={novelActBlocker({
+              needsCharacter, adventureOver, coopActive: coop.active,
+              turnBlocked: !queuesIntent && turnBlocked, generating,
+            })}
+            onTurn={() => {
+              refreshAdventure({ forceActions: true })
+              refreshPlayer()
+              setSimVersion((value) => value + 1)
+              setDockRefresh((value) => value + 1)
+            }}
+          />
         </Suspense>
       )}
       {mapOpen && (
@@ -2605,7 +2658,7 @@ export default function Play() {
             tabIndex={-1}
             className="h-full min-h-0 w-full md:w-[min(72rem,calc(100%-0.5rem))] min-w-0 max-w-full overflow-x-hidden border-l border-subtle bg-canvas shadow-2xl outline-none"
           >
-            <WorldMap adventure={adventure} open={mapOpen} onClose={closeMap}
+            <WorldMap adventure={adventure} open={mapOpen} onClose={closeMap} onTravel={travelFromMap}
               onTravelled={() => {
                 refreshAdventure()
                 refreshPlayer()

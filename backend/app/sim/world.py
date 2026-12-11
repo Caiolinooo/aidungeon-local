@@ -26,6 +26,8 @@ Formato do JSON (todas as chaves opcionais):
     npc_types, regions  tipos de criatura e nível de NPC por região (creatures.py)
     realms              reinos conhecidos ou fechados (realms.py)
     attribute_names     {chave: nome | {name, short}} renomeia os atributos
+    ask_narrator_prompt instrução do mundo para o "perguntar ao narrador" (fora da ficção)
+    start_view          "cena": a aventura nova abre na visão cinematográfica ("historia": no feed)
     rules               "d20" ou "d100": liga o sistema de regras quando a aventura nasce
     map                 {start, links: [{from, to, travel_text, hidden}]} entre cards de local
     factions, arcs, events, quests, triggers   listas no formato das rotas /sim
@@ -81,6 +83,8 @@ _TABLE_KEYS = (
     "attribute_names", "shops", "image_loras",
     # Mundo vivo: clima, corpo (sede e fome), vida dos NPCs e fartura de comida.
     "climate", "survival", "life", "scarcity",
+    # Tela de jogo: instrução do "perguntar ao narrador" e a visão em que a aventura abre.
+    "ask_narrator_prompt", "start_view",
 )
 # Seções de personagem e viagem: (forma, normalizador de cada linha, limite).
 _LIST_SECTIONS = {
@@ -105,6 +109,7 @@ _CONTENT_KEYS = ("factions", "arcs", "events", "quests", "triggers", "flags")
 _SETUP_KEYS = ("rules", "map", "mods")
 KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS + _SETUP_KEYS
 MAX_CHARS = 120_000
+START_VIEWS = ("cena", "historia")
 _ID = re.compile(r"^[a-z0-9_-]{1,40}$")
 
 
@@ -304,6 +309,16 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
                 if len(_text(config[key], 100_000)) > limit:
                     warnings.append(f"{key}: passou de {limit} caracteres, o resto é cortado")
                 clean[key] = _text(config[key], limit)
+    if "ask_narrator_prompt" in config:
+        if not isinstance(config["ask_narrator_prompt"], str):
+            errors.append("ask_narrator_prompt: precisa ser texto")
+        else:
+            clean["ask_narrator_prompt"] = _text(config["ask_narrator_prompt"], 800)
+    if "start_view" in config:
+        if config["start_view"] not in START_VIEWS:
+            errors.append(f"start_view: use {' ou '.join(START_VIEWS)}")
+        else:
+            clean["start_view"] = config["start_view"]
     if "image_loras" in config:
         try:
             clean["image_loras"] = clean_loras(config["image_loras"])

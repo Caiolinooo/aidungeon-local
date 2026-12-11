@@ -75,3 +75,61 @@ test('arrow keys move to the nearest place in that direction', () => {
   assert.equal(neighborInDirection(places, 'mid', 'ArrowUp'), 'north')
   assert.equal(neighborInDirection(places, 'mid', 'ArrowLeft'), null)
 })
+
+// --- nível da região, pontos de viagem, reinos e viagem como turno ---------
+
+test('level label reads the region range', async () => {
+  const { levelLabel } = await import('../src/components/worldMapView.js')
+  assert.equal(levelLabel({ level_range: [1, 3] }), 'Nv 1–3')
+  assert.equal(levelLabel({ level_range: [5, 5] }), 'Nv 5')
+  assert.equal(levelLabel({ level_range: [7, 2] }), 'Nv 2–7')
+  assert.equal(levelLabel({ level_range: null }), '')
+  assert.equal(levelLabel({ level_range: ['a', 2] }), '')
+  assert.equal(levelLabel({}), '')
+})
+
+test('travel points list only other discovered points without a direct road', async () => {
+  const { travelPointsFrom } = await import('../src/components/worldMapView.js')
+  const here = loc('a', 0, 0, { current: true, travel_point: true, links: [{ id: 'l', to_card_id: 'b', hidden: false }] })
+  const places = [
+    here,
+    loc('b', 1, 0, { travel_point: true }), // já tem rota: botão normal
+    loc('c', 2, 0, { travel_point: true }),
+    loc('d', 3, 0, { travel_point: true, locked: true }),
+    loc('e', 4, 0),
+  ]
+  const ids = (rows) => rows.map((row) => row.id)
+  assert.deepEqual(ids(travelPointsFrom(here, places, reachableFrom(here))), ['c'])
+  // Fora de um ponto de viagem não há salto.
+  assert.deepEqual(travelPointsFrom({ ...here, travel_point: false }, places, {}), [])
+  assert.deepEqual(travelPointsFrom(null, places, {}), [])
+})
+
+test('realm panel puts open realms first and hides what a locked realm is', async () => {
+  const { realmRows, realmSummary } = await import('../src/components/worldMapView.js')
+  const realms = [
+    { name: 'Abismo', description: 'Onde o mar acaba.', known: false },
+    { name: 'Costa', description: 'Vilas de pesca.', known: true },
+    { name: '  ' },
+  ]
+  assert.deepEqual(realmRows(realms), [
+    { name: 'Costa', known: true, description: 'Vilas de pesca.' },
+    { name: 'Abismo', known: false, description: '' },
+  ])
+  assert.equal(realmSummary(realms), '1 de 2 reinos abertos')
+  assert.equal(realmSummary([]), '')
+  assert.deepEqual(realmRows(undefined), [])
+})
+
+test('travel request and the guards that hold a trip', async () => {
+  const { travelBlocker, travelRequest } = await import('../src/components/worldMapView.js')
+  assert.deepEqual(travelRequest({ cardId: 'abc' }), { card_id: 'abc' })
+  assert.deepEqual(travelRequest({ linkId: 'l1', cardId: 'abc' }), { link_id: 'l1' })
+  assert.equal(travelRequest({}), null)
+  assert.equal(travelBlocker({}), '')
+  assert.match(travelBlocker({ coopActive: true }), /rodada/i)
+  assert.match(travelBlocker({ turnBlocked: true }), /vez/)
+  assert.match(travelBlocker({ generating: true }), /narração/)
+  assert.match(travelBlocker({ adventureOver: true, coopActive: true }), /terminou/)
+  assert.match(travelBlocker({ needsCharacter: true }), /personagem/)
+})

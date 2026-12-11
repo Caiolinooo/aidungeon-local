@@ -2,6 +2,7 @@ import React, { useId } from 'react';
 import { useDialog } from '../hooks/useDialog.js';
 import { useTheme } from '../themeContext.jsx';
 import { X, Type, Sun, Moon, Sparkles, BookOpen, AlignLeft, Check } from 'lucide-react';
+import VoiceOutputControls from './VoiceOutputControls.jsx';
 
 export default function ReaderPreferencesModal({ isOpen, onClose }) {
   const { theme, setTheme, readerPrefs, setReaderPrefs } = useTheme();
@@ -21,7 +22,7 @@ export default function ReaderPreferencesModal({ isOpen, onClose }) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="w-full max-w-md rounded-2xl border border-subtle bg-surface p-6 shadow-2xl relative text-primary transition-colors"
+        className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border border-subtle bg-surface p-6 shadow-2xl relative text-primary transition-colors"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -217,6 +218,11 @@ export default function ReaderPreferencesModal({ isOpen, onClose }) {
                 ))}
               </div>
             </div>
+          </div>
+
+          {/* Voz: velocidade e volume, gravados por jogador */}
+          <div className="border-t border-subtle pt-5">
+            <VoiceOutputControls />
           </div>
         </div>
 

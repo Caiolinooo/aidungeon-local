@@ -253,12 +253,14 @@ def _apply(conn, adventure_id: str, snapshot: dict) -> None:
     for card_id in existing:
         if card_id not in kept:
             db.delete_card(conn, adventure_id, card_id)
-    conn.execute("DELETE FROM npc_memories WHERE adventure_id=?", (adventure_id,))
+    # Conversa particular com NPC fica: não nasce do turno, e a linha guarda quem
+    # falou e quando. Só volta da foto a que sumiu junto com o card.
+    conn.execute("DELETE FROM npc_memories WHERE adventure_id=? AND kind<>'dialogue'", (adventure_id,))
     for row in snapshot.get("npc_memories") or []:
         if not isinstance(row, dict) or not row.get("id") or not row.get("card_id"):
             continue
         conn.execute(
-            """INSERT INTO npc_memories(id, adventure_id, card_id, kind, text, mood, created_at)
+            """INSERT OR IGNORE INTO npc_memories(id, adventure_id, card_id, kind, text, mood, created_at)
                VALUES(?,?,?,?,?,?,?)""",
             (str(row["id"]), adventure_id, str(row["card_id"]), row.get("kind") or "event",
              row.get("text") or "", row.get("mood") or "", db.utcnow()),

@@ -215,41 +215,57 @@ class NpcMessage(BaseModel):
     request_id: UUID
 
 
-def _dialogue(conn, adventure_id: str, card_id: str, limit: int):
-    return [dict(row) for row in conn.execute(
-        "SELECT id, text FROM npc_memories WHERE adventure_id=? AND card_id=? AND kind='dialogue' "
-        "ORDER BY created_at DESC, rowid DESC LIMIT ?", (adventure_id, card_id, limit))]
-
-
-def _last_dialogue(conn, adventure_id: str, card_id: str):
-    rows = _dialogue(conn, adventure_id, card_id, 1)
-    return rows[0] if rows else None
+def _chat_access(conn, adventure_id: str, card_id: str, viewer: str) -> tuple[dict, dict]:
+    """Aventura e card para a conversa. Quem não vê o card toma o mesmo 404."""
+    adv, card = _card_or_404(conn, adventure_id, card_id)
+    if not _show_card(conn, adventure_id, adv, card, viewer):
+        raise GameError.not_found(f"card {card_id} not found")
+    return adv, card
 
 
 @router.get("/{adventure_id}/cards/{card_id}/chat")
-def get_npc_chat(adventure_id: str, card_id: str) -> dict:
+def get_npc_chat(adventure_id: str, card_id: str,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Só as falas de quem pede: a conversa de cada jogador com o NPC é particular."""
+    from app import npc_chat
     with db.session() as conn:
-        _card_or_404(conn, adventure_id, card_id)
-        return {"lines": [row["text"] for row in reversed(_dialogue(conn, adventure_id, card_id, 100))]}
+        adv, _card = _chat_access(conn, adventure_id, card_id, info.user)
+        rows = npc_chat.own_dialogue(conn, adv, card_id, info.user, 100)
+        return {"lines": [row["text"] for row in reversed(rows)]}
+
+
+@router.get("/{adventure_id}/cards/{card_id}/chat/starters")
+def get_npc_chat_starters(adventure_id: str, card_id: str,
+                          info: auth.AuthInfo = Depends(auth.require_auth),
+                          transport=Depends(get_http_transport)) -> dict:
+    """Três frases curtas para abrir a conversa. Não envia nem grava nada."""
+    from app import npc_chat, npc_life
+    with db.session() as conn:
+        _adv, card = _chat_access(conn, adventure_id, card_id, info.user)
+        if card["type"] != "character" or card.get("player_username") or not npc_life._can_act(card):
+            return {"starters": [], "source": "none"}
+    return npc_chat.starters(db.session, adventure_id, card_id, info.user, transport) \
+        or {"starters": [], "source": "none"}
 
 
 @router.post("/{adventure_id}/cards/{card_id}/chat")
 def talk_to_npc(adventure_id: str, card_id: str, body: NpcMessage,
                 info: auth.AuthInfo = Depends(auth.require_auth),
                 transport=Depends(get_http_transport)) -> dict:
-    from app import npc_life
+    from app import npc_chat, npc_life
     message = body.text.strip()
     if not message:
         raise GameError.bad_request("empty_message", "Escreva uma mensagem.")
     mid = uuid5(NAMESPACE_URL, json.dumps([adventure_id, card_id, info.user, str(body.request_id)])).hex
     with db.session() as conn:
-        adv, card = _card_or_404(conn, adventure_id, card_id)
+        adv, card = _chat_access(conn, adventure_id, card_id, info.user)
         if card["type"] != "character" or card.get("player_username") or not npc_life._can_act(card):
             raise GameError(409, "unavailable", "Este personagem não pode conversar agora.")
         saved = conn.execute("SELECT text FROM npc_memories WHERE id=?", (mid,)).fetchone()
         if saved:
             return {"text": saved["text"]}
-        history = _dialogue(conn, adventure_id, card_id, 6)
+        # A conversa anterior que volta ao modelo é só a deste jogador.
+        history = npc_chat.own_dialogue(conn, adv, card_id, info.user, 6)
         last_chat = history[0] if history else None
         memories = npc_life.list_memories(conn, adventure_id, card_id, limit=12)
         recent = conn.execute("SELECT text FROM actions WHERE adventure_id=? AND type IN ('start','story','continue') "
@@ -281,25 +297,29 @@ def talk_to_npc(adventure_id: str, card_id: str, body: NpcMessage,
     line = f"{speaker}: {message}\n{card['title']}: {reply}"
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        _card_or_404(conn, adventure_id, card_id)
+        adv, _card = _chat_access(conn, adventure_id, card_id, info.user)
         saved = conn.execute("SELECT text FROM npc_memories WHERE id=?", (mid,)).fetchone()
         if saved:
             return {"text": saved["text"]}
-        latest = _last_dialogue(conn, adventure_id, card_id)
-        if (latest or {}).get("id") != (last_chat or {}).get("id"):
+        # Só uma fala deste mesmo jogador (outra aba) invalida a resposta; a
+        # conversa de outro jogador com o NPC não interfere nem aparece aqui.
+        latest = npc_chat.own_dialogue(conn, adv, card_id, info.user, 1)
+        if (latest[0] if latest else {}).get("id") != (last_chat or {}).get("id"):
             raise GameError.conflict("chat_changed", "Outra fala chegou enquanto o personagem respondia. Tente novamente.")
-        db.insert_npc_memory(conn, adventure_id=adventure_id, card_id=card_id, kind="dialogue",
-                             text=line, memory_id=mid)
+        npc_chat.save_line(conn, adventure_id, card_id, info.user, line, mid)
     return {"text": line}
 
 
 @router.get("/{adventure_id}/cards/{card_id}/memories")
-def list_card_memories(adventure_id: str, card_id: str) -> dict:
-    from app import npc_life
+def list_card_memories(adventure_id: str, card_id: str,
+                       info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    from app import npc_chat
     with db.session() as conn:
-        if not db.get_card(conn, adventure_id, card_id):
+        adv = db.get_adventure(conn, adventure_id)
+        if not adv or not db.get_card(conn, adventure_id, card_id):
             raise GameError.not_found(f"card {card_id} not found")
-        return {"memories": npc_life.list_memories(conn, adventure_id, card_id, limit=20)}
+        # Conversa particular de outro jogador não entra na ficha de ninguém.
+        return {"memories": npc_chat.visible_memories(conn, adv, card_id, info.user, limit=20)}
 
 
 @router.delete("/{adventure_id}/cards/{card_id}/portrait", status_code=204)

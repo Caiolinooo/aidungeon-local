@@ -4,8 +4,9 @@ import { getWorldMap, travelByLink, travelTo } from '../api/worldMap.js'
 import { useToast } from './Toast.jsx'
 import { setArea } from '../api/character.js'
 import {
-  boundsOf, centerOn, fitView, hueOf, neighborInDirection, placed, pointOf,
-  reachableFrom, regionBorders, regionLabel, roadsOf, spacingOf, terrainCells, zoomView,
+  boundsOf, centerOn, fitView, hueOf, levelLabel, neighborInDirection, placed, pointOf,
+  reachableFrom, realmRows, realmSummary, regionBorders, regionLabel, roadsOf, spacingOf,
+  terrainCells, travelPointsFrom, zoomView,
 } from './worldMapView.js'
 
 // Paleta do território: pergaminho próprio, legível no tema claro e no escuro.
@@ -318,6 +319,8 @@ function Territory({ locations, seed, currentId, selectedId, reachable, images, 
               isCurrent && 'local atual',
               link && `destino alcançável${link.distance_km != null ? `, ${link.distance_km} km` : ''}`,
               loc.locked && 'reino desconhecido',
+              loc.travel_point && 'ponto de viagem',
+              levelLabel(loc) && levelLabel(loc).replace('Nv', 'nível'),
               hiddenExits && `${hiddenExits} saída${hiddenExits > 1 ? 's' : ''} não revelada${hiddenExits > 1 ? 's' : ''}`,
             ].filter(Boolean).join(', ')
             const img = images[loc.id]
@@ -356,6 +359,11 @@ function Territory({ locations, seed, currentId, selectedId, reachable, images, 
                 ) : (
                   <path d={`M${p.x - r * 0.55} ${p.y + r * 0.45} L${p.x} ${p.y - r * 0.6} L${p.x + r * 0.55} ${p.y + r * 0.45}Z`} fill={isCurrent ? '#f4ead2' : INK} />
                 )}
+                {loc.travel_point && (
+                  <g aria-hidden="true">
+                    <path d={`M${p.x - r * 1.2} ${p.y - r * 1.85} l${r * 0.5} ${r * 0.5} l${-r * 0.5} ${r * 0.5} l${-r * 0.5} ${-r * 0.5}z`} fill="#1f6feb" stroke="#f4ead2" strokeWidth={unit} />
+                  </g>
+                )}
                 {hiddenExits > 0 && (
                   <g aria-hidden="true">
                     <circle cx={p.x + r * 1.2} cy={p.y - r * 1.2} r={r * 0.62} fill={FOG} stroke="#f4ead2" strokeWidth={unit} />
@@ -383,6 +391,7 @@ function Territory({ locations, seed, currentId, selectedId, reachable, images, 
         <span><span className="inline-block h-2 w-2 rounded-full bg-[#b0442c]" /> você</span>
         <span><span className="inline-block h-2 w-2 rounded-full border border-[#b0442c] bg-[#f4ead2]" /> alcançável</span>
         <span>? saída na névoa</span>
+        <span><span className="inline-block h-2 w-2 rotate-45 bg-[#1f6feb]" /> ponto de viagem</span>
       </div>
     </div>
   )
@@ -410,17 +419,21 @@ function Areas({ location, area, onArea, busy }) {
   )
 }
 
-function statusOf(location, reachable) {
+function statusOf(location, reachable, pointIds) {
   if (location.current) return 'Local atual'
   const link = reachable[location.id]
   if (location.locked) return 'Reino desconhecido'
   if (link) return `Destino alcançável${link.distance_km != null ? ` · ${link.distance_km} km` : ''}`
+  if (pointIds?.has(location.id)) return 'Alcançável por ponto de viagem'
   return 'Sem rota conhecida daqui'
 }
 
 // Inspeção grátis: só lê o que o mapa já carregou. Viajar é botão explícito.
-function Inspector({ location, byId, reachable, image, busy, area, onArea, onTravel, onTravelLink, onImage, onSelect, onClose }) {
+function Inspector({ location, byId, reachable, points, image, busy, area, onArea, onTravel, onTravelLink, onImage, onSelect, onClose }) {
   const link = reachable[location.id]
+  const pointIds = new Set(points.map((row) => row.id))
+  const byPoint = !link && pointIds.has(location.id)
+  const level = levelLabel(location)
   const known = (location.links || []).filter((item) => !item.hidden && byId[item.to_card_id])
   const hidden = (location.links || []).filter((item) => item.hidden)
   return (
@@ -428,12 +441,16 @@ function Inspector({ location, byId, reachable, image, busy, area, onArea, onTra
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-base font-semibold text-primary">{location.title}</h3>
-          <p className="text-[11px] uppercase tracking-wide text-muted">{regionLabel(location) || 'Sem região'}</p>
+          <p className="text-[11px] uppercase tracking-wide text-muted">
+            {regionLabel(location) || 'Sem região'}
+            {level && <span title="Faixa de nível da região" className="ml-2 rounded-full border border-subtle px-1.5 py-0.5 normal-case tracking-normal text-secondary">{level}</span>}
+          </p>
         </div>
         <button type="button" onClick={onClose} aria-label="Fechar inspeção" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-elevated">✕</button>
       </div>
       <p className={`mt-1 text-xs font-medium ${location.current ? 'text-accent-pri' : link ? 'text-primary' : 'text-muted'}`}>
-        {statusOf(location, reachable)}{location.current && area ? ` · ${area}` : ''}
+        {statusOf(location, reachable, pointIds)}{location.current && area ? ` · ${area}` : ''}
+        {location.travel_point ? ' · Ponto de viagem' : ''}
       </p>
       {image ? (
         <img src={image.url} alt={location.title} className="mt-2 max-h-40 w-full rounded-lg bg-black object-cover" />
@@ -446,10 +463,36 @@ function Inspector({ location, byId, reachable, image, busy, area, onArea, onTra
             Viajar para cá
           </button>
         )}
+        {byPoint && (
+          <button type="button" onClick={() => onTravel(location.id)} disabled={busy} className="rounded-md bg-accent-pri px-3 py-2 text-xs font-semibold text-canvas disabled:opacity-40">
+            Usar ponto de viagem
+          </button>
+        )}
         <button type="button" onClick={() => onImage(location)} disabled={busy} className="rounded-md border border-subtle px-3 py-2 text-xs text-secondary hover:bg-elevated disabled:opacity-40">
           {image ? 'Nova imagem' : 'Gerar imagem'}
         </button>
       </div>
+      {location.current && location.travel_point && (
+        <div className="mt-3">
+          <h4 className="text-[11px] uppercase tracking-wide text-muted">Usar ponto de viagem</h4>
+          {points.length ? (
+            <ul className="mt-1 flex flex-col gap-1">
+              {points.map((row) => (
+                <li key={row.id} className="flex items-center justify-between gap-2 rounded-md border border-subtle px-2 py-1.5 text-xs text-secondary">
+                  <button type="button" onClick={() => onSelect(row.id)} className="min-w-0 flex-1 truncate text-left hover:text-primary">
+                    ◆ {row.title}{levelLabel(row) ? <span className="text-muted"> · {levelLabel(row)}</span> : null}
+                  </button>
+                  <button type="button" onClick={() => onTravel(row.id)} disabled={busy} aria-label={`Usar ponto de viagem até ${row.title}`} className="shrink-0 rounded-md border border-accent-800 px-2 py-1 text-[11px] text-accent-pri disabled:opacity-40">
+                    Ir
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-xs text-muted">Nenhum outro ponto de viagem descoberto ainda.</p>
+          )}
+        </div>
+      )}
       {(known.length > 0 || hidden.length > 0) && (
         <div className="mt-3">
           <h4 className="text-[11px] uppercase tracking-wide text-muted">Saídas</h4>
@@ -479,7 +522,8 @@ function Inspector({ location, byId, reachable, image, busy, area, onArea, onTra
 }
 
 // Alternativa em lista ao território: mesma informação, só botões e teclado.
-function PlaceList({ locations, reachable, selectedId, onSelect, onTravel, busy }) {
+function PlaceList({ locations, reachable, points, selectedId, onSelect, onTravel, busy }) {
+  const pointIds = new Set(points.map((row) => row.id))
   const groups = new Map()
   for (const loc of locations) {
     const label = regionLabel(loc) || 'Sem região'
@@ -499,9 +543,11 @@ function PlaceList({ locations, reachable, selectedId, onSelect, onTravel, busy 
               <li key={loc.id} className={`flex items-center gap-2 rounded-lg border p-2 ${loc.current ? 'border-accent-pri bg-accent-pri/10' : selectedId === loc.id ? 'border-accent-800' : 'border-subtle bg-surface'}`}>
                 <button type="button" onClick={() => onSelect(loc.id)} className="min-w-0 flex-1 text-left">
                   <span className="block truncate text-sm font-medium text-primary">{loc.title}</span>
-                  <span className="block text-[11px] text-muted">{statusOf(loc, reachable)}</span>
+                  <span className="block text-[11px] text-muted">
+                    {statusOf(loc, reachable, pointIds)}{levelLabel(loc) ? ` · ${levelLabel(loc)}` : ''}
+                  </span>
                 </button>
-                {reachable[loc.id] && !loc.locked && (
+                {(reachable[loc.id] || pointIds.has(loc.id)) && !loc.locked && (
                   <button type="button" onClick={() => onTravel(loc.id)} disabled={busy} aria-label={`Viajar para ${loc.title}`} className="shrink-0 rounded-md border border-accent-800 px-2 py-1 text-xs text-accent-pri disabled:opacity-40">
                     Viajar
                   </button>
@@ -512,6 +558,32 @@ function PlaceList({ locations, reachable, selectedId, onSelect, onTravel, busy 
         </section>
       ))}
     </div>
+  )
+}
+
+// Reinos do mundo: quais já estão abertos ao grupo e quais seguem fechados.
+function RealmPanel({ realms }) {
+  const rows = realmRows(realms)
+  if (!rows.length) return null
+  return (
+    <details className="group mt-2 text-xs">
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 text-secondary hover:text-primary">
+        <span className="rounded-full border border-subtle px-2 py-0.5">Reinos</span>
+        <span className="text-muted">{realmSummary(realms)}</span>
+        <span aria-hidden="true" className="text-muted transition-transform group-open:rotate-90">›</span>
+      </summary>
+      <ul className="mt-1 grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+        {rows.map((row) => (
+          <li key={row.name} className={`rounded-md border px-2 py-1.5 ${row.known ? 'border-subtle bg-surface' : 'border-dashed border-subtle text-muted'}`}>
+            <span className={`font-medium ${row.known ? 'text-primary' : ''}`}>
+              <span aria-hidden="true">{row.known ? '🔓' : '🔒'}</span> {row.name}
+            </span>
+            <span className="ml-1 text-[11px] text-muted">{row.known ? 'aberto' : 'fechado'}</span>
+            {row.description && <p className="mt-0.5 text-[11px] leading-snug text-secondary">{row.description}</p>}
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }
 
@@ -543,7 +615,10 @@ function JournalList({ entries }) {
   )
 }
 
-export default function WorldMap({ adventure, open = true, onClose, onTravelled }) {
+// `onTravel({ cardId } | { linkId })`: a tela de jogo faz da viagem um turno
+// (ação "Viajo para X" + narração da chegada) e fecha o mapa. Sem ela, o mapa
+// só move o grupo, sem narrar (uso avulso).
+export default function WorldMap({ adventure, open = true, onClose, onTravelled, onTravel }) {
   const toast = useToast()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -584,6 +659,7 @@ export default function WorldMap({ adventure, open = true, onClose, onTravelled 
   const byId = useMemo(() => Object.fromEntries(locations.map((loc) => [loc.id, loc])), [locations])
   const current = locations.find((loc) => loc.current) || null
   const reachable = useMemo(() => reachableFrom(current), [current])
+  const points = useMemo(() => travelPointsFrom(current, locations, reachable), [current, locations, reachable])
   const images = useLocationImages(locations)
   const selected = selectedId ? byId[selectedId] : null
 
@@ -619,8 +695,12 @@ export default function WorldMap({ adventure, open = true, onClose, onTravelled 
     }
   }
 
-  const travel = (cardId) => run(async () => afterTravel(await travelTo(adventure.id, cardId)))
-  const travelLink = (linkId) => run(async () => afterTravel(await travelByLink(adventure.id, linkId)))
+  const travel = (cardId) => (onTravel
+    ? onTravel({ cardId, title: byId[cardId]?.title || '' })
+    : run(async () => afterTravel(await travelTo(adventure.id, cardId))))
+  const travelLink = (linkId) => (onTravel
+    ? onTravel({ linkId })
+    : run(async () => afterTravel(await travelByLink(adventure.id, linkId))))
 
   const changeArea = (areaName) => run(async () => {
     const result = await setArea(adventure.id, areaName)
@@ -665,6 +745,7 @@ export default function WorldMap({ adventure, open = true, onClose, onTravelled 
       location={selected}
       byId={byId}
       reachable={reachable}
+      points={points}
       image={images[selected.id]}
       busy={busy}
       area={data?.area || ''}
@@ -716,6 +797,7 @@ export default function WorldMap({ adventure, open = true, onClose, onTravelled 
               <option value="alternate_history">História alternativa</option>
             </select>
           </div>
+          <RealmPanel realms={data.realms} />
         </div>
       )}
       {showGenerate && (
@@ -763,7 +845,7 @@ export default function WorldMap({ adventure, open = true, onClose, onTravelled 
         )}
         {data && tab === 'list' && (
           <div className="h-full overflow-y-auto p-3">
-            <PlaceList locations={locations} reachable={reachable} selectedId={selectedId} onSelect={selectFromList} onTravel={travel} busy={busy} />
+            <PlaceList locations={locations} reachable={reachable} points={points} selectedId={selectedId} onSelect={selectFromList} onTravel={travel} busy={busy} />
           </div>
         )}
         {data && tab === 'journal' && (

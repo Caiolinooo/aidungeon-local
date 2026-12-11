@@ -184,7 +184,8 @@
   color: rgb(var(--text-primary-rgb));
 }
 
-.vn-person figcaption {
+.vn-person figcaption,
+.vn-person-name {
   margin-top: 0.3rem;
   max-width: 100%;
   font-size: 0.68rem;
@@ -480,4 +481,75 @@
 .vn-root :focus-visible {
   outline: 2px solid rgb(var(--accent-primary-rgb));
   outline-offset: 2px;
+}
+
+/* Cena jogável: retrato que abre conversa, chips do turno e voz. */
+button.vn-person {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  min-height: 2.75rem;
+}
+
+button.vn-person:hover,
+button.vn-person:focus-visible {
+  opacity: 1;
+}
+
+button.vn-person:focus-visible .vn-portrait,
+button.vn-person:focus-visible .vn-fallback,
+button.vn-person:hover .vn-portrait,
+button.vn-person:hover .vn-fallback {
+  border-color: rgb(var(--accent-primary-rgb));
+}
+
+button.vn-person .vn-person-name {
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--accent-primary-rgb) / 0.6);
+  text-underline-offset: 0.18em;
+}
+
+.vn-box:focus {
+  outline: none;
+}
+
+.vn-box:focus-visible {
+  border-color: rgb(var(--accent-primary-rgb) / 0.6);
+}
+
+.vn-result {
+  margin: 0.35rem 0 0.2rem -1rem;
+}
+
+.vn-voice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.7rem;
+}
+
+.vn-voice .vn-btn {
+  min-height: 2.25rem;
+  font-size: 0.78rem;
+}
+
+.vn-voice .vn-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.vn-switch.is-on {
+  border-color: rgb(var(--accent-primary-rgb));
+  color: rgb(var(--accent-primary-rgb));
+}
+
+@media (max-width: 640px) {
+  .vn-voice .vn-btn {
+    min-height: 2.75rem;
+  }
 }

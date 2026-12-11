@@ -49,6 +49,7 @@ from app.routes import loras as loras_routes
 from app.routes import world_map as world_map_routes
 from app.routes import users as users_routes
 from app.routes import community as community_routes
+from app.routes import ask as ask_routes
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -229,6 +230,8 @@ app.include_router(coop_routes.router, prefix="/api/adventures", tags=["coop"],
 app.include_router(coop_routes.join_router, prefix="/api/coop", tags=["coop"],
                    dependencies=_protected)
 community_routes.register(app)  # avisos, manutenção, mesas abertas, trecho por link
+app.include_router(ask_routes.router, prefix="/api/adventures", tags=["ask"],
+                   dependencies=_protected)
 
 # --- Grok (G4): eventos em SSE. Fora do _protected porque o EventSource do
 # navegador não manda header: a rota aceita Bearer ou ?token= e checa o dono.

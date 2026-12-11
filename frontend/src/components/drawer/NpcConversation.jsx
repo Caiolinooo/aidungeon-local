@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { request } from '../../api.js'
 import { chatBlocks, chatKeySends } from '../sceneTalk.js'
+import { chatStarters } from '../../api/narrator.js'
+import { starterChips } from '../askNarrator.js'
+import { createLineVoice } from '../../lineVoice.js'
 
 // Conversa privada com um NPC (POST /cards/:id/chat). Não avança o turno: a
 // troca vira memória "dialogue" do NPC, e o narrador a lê nos próximos turnos.
@@ -14,10 +17,23 @@ export default function NpcConversation({ adventureId, card, embedded = false })
   // histórico, quando a janela já guardou quem a abriu (para devolver o foco).
   const [loading, setLoading] = useState(embedded)
   const [error, setError] = useState('')
+  const [starters, setStarters] = useState([])
   const retry = useRef(null)
   const logRef = useRef(null)
   const areaRef = useRef(null)
   const fieldId = useId()
+  // Ouvir a resposta do NPC na voz do card (ou do narrador, sem voz no card).
+  const [speaking, setSpeaking] = useState(null)
+  const voiceRef = useRef(null)
+  useEffect(() => {
+    const voice = createLineVoice({
+      adventureId,
+      onState: (state, key) => setSpeaking(state === 'idle' ? null : { key, state }),
+      onError: (err) => setError(err?.message || 'A voz não respondeu.'),
+    })
+    voiceRef.current = voice
+    return () => voice.stop()
+  }, [adventureId, card.id])
 
   useEffect(() => {
     if (!open) return
@@ -29,6 +45,17 @@ export default function NpcConversation({ adventureId, card, embedded = false })
     }).catch(err => { if (active) setError(err.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
+  }, [open, adventureId, card.id])
+
+  // Frases de abertura: três sugestões ao abrir. Só preenchem o campo.
+  useEffect(() => {
+    if (!open) return undefined
+    const ctrl = new AbortController()
+    setStarters([])
+    chatStarters(adventureId, card.id, { signal: ctrl.signal })
+      .then((data) => setStarters(starterChips(data?.starters)))
+      .catch(() => {})
+    return () => ctrl.abort()
   }, [open, adventureId, card.id])
 
   useEffect(() => {
@@ -83,11 +110,38 @@ export default function NpcConversation({ adventureId, card, embedded = false })
             <p className="text-[10px] font-semibold uppercase tracking-wide text-accent-pri">{block.speaker}</p>
           )}
           <p className="whitespace-pre-line text-sm text-primary">{block.text}</p>
+          {block.npc && (
+            <button
+              type="button"
+              onClick={() => (speaking?.key === i
+                ? voiceRef.current?.stop()
+                : voiceRef.current?.speak(block.text, { voice: card.voice || null, key: i }))}
+              aria-label={speaking?.key === i ? `Parar a voz de ${card.title}` : `Ouvir ${card.title}`}
+              className="mt-1 inline-flex min-h-8 items-center rounded px-1.5 text-[11px] text-muted hover:bg-elevated hover:text-primary"
+            >
+              {speaking?.key === i ? (speaking.state === 'loading' ? 'Preparando a voz…' : '■ Parar') : '▶ Ouvir'}
+            </button>
+          )}
         </div>
       ))}
       {busy && <p className="pl-3 text-xs text-muted" role="status">{card.title} está pensando…</p>}
     </div>
     {error && <p role="alert" className="text-sm text-danger-300">{error}</p>}
+    {starters.length > 0 && !message.trim() && !busy && (
+      <div className="flex flex-wrap gap-1.5" aria-label="Sugestões para começar a conversa">
+        {starters.map((line) => (
+          <button
+            key={line}
+            type="button"
+            title="Preenche o campo; você ainda pode editar antes de enviar"
+            onClick={() => { setMessage(line); areaRef.current?.focus() }}
+            className="min-h-9 rounded-full border border-subtle bg-surface px-3 py-1 text-left text-xs text-secondary hover:border-accent-pri/60 hover:text-primary"
+          >
+            {line}
+          </button>
+        ))}
+      </div>
+    )}
     <label htmlFor={fieldId} className="sr-only">Mensagem a {card.title}</label>
     <textarea id={fieldId} ref={areaRef}
       className="w-full rounded border border-subtle bg-surface p-2 text-sm text-primary outline-none focus:border-accent-pri"
