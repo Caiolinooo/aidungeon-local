@@ -313,7 +313,7 @@ def test_generated_music_is_off_until_an_endpoint_is_set(client, tmp_path):
     adventure_id = _adventure(client, scenario["id"])
     path = f"/api/adventures/{adventure_id}/soundtrack"
 
-    assert client.get("/api/settings/music").json() == {"enabled": False, "endpoint": ""}
+    assert client.get("/api/settings/music").json() == {"enabled": False, "endpoint": "", "can_configure": False}
     refused = client.post(path + "/generate", json={"prompt": "alaúde lento"})
     assert refused.status_code == 503
     assert refused.json()["error"]["code"] == "music_generation_unavailable"
@@ -325,7 +325,9 @@ def test_generated_music_is_off_until_an_endpoint_is_set(client, tmp_path):
     saved = client.put("/api/settings/music", json={"endpoint": "http://127.0.0.1:9/music"}, headers=admin)
     assert saved.status_code == 200 and saved.json()["enabled"] is True
     # O jogador sabe que existe, mas não vê o endereço.
-    assert client.get("/api/settings/music").json() == {"enabled": True, "endpoint": ""}
+    assert client.get("/api/settings/music").json() == {"enabled": True, "endpoint": "", "can_configure": False}
+    assert client.get("/api/settings/music", headers=admin).json() == {
+        "enabled": True, "endpoint": "http://127.0.0.1:9/music", "can_configure": True}
     assert client.get(path).json()["generation"] is True
 
     # Duas tomadas com nome; cada uma vira faixa guardada sem uso.

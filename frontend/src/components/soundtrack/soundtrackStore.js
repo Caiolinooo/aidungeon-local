@@ -7,6 +7,19 @@
 import { DEFAULT_THEME, themeById } from './soundtrackMusic.js'
 
 export const FILE_THEME = 'arquivo'
+// Segue a cena: combate, lugar e criação de personagem escolhem a música.
+export const AUTO_THEME = 'auto'
+// Faixa guardada no servidor (da campanha ou do mundo): 'faixa:<id>'.
+export const TRACK_PREFIX = 'faixa:'
+
+export function trackTheme(trackId) {
+  return `${TRACK_PREFIX}${trackId}`
+}
+
+export function trackIdOf(theme) {
+  const text = String(theme || '')
+  return text.startsWith(TRACK_PREFIX) ? text.slice(TRACK_PREFIX.length) : ''
+}
 export const MAX_FILE_BYTES = 40 * 1024 * 1024
 const PREFS_PREFIX = 'aidl:trilha:v1:'
 const DB_NAME = 'aidl-trilha'
@@ -19,7 +32,9 @@ export const DEFAULT_PREFS = Object.freeze({ enabled: false, volume: 0.5, theme:
 export function normalizePrefs(raw) {
   const value = raw && typeof raw === 'object' ? raw : {}
   const volume = Number(value.volume)
-  const theme = value.theme === FILE_THEME || themeById(value.theme) ? value.theme : DEFAULT_PREFS.theme
+  const known = value.theme === FILE_THEME || value.theme === AUTO_THEME
+    || /^faixa:[A-Za-z0-9_-]{1,64}$/.test(String(value.theme || '')) || themeById(value.theme)
+  const theme = known ? value.theme : DEFAULT_PREFS.theme
   return {
     enabled: value.enabled === true,
     volume: Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : DEFAULT_PREFS.volume,
@@ -45,6 +60,15 @@ export function loadPrefs(campaignId, storage = defaultStorage()) {
     return normalizePrefs(raw ? JSON.parse(raw) : null)
   } catch {
     return { ...DEFAULT_PREFS }
+  }
+}
+
+// true quando o jogador já escolheu algo nesta campanha.
+export function hasPrefs(campaignId, storage = defaultStorage()) {
+  try {
+    return storage?.getItem(prefsKey(campaignId)) != null
+  } catch {
+    return false
   }
 }
 

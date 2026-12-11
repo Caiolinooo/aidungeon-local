@@ -221,7 +221,8 @@ def get_track_file(track_id: str, download: bool = Query(default=False),
 def get_music_settings(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
         endpoint = music_gen.endpoint(conn)
-    return {"enabled": bool(endpoint), "endpoint": endpoint if is_admin(info.user) else ""}
+    admin = is_admin(info.user)
+    return {"enabled": bool(endpoint), "endpoint": endpoint if admin else "", "can_configure": admin}
 
 
 @router.put("/settings/music")
@@ -229,4 +230,4 @@ def put_music_settings(body: MusicSettings,
                        info: auth.AuthInfo = Depends(access.require_admin)) -> dict:
     with db.session() as conn:
         endpoint = music_gen.set_endpoint(conn, body.endpoint)
-    return {"enabled": bool(endpoint), "endpoint": endpoint}
+    return {"enabled": bool(endpoint), "endpoint": endpoint, "can_configure": True}

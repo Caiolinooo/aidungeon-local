@@ -16,6 +16,7 @@ import StoryCardsEditor from '../components/StoryCardsEditor.jsx'
 import WorldConfigEditor from '../components/WorldConfigEditor.jsx'
 import ScenarioMods from '../components/ScenarioMods.jsx'
 import ScenarioLoras from '../components/ScenarioLoras.jsx'
+import ScenarioSoundtrack from '../components/ScenarioSoundtrack.jsx'
 import { ScenarioMediaQueue } from '../components/ScenarioCardMedia.jsx'
 import { useScenarioMedia } from '../components/useScenarioMedia.js'
 import { applyCardImage } from '../components/scenarioMediaView.js'
@@ -695,6 +696,7 @@ export default function ScenarioEditor() {
 
       {isEdit && <ScenarioMods key={`mods-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
       {isEdit && <ScenarioLoras key={`loras-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
+      {isEdit && <ScenarioSoundtrack key={`trilha-${id}`} scenarioId={id} />}
       {isEdit && <WorldConfigEditor key={`${id}-${worldRev}`} scenarioId={id} />}
 
       {isEdit ? (
