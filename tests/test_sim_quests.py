@@ -396,3 +396,99 @@ def test_share_hides_secret_quests_and_triggers(client):
         blob = str(seen.json()["quests"]) + str(seen.json()["triggers"])
         assert "Oculta" not in blob
         assert "Planejada" not in blob
+
+
+# --- objetivos pessoais -----------------------------------------------------
+
+def _goal_titles(view: dict) -> list[str]:
+    return [quest["title"] for quest in view["quests"] if quest.get("personal")]
+
+
+def test_participant_adds_completes_and_deletes_a_personal_goal(client):
+    adv = make_adventure(title="Mesa", owner=TEST_AUTH_USER)
+    base = f"/api/adventures/{adv['id']}/sim"
+    _pack(client, adv["id"])
+    _quest(client, adv["id"], title="Do dono", status="available")
+    with db.session() as conn:
+        users.create_user(conn, "Mira", "mira-pass")
+        users.create_user(conn, "Bento", "bento-pass")
+        users.create_user(conn, "Fora", "fora-pass")
+        db.share_adventure(conn, adv["id"], "Mira")
+        db.share_adventure(conn, adv["id"], "Bento")
+    owner_token = client.headers["Authorization"]
+
+    _login(client, "Mira", "mira-pass")
+    empty = client.post(f"{base}/goals", json={"title": "  "})
+    assert empty.status_code == 422
+    made = client.post(f"{base}/goals", json={"title": "Aprender a forjar", "description": "Com o ferreiro"})
+    assert made.status_code == 200, made.text
+    assert _goal_titles(made.json()) == ["Aprender a forjar"]
+    goal = next(quest for quest in made.json()["quests"] if quest.get("personal"))
+    assert goal["status"] == "accepted" and goal["owner_user"] == "Mira" and goal["mine"] is True
+    assert goal["xp"] == 0 and goal["reward"] == {"xp": 0, "gold": 0, "items": []}
+    # Lista de missões do jogador traz o objetivo dele junto das comuns.
+    listed = client.get(f"{base}/quests").json()["quests"]
+    assert [quest["title"] for quest in listed] == ["Do dono", "Aprender a forjar"]
+
+    # Outro participante não vê nem mexe.
+    _login(client, "Bento", "bento-pass")
+    assert _goal_titles(client.get(base).json()) == []
+    assert [quest["title"] for quest in client.get(f"{base}/quests").json()["quests"]] == ["Do dono"]
+    assert client.post(f"{base}/goals/{goal['id']}/done", json={"done": True}).status_code == 404
+    assert client.delete(f"{base}/goals/{goal['id']}").status_code == 404
+    # Missão comum não vira objetivo de ninguém por esta porta.
+    common = listed[0]["id"]
+    assert client.delete(f"{base}/goals/{common}").status_code == 404
+
+    # Quem não participa da aventura não entra.
+    _login(client, "Fora", "fora-pass")
+    assert client.post(f"{base}/goals", json={"title": "Intruso"}).status_code in (403, 404)
+
+    # O dono da aventura vê o objetivo, marcado como pessoal e de quem é.
+    client.headers["Authorization"] = owner_token
+    seen = client.get(base).json()
+    assert _goal_titles(seen) == ["Aprender a forjar"]
+    theirs = next(quest for quest in seen["quests"] if quest.get("personal"))
+    assert theirs["owner_user"] == "Mira" and theirs["mine"] is False
+    # Ver não é mexer: o objetivo é da jogadora.
+    assert client.delete(f"{base}/goals/{goal['id']}").status_code == 404
+
+    # A dona conclui (sem XP), reabre e apaga.
+    _login(client, "Mira", "mira-pass")
+    done = client.post(f"{base}/goals/{goal['id']}/done", json={"done": True})
+    assert done.status_code == 200, done.text
+    assert next(q for q in done.json()["quests"] if q.get("personal"))["status"] == "completed"
+    with db.session() as conn:
+        sim = db.get_adventure(conn, adv["id"])["sim_state"]
+    assert all(int(actor.get("xp") or 0) == 0 for actor in sim["actors"].values())
+    reopened = client.post(f"{base}/goals/{goal['id']}/done", json={"done": False})
+    assert next(q for q in reopened.json()["quests"] if q.get("personal"))["status"] == "accepted"
+    gone = client.delete(f"{base}/goals/{goal['id']}")
+    assert gone.status_code == 200 and _goal_titles(gone.json()) == []
+    assert [quest["title"] for quest in gone.json()["quests"]] == ["Do dono"]
+
+
+def test_personal_goals_pay_nothing_stay_out_of_public_state_and_are_capped():
+    sim = state.empty()
+    sim["actors"]["mira"] = {"name": "Mira", "xp": 0, "level": 1, "resources": {"gold": 0}}
+    goal = quests.add_goal(sim, "mira", {"title": "Ver o mar"})
+    before = state.snapshot(sim)
+    quests.finish_goal(sim, "mira", goal["id"])
+    from app.sim import effects, progress
+    assert progress.on_quests(sim, before, None) == []
+    assert sim["actors"]["mira"]["xp"] == 0
+    # Fora da ficha do próprio jogador, o objetivo não aparece: nem no estado
+    # público, nem nos efeitos do turno que a mesa inteira vê.
+    assert quests.public_sim(sim)["quests"] == []
+    assert quests.public_quests(sim, user="bento") == []
+    assert [quest["id"] for quest in quests.public_quests(sim, user="mira")] == [goal["id"]]
+    assert [quest["id"] for quest in quests.public_quests(sim, owner=True)] == [goal["id"]]
+    assert effects.compute(before, sim, "mira") == []
+    for index in range(quests.MAX_GOALS):
+        quests.add_goal(sim, "bento", {"title": f"Objetivo {index}"})
+    try:
+        quests.add_goal(sim, "bento", {"title": "Demais"})
+    except quests.QuestError as exc:
+        assert exc.code == "goal_limit"
+    else:
+        raise AssertionError("o limite de objetivos abertos não valeu")

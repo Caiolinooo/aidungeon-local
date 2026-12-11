@@ -25,6 +25,7 @@ Formato do JSON (todas as chaves opcionais):
     power_learning      {enabled, interval, max}: poderes aprendidos (learning.py)
     npc_types, regions  tipos de criatura e nível de NPC por região (creatures.py)
     realms              reinos conhecidos ou fechados (realms.py)
+    combat              {xp_by_type, heal_mult, npc_daily_heal}: ajuste do combate (combat.py)
     attribute_names     {chave: nome | {name, short}} renomeia os atributos
     rules               "d20" ou "d100": liga o sistema de regras quando a aventura nasce
     map                 {start, links: [{from, to, travel_text, hidden}]} entre cards de local
@@ -81,6 +82,8 @@ _TABLE_KEYS = (
     "attribute_names", "shops", "image_loras",
     # Mundo vivo: clima, corpo (sede e fome), vida dos NPCs e fartura de comida.
     "climate", "survival", "life", "scarcity",
+    # Ajuste do combate pelo autor: XP por porte ou tipo, cura (combat.normalize_settings).
+    "combat",
 )
 # Seções de personagem e viagem: (forma, normalizador de cada linha, limite).
 _LIST_SECTIONS = {
@@ -527,6 +530,12 @@ def _check_sections(config: dict, clean: dict, errors: list[str]) -> None:
             clean[key] = value
         else:
             errors.append(f"{key}: use {', '.join(allowed)}")
+    if "combat" in config:
+        from app.sim import combat
+        try:
+            clean["combat"] = combat.normalize_settings(config["combat"])
+        except quests.QuestError as exc:
+            errors.append(exc.message)
     death = config.get("death")
     if isinstance(death, dict) and "permadeath" in death and not isinstance(death["permadeath"], bool):
         errors.append("death.permadeath: true ou false")

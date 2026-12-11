@@ -82,6 +82,8 @@ def normalize_trait(raw: dict) -> dict:
         "powers": _names(raw.get("powers") or raw.get("abilities")),
         "min_level": max(1, min(100, _int(raw.get("min_level"), 1))),
         "excludes": _names(raw.get("excludes") or raw.get("excludedBy")),
+        # Traços que o personagem precisa ter antes de escolher este.
+        "requires": _names(raw.get("requires") or raw.get("requiredTraits")),
     }
 
 
@@ -204,6 +206,9 @@ def choose(sim: dict, actor: dict, pack: dict | None, name: str) -> str:
     blocked = {fold(x) for row in mine for x in row["excludes"]} | {fold(x) for x in trait["excludes"]}
     if fold(trait["name"]) in blocked or any(fold(row["name"]) in blocked for row in mine):
         raise _qerr("trait_excluded", f"{trait['name']} não combina com os traços atuais")
+    missing = missing_requirements(trait, mine)
+    if missing:
+        raise _qerr("trait_locked", f"{trait['name']} pede antes: {', '.join(missing)}")
     category = next((row for row in categories(sim, pack) if row["id"] == trait["category"]), None)
     taken_here = sum(1 for row in mine if row["category"] == trait["category"])
     free = category is not None and taken_here < category["start"]
@@ -217,6 +222,12 @@ def choose(sim: dict, actor: dict, pack: dict | None, name: str) -> str:
         rules._add_item(actor, row["name"], row["qty"])
     gear.refresh(sim, actor, pack)
     return f"Traço escolhido: {trait['name']}."
+
+
+def missing_requirements(trait: dict, mine: list[dict]) -> list[str]:
+    """Nomes de `requires` que o personagem ainda não tem."""
+    have = {fold(row["name"]) for row in mine}
+    return [name for name in trait.get("requires") or [] if fold(name) not in have]
 
 
 def drop(sim: dict, actor: dict, pack: dict | None, name: str) -> str:
@@ -303,7 +314,7 @@ def use(sim: dict, actor: dict, pack: dict | None, name: str, kind: str, out, rn
 
     Recarregando ou sem recurso: a ação segue sem o poder e o passo diz por quê.
     """
-    from app.sim import dice, gear
+    from app.sim import combat, dice, gear, vitality
     power = find_power(sim, actor, pack, name)
     if power is None:
         return None
@@ -327,14 +338,14 @@ def use(sim: dict, actor: dict, pack: dict | None, name: str, kind: str, out, rn
     out.steps.append({"label": "power", "text": text + "."})
     heal = power.get("heal")
     if heal and actor.get("hp") is not None and actor.get("hp_max") is not None:
-        gained = max(0, dice.roll(heal, rng).total)
+        gained = combat.healing(sim, max(0, dice.roll(heal, rng).total))
         before = int(actor["hp"])
         actor["hp"] = min(int(actor["hp_max"]), before + gained)
-        actor["down"] = False
         who = actor.get("name") or "Jogador"
         if actor["hp"] != before:
             out.changes.append({"who": who, "what": "PV", "from": before, "to": actor["hp"]})
         out.steps.append({"label": "heal", "text": f"{power['name']}: cura {gained}. PV {before}→{actor['hp']}."})
+        vitality.healed(actor, out)
     return power
 
 

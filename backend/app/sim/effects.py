@@ -20,6 +20,8 @@ KINDS = (
     "faction", "foe_engaged", "foe_defeated", "foe_fled", "foe_surrendered",
     "party_join", "party_leave", "location", "event_started", "arc_revealed",
     "need", "revive", "immortal", "death",
+    # Estados perto da morte (vitality.py): o "down" leva o rótulo Morrendo ou Caído.
+    "near_death", "stabilized",
 )
 _LIMIT = 24
 _PLAYER_STATUSES = ("available", "accepted", "completed", "failed")
@@ -94,8 +96,9 @@ def _actor_effects(old: dict, new: dict, currency: str) -> list:
     if not old:
         # Personagem criado neste turno: a ficha inicial não é efeito do turno.
         return rows
-    if new.get("down") and not old.get("down"):
-        rows.append(_effect("down", "bad", "Caído"))
+    from app.sim import vitality
+    for kind, tone, label, detail in vitality.changes(old, new):
+        rows.append(_effect(kind, tone, label, detail=detail))
     # Nível herdado da ficha antiga (progress.seed_from_sheet) também não foi ganho agora.
     seeded_now = bool(new.get("sheet_seeded")) and not old.get("sheet_seeded")
     level_old, level_new = _int(old.get("level"), 1), _int(new.get("level"), 1)
@@ -159,7 +162,8 @@ def _quests(before: dict, after: dict) -> list:
         if not isinstance(quest, dict) or not quest.get("id"):
             continue
         status = quest.get("status")
-        if status not in _PLAYER_STATUSES:
+        if status not in _PLAYER_STATUSES or quest.get("personal"):
+            # Objetivo pessoal é só de quem o criou: não vira efeito público do turno.
             continue
         ref = ("quest", str(quest["id"]))
         title = quest.get("title") or quest.get("name") or "Missão"

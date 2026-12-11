@@ -364,8 +364,10 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
     pre_notes.extend(resolution.notes)
     if actor:
         gear.tick(loaded, actor)
-        if actor.get("down") and not was_down:
-            # Caiu a 0 PV: a natureza decide antes do mundo; o item gasto sai da ficha também.
+        from app.sim import vitality
+        if vitality.death_due(actor, was_down, resolution):
+            # Caiu a 0 PV e a contagem acabou (ou não há contagem): a natureza decide
+            # antes do mundo; o item gasto sai da ficha também.
             cause = f"queda: {resolution.player_hit_by}" if resolution.player_hit_by else "queda"
             verdict = life.settle_player_death(conn, adventure_id, loaded, actor,
                                                scene["card"] if scene else None, nat, cause)

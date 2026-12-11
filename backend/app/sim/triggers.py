@@ -1,4 +1,65 @@
-"""Gatilhos declarativos. Avaliam o estado depois de resolve, viagem e relação."""
+"""Gatilhos declarativos. Avaliam o estado depois de resolve, viagem e relação.
+
+Um gatilho é `{when: [cláusula], apply: [efeito], recurring}`: dispara quando
+todas as cláusulas valem. `op` é eq, ne, lt, lte, gt ou gte.
+
+Fatos (`when`):
+
+    fato        campos                          vale quando
+    ----------  ------------------------------  ------------------------------------------
+    turn        value                           turno da aventura (padrão gte)
+    outcome     value, kind?                    desfecho da rolagem deste turno
+    flag        name, value?                    marca do mundo (ou `traço:Nome`)
+    quest       quest_id, value                 status da missão
+    event/arc   event_id | arc_id, value        status do evento ou do arco
+    faction     faction_id, value               reputação (padrão gte)
+    stage       card_id, value                  estágio do vínculo com o NPC (padrão gte)
+    level       value                           nível do personagem (padrão gte)
+    xp          value                           XP total do personagem (padrão gte)
+    attribute   name, value                     valor do atributo, pela chave ("str") ou
+                                                pelo nome que o mundo deu (padrão gte)
+    skill       name, value                     nível da perícia treinada; no d100, o valor
+                                                da perícia na ficha (padrão gte)
+    hp/gold/san value                           vida, ouro, sanidade
+    resource    name, value                     recurso do mundo (padrão gte)
+    item        name, qty                       quantidade no inventário (padrão gte)
+    location    location_id | title | place     onde o jogador (ou um NPC) está
+    relation    card_id+stat | a+b, value       vínculo ou relação entre NPCs
+    party       name | card_id, value?          alguém está (ou não) no grupo
+    npc_state   card_id | name, value?          estado da ficha do NPC: alive, dead,
+                                                missing ou down (padrão: dead; op eq ou ne)
+    in_combat   value?                          há inimigo engajado agora (false: não há)
+    foe_type    value, state?                   existe inimigo desse tipo de criatura em
+                                                luta (`engaged`, padrão) ou morto (`defeated`)
+    ended       value?                          a aventura terminou (win, lose, end)
+    semantic    query, source                   condição narrativa lida pelo juiz do turno
+
+Efeitos (`apply`):
+
+    tipo            campos                      faz
+    --------------  --------------------------  ------------------------------------------
+    quest           quest_id, status|stage_id|progress|progress_delta
+    quest_add       title, description, status, stages, arc_id
+    story           text                        instrução de uma vez ao narrador
+    flag            name, value | delta         grava a marca ou soma ao contador
+    event_start     event_id
+    arc_reveal      arc_id, index?
+    arc_status      arc_id, status
+    faction         faction_id, delta
+    xp              amount                      XP para quem disparou
+    item            name, qty                   dá (qty > 0) ou tira (qty < 0) um item
+    resource        name, delta                 recurso, ouro (`gold`) ou vida (`hp`)
+    attribute       name, delta                 soma ao atributo de quem disparou, entre 1
+                                                e o teto de `level_progression`
+    skill           name, delta                 soma ao nível da perícia treinada (cria a
+                                                perícia se preciso); no d100, ao valor dela
+    location_move   card_id | title, text?      leva o grupo para o card de local, sem
+                                                estrada nem encontro; `text` vai ao narrador
+    party_add       name | card_id, band?
+    party_remove    name | card_id
+    realm_reveal    name
+    end_game        result, text?
+"""
 
 from __future__ import annotations
 
@@ -11,7 +72,7 @@ log = logging.getLogger("app.sim.triggers")
 
 # Chaves que um gatilho pode mudar; voltam ao que eram se um efeito falha.
 _TOUCHED = ("quests", "flags", "story_queue", "events", "arcs", "factions", "actors", "party", "ended",
-            "realms_known")
+            "realms_known", "pending_move")
 
 _OPS = {
     "eq": lambda left, right: left == right,
@@ -116,6 +177,7 @@ def build_facts(sim: dict, *, user: str = "", cards: list | None = None,
             "title": card.get("title") or "",
             "bonds": _int_map(bonds),
             "relations": cleaned_relations,
+            "status": str(sheet.get("status") or "alive"),
         }
     loc = None
     if isinstance(location, dict) and location.get("id"):
@@ -129,7 +191,24 @@ def build_facts(sim: dict, *, user: str = "", cards: list | None = None,
     from app.sim import party
     party_rows = party.members(sim)
     ended = sim.get("ended") if isinstance(sim.get("ended"), dict) else None
+    from app.sim import combat, world
+    foes = [foe for foe in (sim.get("foes") or {}).values() if isinstance(foe, dict)] \
+        if isinstance(sim.get("foes"), dict) else []
+    engaged = [foe for _key, foe in combat.active_foes(sim)]
+    renamed = {sim_state.fold(row["name"]): key for key, row in world.attribute_names(sim).items()}
+    abilities = (actor or {}).get("abilities") if isinstance((actor or {}).get("abilities"), dict) else {}
     return {
+        "xp": int((actor or {}).get("xp") or 0) if actor else None,
+        "attributes": {**{renamed_name: abilities[key] for renamed_name, key in renamed.items()
+                          if key in abilities},
+                       **{sim_state.fold(str(key)): value for key, value in abilities.items()}},
+        "skills": _skill_values(actor),
+        "in_combat": bool(engaged),
+        "foe_types": {
+            "engaged": {sim_state.fold(str(foe.get("type") or "")) for foe in engaged if foe.get("type")},
+            "defeated": {sim_state.fold(str(foe.get("type") or "")) for foe in foes
+                         if foe.get("dead") and foe.get("type")},
+        },
         "actor_key": sim_state.actor_key(user) if user else "",
         "level": int((actor or {}).get("level") or 1) if actor else None,
         "party": {
@@ -170,6 +249,18 @@ def build_facts(sim: dict, *, user: str = "", cards: list | None = None,
         "life_relations": relations,
         "cards": card_facts,
     }
+
+
+def _skill_values(actor: dict | None) -> dict[str, int]:
+    """{perícia dobrada: nível}. Perícia treinada (society) vale o nível; a do d100, o valor."""
+    out: dict[str, int] = {}
+    for key, value in ((actor or {}).get("skills") or {}).items():
+        if isinstance(value, int) and not isinstance(value, bool):
+            out[sim_state.fold(str(key))] = value
+    for key, row in ((actor or {}).get("skill_levels") or {}).items():
+        if isinstance(row, dict):
+            out[sim_state.fold(str(row.get("name") or key))] = int(row.get("level") or 0)
+    return out
 
 
 def _card(facts: dict, ident: str) -> dict | None:
@@ -287,6 +378,25 @@ def _clause_ok(clause: dict, facts: dict, sim: dict | None = None) -> bool:
         return _stage_ok(clause, facts, sim)
     if fact == "level":
         return _cmp(op or "gte", facts.get("level"), clause.get("value"))
+    if fact == "xp":
+        return _cmp(op or "gte", facts.get("xp"), clause.get("value"))
+    if fact == "attribute":
+        have = (facts.get("attributes") or {}).get(sim_state.fold(clause.get("name") or ""))
+        return _cmp(op or "gte", have, clause.get("value"))
+    if fact == "skill":
+        # Perícia que o personagem não tem vale 0: "menos de 2 em Furtividade" dá verdadeiro.
+        have = (facts.get("skills") or {}).get(sim_state.fold(clause.get("name") or ""), 0)
+        return _cmp(op or "gte", have, clause.get("value"))
+    if fact == "in_combat":
+        return bool(facts.get("in_combat")) == (clause.get("value") is not False)
+    if fact == "foe_type":
+        kinds = (facts.get("foe_types") or {}).get(clause.get("state") or "engaged") or set()
+        return sim_state.fold(clause.get("value") or "") in kinds
+    if fact == "npc_state":
+        card = _card(facts, clause.get("card_id") or clause.get("name") or "")
+        if not card:
+            return False
+        return _cmp(op or "eq", card.get("status") or "alive", clause.get("value") or "dead")
     if fact == "party":
         group = facts.get("party") or {}
         inside = (
@@ -361,6 +471,16 @@ def apply_effect(sim: dict, effect: dict, actor_key: str = "") -> str:
     disparou o gatilho; sem actor ainda, não fazem nada.
     """
     kind = effect.get("type") or "quest"
+    if kind == "location_move":
+        # Quem tem o banco aplica (`apply_moves`): aqui só fica o pedido.
+        sim["pending_move"] = {key: effect[key] for key in ("card_id", "title", "text") if effect.get(key)}
+        return ""
+    if kind in ("attribute", "skill"):
+        actor = _effect_actor(sim, actor_key)
+        if actor is None:
+            return ""
+        return (_adjust_attribute if kind == "attribute" else _adjust_skill)(
+            sim, actor, effect.get("name") or "", int(effect.get("delta") or 0))
     if kind in ("xp", "item", "resource"):
         from app.sim import gear, progress, rules
         actor = _effect_actor(sim, actor_key)
@@ -434,6 +554,90 @@ def apply_effect(sim: dict, effect: dict, actor_key: str = "") -> str:
         return society.adjust(sim, effect.get("faction_id") or "", int(effect.get("delta") or 0))
     _apply_quest_effect(sim, effect)
     return ""
+
+
+def _adjust_attribute(sim: dict, actor: dict, name: str, delta: int) -> str:
+    """Efeito `attribute`: soma ao atributo, entre 1 e o teto do mundo. Nome desconhecido recusa."""
+    from app.sim import gear, progress, world
+    abilities = actor.get("abilities") if isinstance(actor.get("abilities"), dict) else {}
+    want = sim_state.fold(name)
+    names = world.attribute_names(sim)
+    key = next((k for k in abilities if sim_state.fold(str(k)) == want), None) \
+        or next((k for k, row in names.items() if k in abilities and sim_state.fold(row["name"]) == want), None)
+    if key is None:
+        raise quests.QuestError("invalid_ability", f"atributo desconhecido: {name}")
+    pack = _pack(sim)
+    before = int(abilities[key])
+    abilities[key] = max(1, min(progress.attribute_cap(sim, pack), before + delta))
+    gear.refresh(sim, actor, pack)
+    label = (names.get(key) or {}).get("name") or str(key).upper()
+    return f"{label} {before}→{abilities[key]}." if abilities[key] != before else ""
+
+
+def _adjust_skill(sim: dict, actor: dict, name: str, delta: int) -> str:
+    """Efeito `skill`: no d100 soma ao valor da perícia; senão, ao nível treinado."""
+    from app.sim import society
+    label = " ".join(name.split())[:40]
+    if not label:
+        return ""
+    want = sim_state.fold(label)
+    if (_pack(sim) or {}).get("resolution") == "d100":
+        table = actor.get("skills") if isinstance(actor.get("skills"), dict) else {}
+        actor["skills"] = table
+        key = next((k for k in table if sim_state.fold(str(k)) == want), label)
+        base = table.get(key)
+        if not isinstance(base, int) or isinstance(base, bool):
+            pack = _pack(sim) or {}
+            known = {sim_state.fold(str(k)): v for k, v in (pack.get("skills") or {}).items()}
+            base = int(known.get(want, pack.get("skill_default") if pack.get("skill_default") is not None else 20))
+        table[key] = max(0, min(99, int(base) + delta))
+        return f"{key} {base}→{table[key]}." if table[key] != base else ""
+    rows = society.skill_levels(actor)
+    row = rows.get(want) if isinstance(rows.get(want), dict) else {"name": label, "level": 0, "xp": 0}
+    before = int(row.get("level") or 0)
+    row["level"] = max(0, min(society.skill_settings(sim)["max_level"], before + delta))
+    if row["level"] == before:
+        return ""
+    rows[want] = row
+    return f"{row['name']}: nível {before}→{row['level']}."
+
+
+def apply_moves(conn, adventure_id: str, sim: dict) -> list[str]:
+    """Efeito `location_move` pedido por um gatilho: muda o local atual no banco e
+    em `sim["here"]`. Local que não existe some sem erro (o resto do gatilho já valeu)."""
+    if conn is None:
+        return []
+    move = sim.pop("pending_move", None)
+    if not isinstance(move, dict):
+        return []
+    from app import db, world_map
+    cards = [card for card in db.list_cards(conn, adventure_id) if (card.get("type") or "") == "location"]
+    want = sim_state.fold(str(move.get("title") or ""))
+    dest = next((card for card in cards if str(card.get("id")) == str(move.get("card_id") or "")), None) \
+        or next((card for card in cards if want and sim_state.fold(card.get("title") or "") == want), None)
+    if dest is None:
+        log.warning("sim: location_move sem destino em %s: %r", adventure_id, move)
+        return []
+    current = world_map.current_location(conn, adventure_id)
+    if current and current.get("id") == dest["id"]:
+        return []
+    world_map.set_current_location(conn, adventure_id, dest["id"])
+    place = world_map.location_hierarchy(dest)
+    sim["here"] = {"card_id": dest["id"], "title": dest.get("title") or "",
+                   "region": place.get("region") or "", "realm": place.get("world") or ""}
+    sim.pop("area", None)
+    visited = sim.get("visited") if isinstance(sim.get("visited"), list) else []
+    if dest["id"] not in visited:
+        visited.append(dest["id"])
+    sim["visited"] = visited[-500:]
+    title = dest.get("title") or "outro lugar"
+    story.queue(sim, f"[Mudança de lugar] O jogador agora está em {title}."
+                + (f" {move['text']}" if move.get("text") else ""))
+    world_map.add_journal(
+        conn, adventure_id, kind="travel", title=f"Levado para {title}",
+        text=f"O jogador foi levado para {title}.", entity_type="location", entity_id=dest["id"],
+    )
+    return [f"Você agora está em {title}."]
 
 
 def _apply_quest_effect(sim: dict, effect: dict) -> None:
@@ -558,6 +762,7 @@ def advance_world(conn, adventure_id: str, sim: dict, *, user: str = "",
     notes.extend(story.check_arcs(sim))
     for hit in refresh(conn, adventure_id, sim, user=user, cards=cards):
         notes.extend(hit.get("notes") or [])
+    notes.extend(apply_moves(conn, adventure_id, sim))
     return story.drain(sim) + lines, notes
 
 
@@ -572,7 +777,14 @@ def refresh(conn, adventure_id: str, sim: dict, *, user: str = "", cards: list |
         cards = db.list_cards(conn, adventure_id)
     location = _location(conn, adventure_id) if conn is not None else None
     facts = build_facts(sim, user=user, cards=cards or [], location=location)
-    return evaluate(sim, facts)
+    hits = evaluate(sim, facts)
+    moved = apply_moves(conn, adventure_id, sim)
+    if moved:
+        if hits:
+            hits[-1]["notes"] = list(hits[-1].get("notes") or []) + moved
+        else:
+            hits.append({"id": "", "apply": [], "notes": moved})
+    return hits
 
 
 def _refresh_saved(conn, adventure_id: str, user: str = "") -> list[dict]:
@@ -680,4 +892,5 @@ def commit_narrative(conn, adventure_id, user, matched, seq):
         row["last_seq"] = seq
     from app.sim import progress
     progress.on_quests(sim, before, _pack(sim))
+    apply_moves(conn, adventure_id, sim)
     db.set_sim_state(conn, adventure_id, sim)

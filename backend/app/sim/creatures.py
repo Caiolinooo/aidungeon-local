@@ -1,13 +1,18 @@
 """Tipos de criatura, tipos de dano e nível de NPC.
 
 Mundo:
-    npc_types  [{name, description, resistances, vulnerabilities, immunities, hp_mult}]
+    npc_types  [{name, description, resistances, vulnerabilities, immunities, hp_mult,
+                 atk_mult, def_bonus, success_mod}]
     regions    [{name, description, npc_level: [min, max], realm}]
 
 Dano tem tipo (`damage_type` na arma ou no poder; padrão "físico"). Contra um
 inimigo do tipo: imune ×0, resistente ×0,5, vulnerável ×2. O nível do inimigo
 vem da ficha do card (`level`) ou da faixa da região atual; cada nível acima
 do 1 soma 10% de vida, +1 de ataque a cada 2 níveis e 20% de XP.
+
+Ajuste por tipo: `atk_mult` (0,25 a 4) multiplica o dano que a criatura causa,
+`def_bonus` (−10 a 10) soma à CA dela e `success_mod` (−10 a 10) soma à rolagem
+de quem a ataca (no d100 cada ponto vale 5).
 """
 
 from __future__ import annotations
@@ -33,6 +38,12 @@ def _names(value) -> list[str]:
     return [fold(_text(row, 40)) for row in rows if _text(row, 40)][:12]
 
 
+def _bounded(value, limit: int = 10) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return max(-limit, min(limit, int(value)))
+
+
 def normalize_type(raw: dict) -> dict:
     if not isinstance(raw, dict):
         raise _qerr("invalid_npc_type", "tipo de criatura inválido")
@@ -41,7 +52,12 @@ def normalize_type(raw: dict) -> dict:
         raise _qerr("invalid_npc_type", "tipo de criatura sem nome")
     mult = raw.get("hp_mult", 1)
     mult = float(mult) if isinstance(mult, (int, float)) and not isinstance(mult, bool) else 1.0
+    atk = raw.get("atk_mult", 1)
+    atk = float(atk) if isinstance(atk, (int, float)) and not isinstance(atk, bool) else 1.0
     return {
+        "atk_mult": max(0.25, min(4.0, atk)),
+        "def_bonus": _bounded(raw.get("def_bonus")),
+        "success_mod": _bounded(raw.get("success_mod")),
         "name": name,
         "description": _text(raw.get("description"), 300),
         "resistances": _names(raw.get("resistances")),
@@ -181,6 +197,12 @@ def scale(foe: dict, level: int, row: dict | None) -> None:
     foe["xp"] = round(int(foe.get("xp") or 0) * (1 + 0.2 * bump))
     if row:
         foe["type"] = row["name"]
+        if row.get("atk_mult", 1.0) != 1.0:
+            foe["dmg_mult"] = round(float(foe.get("dmg_mult") or 1.0) * row["atk_mult"], 3)
+        if row.get("def_bonus") and foe.get("ac") is not None:
+            foe["ac"] = max(1, int(foe["ac"]) + row["def_bonus"])
+        if row.get("success_mod"):
+            foe["success_mod"] = row["success_mod"]
 
 
 def narrator_line(sim: dict | None) -> str:

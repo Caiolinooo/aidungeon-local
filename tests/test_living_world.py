@@ -230,6 +230,12 @@ def test_d20_fall_with_default_permadeath_ends_the_adventure(tmp_db, monkeypatch
     adv = _d20(monkeypatch)
     capture: list = []
     rolled = _say(adv["id"], capture)
+    # A queda abre a contagem de "Morrendo": a morte só vem se ninguém socorrer em 3 turnos.
+    sim = _sim(adv["id"])
+    assert not sim.get("ended") and sim["actors"][HERO]["dying"]["turns"] == 3
+    assert "Morrendo" in [row["label"] for row in rolled["effects"]]
+    for _ in range(3):
+        rolled = _say(adv["id"], capture)
     sim = _sim(adv["id"])
     assert sim["ended"]["result"] == "lose" and sim["actors"][HERO]["dead"] is True
     assert "Narre a morte sem reverter" in _stream_text(capture)
@@ -280,6 +286,10 @@ def test_d20_fall_with_a_phoenix_feather_comes_back_and_spends_it(tmp_db, monkey
     adv = _d20(monkeypatch, [{"name": "Pena de fênix", "qty": 1}])
     capture: list = []
     rolled = _say(adv["id"], capture)
+    # A pena só é gasta quando a contagem de "Morrendo" acaba sem socorro.
+    assert _sim(adv["id"])["actors"][HERO]["inventory"] == [{"name": "Pena de fênix", "qty": 1}]
+    for _ in range(3):
+        rolled = _say(adv["id"], capture)
     actor = _sim(adv["id"])["actors"][HERO]
     assert actor["hp"] == 1 and not actor.get("dead") and not actor.get("down")
     assert actor.get("inventory") == []

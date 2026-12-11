@@ -127,7 +127,8 @@ def test_world_resource_recharges_rests_and_grows_with_level():
     assert actor["resources"]["Mana"] == 5
     assert gear.rest(sim, actor, 400) == ["Mana 5→10"]
     progress.gain(sim, actor, pack, 300)
-    assert gear.public_resources(sim, actor)[0] == {"name": "Mana", "value": 12, "max": 12, "color": ""}
+    assert gear.public_resources(sim, actor)[0] == {
+        "name": "Mana", "value": 12, "max": 12, "color": "", "usage": "", "recharge": 1}
 
 
 # --- F8 traços e poderes ----------------------------------------------------
