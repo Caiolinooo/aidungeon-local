@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  NEW_CHARACTER, carryHint, inviteLine, joinChoices, joinNotice,
+  NEW_CHARACTER, carryHint, heroVoiceName, heroVoiceOptions, inviteLine, joinChoices, joinNotice,
   needsHeroChoice,
 } from '../src/components/heroView.js'
 
@@ -54,4 +54,23 @@ test('join notice tells who entered, what came along, and when the hero was not 
   assert.equal(joinNotice({ hero: { applied: false, message: 'Você já tem personagem nesta mesa; o herói não foi usado.' } }),
     'Você já tem personagem nesta mesa; o herói não foi usado.')
   assert.equal(joinNotice({ hero: { applied: false } }), 'O herói não foi usado nesta mesa.')
+})
+
+// -------------------------------------------------------------- voz do herói
+test('hero voice options offer no voice, the account voices and keep an unknown current one', () => {
+  const voices = [{ id: 'M1', name: 'M1' }, { id: 'cv_9', name: 'Minha voz' }]
+  assert.deepEqual(heroVoiceOptions(voices, 'cv_9'), [
+    { id: '', name: 'Sem voz' }, { id: 'M1', name: 'M1' }, { id: 'cv_9', name: 'Minha voz' }])
+  // Voz que saiu da lista (clonada apagada): continua visível para não sumir ao abrir o editor.
+  assert.deepEqual(heroVoiceOptions(voices, 'cv_velha').at(-1), { id: 'cv_velha', name: 'cv_velha' })
+  assert.deepEqual(heroVoiceOptions(null, ''), [{ id: '', name: 'Sem voz' }])
+  assert.deepEqual(heroVoiceOptions([{ id: 'F2' }, null], ''), [{ id: '', name: 'Sem voz' }, { id: 'F2', name: 'F2' }])
+})
+
+test('hero voice name uses the account label and falls back to the id', () => {
+  const voices = [{ id: 'cv_9', name: 'Minha voz' }]
+  assert.equal(heroVoiceName({ voice: 'cv_9' }, voices), 'Minha voz')
+  assert.equal(heroVoiceName({ voice: 'F1' }, voices), 'F1')
+  assert.equal(heroVoiceName({ voice: '' }, voices), '')
+  assert.equal(heroVoiceName(null), '')
 })

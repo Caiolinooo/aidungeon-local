@@ -382,3 +382,44 @@ def test_open_table_takes_a_hero_and_respects_the_seat_limit(client, tmp_path):
     assert client.get(f"/api/adventures/{table}", headers=bia).status_code == 404
     # Quem já está dentro reentra sem esbarrar no limite.
     assert client.post(f"/api/coop/open/{table}/join").json()["joined"] is False
+
+
+# --------------------------------------------------------------- voz do herói
+def test_hero_voice_is_edited_in_my_heroes_and_travels_to_the_next_adventure(client, tmp_path):
+    from app import settings_store
+    adv = _played_adventure(client, tmp_path)
+    hero = _save(client, adv["id"])
+    assert hero["voice"] == ""
+    with db.session() as conn:
+        first, second = settings_store.effective_voice_settings(conn)["voices"][:2]
+        db.insert_cloned_voice(conn, voice_id="cv_minha", name="Minha", ref_text="a", rvq=b"a",
+                               sample_seconds=1, owner=TEST_AUTH_USER)
+        db.insert_cloned_voice(conn, voice_id="cv_da_ana", name="Da Ana", ref_text="a", rvq=b"a",
+                               sample_seconds=1, owner="Ana")
+    url = f"/api/heroes/{hero['id']}"
+    assert client.patch(url, json={"voice": first}).json()["voice"] == first
+    # Editar outro campo não mexe na voz; trocar e tirar funcionam.
+    assert client.patch(url, json={"name": "Iara do Cais"}).json()["voice"] == first
+    assert client.patch(url, json={"voice": second}).json()["voice"] == second
+    assert client.patch(url, json={"voice": "cv_minha"}).json()["voice"] == "cv_minha"
+    # Voz clonada de outra conta e voz que não existe são recusadas; a atual fica.
+    for bad in ("cv_da_ana", "voz-que-nao-existe"):
+        refused = client.patch(url, json={"voice": bad})
+        assert refused.status_code == 422 and refused.json()["error"]["code"] == "invalid_voice"
+    listed = client.get("/api/heroes").json()["heroes"][0]
+    assert listed["voice"] == "cv_minha" and listed["name"] == "Iara do Cais"
+
+    # A voz escolhida vai com o herói para a próxima aventura.
+    made = client.post("/api/adventures", json={"scenario_id": adv["scenario_id"], "hero_id": hero["id"]})
+    assert made.status_code == 201, made.text
+    with db.session() as conn:
+        assert db.player_character(conn, made.json()["id"], TEST_AUTH_USER)["voice"] == "cv_minha"
+    # Sem voz: o personagem nasce sem voz própria.
+    assert client.patch(url, json={"voice": ""}).json()["voice"] == ""
+    again = client.post("/api/adventures", json={"scenario_id": adv["scenario_id"], "hero_id": hero["id"]})
+    with db.session() as conn:
+        assert not db.player_character(conn, again.json()["id"], TEST_AUTH_USER)["voice"]
+    # Ninguém edita a voz do herói de outra conta.
+    ana = _user("Ana")
+    assert client.patch(url, json={"voice": first}, headers=ana).status_code == 404
+

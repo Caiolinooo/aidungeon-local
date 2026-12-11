@@ -63,3 +63,20 @@ export function joinNotice(result) {
   if (!hero.applied) return hero.message || 'O herói não foi usado nesta mesa.'
   return `Você entrou como ${hero.name || 'seu herói'}.${hero.carried ? ' Nível e itens vieram junto.' : ''}`
 }
+
+// ------------------------------------------------------------- voz do herói
+/** Opções do seletor de voz: "sem voz", as vozes da conta e a atual, mesmo que
+ * não esteja mais na lista (voz clonada apagada, servidor de voz fora do ar). */
+export function heroVoiceOptions(options = [], current = '') {
+  const known = (options || []).filter((item) => item?.id)
+  const rows = [{ id: '', name: 'Sem voz' }, ...known.map((item) => ({ id: item.id, name: item.name || item.id }))]
+  if (current && !known.some((item) => item.id === current)) rows.push({ id: current, name: current })
+  return rows
+}
+
+/** Nome da voz para o cartão do herói ("" = sem voz). */
+export function heroVoiceName(hero, options = []) {
+  const voice = String(hero?.voice || '')
+  if (!voice) return ''
+  return (options || []).find((item) => item?.id === voice)?.name || voice
+}
