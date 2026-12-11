@@ -127,6 +127,8 @@ test('mundo com start_view cena abre a aventura nova na cena, uma vez', () => {
   assert.equal(opensInScene({ ...fresh, sim_state: JSON.stringify(fresh.sim_state) }), true)
   assert.equal(opensInScene({ ...fresh, sim_state: { world: { start_view: 'historia' } } }), false)
   assert.equal(opensInScene({ ...fresh, sim_state: {} }), false)
+  // Convidado não recebe o mundo: a visão vem solta no estado público.
+  assert.equal(opensInScene({ ...fresh, sim_state: { start_view: 'cena' } }), true)
   // Já jogada: abre onde o jogador estava, não na cena.
   assert.equal(opensInScene(fresh, [{ type: 'start' }, { type: 'do', text: 'Ando' }]), false)
   assert.equal(takeStartView(fresh, fresh.actions), true)

@@ -50,3 +50,18 @@ test('a vida lida do painel alimenta o aviso do cartão', async () => {
   const after = cardVitals(card, { ...HUD, foes: [{ name: 'Raptor', hp: 1, hp_max: 8 }] }, 'p1')
   assert.equal(vitalsChange(before, after).label, '-5')
 })
+
+test('cartão mostra quase morto, morrendo e caído de você e do grupo, nunca do inimigo', async () => {
+  const { cardVitalState } = await import('../src/components/avatar/castCards.js')
+  const hud = {
+    actor: { name: 'Caio', hp: 0, hp_max: 12, state: 'dying', dying_turns: 2 },
+    party: [{ name: 'Vora', hp: 1, hp_max: 10, state: 'near_death' }, { name: 'Bento', hp: 0, hp_max: 8, down: true }],
+    foes: [{ name: 'Raptor', hp: 0, hp_max: 8, state: 'down' }],
+  }
+  assert.equal(cardVitalState({ id: 'p1', title: 'Caio' }, hud, 'p1').label, 'Morrendo (2)')
+  assert.equal(cardVitalState({ id: 'n1', title: 'Vora, a Caçadora' }, hud, 'p1').label, 'Quase morto')
+  assert.equal(cardVitalState({ id: 'n4', title: 'Bento' }, hud, 'p1').label, 'Caído')
+  assert.equal(cardVitalState({ id: 'n2', title: 'Raptor' }, hud, 'p1'), null)
+  assert.equal(cardVitalState({ id: 'p1', title: 'Caio' }, { actor: { hp: 12, hp_max: 12 } }, 'p1'), null)
+  assert.equal(cardVitalState({ id: 'p1', title: 'Caio' }, null, 'p1'), null)
+})

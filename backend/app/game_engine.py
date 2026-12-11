@@ -1686,8 +1686,13 @@ def handle_action(adventure_id: str, type_: str, text: str,
                   web_search: bool = False,
                   user: str = "",
                   cancel: threading.Event | None = None,
-                  turn_runner: Any = None) -> Iterator[dict]:
-    """POST /action: persiste a ação do jogador e streama a resposta da IA."""
+                  turn_runner: Any = None,
+                  canon_view: dict | None = None) -> Iterator[dict]:
+    """POST /action: persiste a ação do jogador e streama a resposta da IA.
+
+    `canon_view`: foto do estado tirada antes de algo que este turno já fez (a
+    viagem pelo mapa); é ela que o desfazer restaura.
+    """
     adventure = _adventure_or_404(adventure_id)
     if type_ not in db.PLAYER_TYPES:
         raise GameError.conflict("invalid_action_type", f"type must be one of {db.PLAYER_TYPES}")
@@ -1720,7 +1725,7 @@ def handle_action(adventure_id: str, type_: str, text: str,
                 actor=user, entity_id=str(player_action["id"]),
                 turn_seq=player_action["seq"], generation_id=generation_id,
             )
-            canon.capture(conn, adventure_id, generation_id, player_action["id"])
+            canon.capture(conn, adventure_id, generation_id, player_action["id"], view=canon_view)
     except Exception:
         release_generation_lock(adventure_id)
         raise

@@ -158,3 +158,8 @@ def test_public_sim_hides_world_text():
     sim = state.empty()
     world.install(sim, world.TEMPLATE)
     assert "world" not in quests.public_sim(sim)
+    # A visão em que a aventura abre chega ao convidado; o resto do mundo, não.
+    assert "start_view" not in quests.public_sim(sim)
+    sim["world"]["start_view"] = "cena"
+    shown = quests.public_sim(sim)
+    assert shown["start_view"] == "cena" and "world" not in shown

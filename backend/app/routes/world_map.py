@@ -91,7 +91,7 @@ async def post_travel_turn(adventure_id: str, body: TravelTurnRequest,
     a narração da chegada pelo mesmo caminho de /action (mesmos eventos SSE,
     precedidos de um `travel`). Jogador de mesa com mestre só enfileira a intenção.
     """
-    from app import game_engine
+    from app import canon, game_engine
     from app.routes import generation
     if bool(body.card_id) == bool(body.link_id):
         raise GameError.bad_request("invalid_payload", "informe card_id ou link_id")
@@ -115,6 +115,8 @@ async def post_travel_turn(adventure_id: str, body: TravelTurnRequest,
             raise GameError.conflict("generation_in_progress",
                                      "a generation is already running for this adventure")
         with game_engine.appending(adventure_id) as conn:
+            # Foto de antes de sair: desfazer este turno devolve o grupo ao lugar de origem.
+            before = canon.logical_view(conn, adventure_id)
             try:
                 target, _text = world_map.travel_target(
                     conn, adventure_id, card_id=body.card_id, link_id=body.link_id, user=info.user)
@@ -127,7 +129,7 @@ async def post_travel_turn(adventure_id: str, body: TravelTurnRequest,
             world_map.queue_arrival(conn, adventure_id, result)
         stream = game_engine.handle_action(
             adventure_id, "do", world_map.travel_text(result["location"].get("title") or ""),
-            transport=transport, user=info.user, cancel=cancel)
+            transport=transport, user=info.user, cancel=cancel, canon_view=before)
         arrived = {"event": "travel", "data": {
             "location": {"id": result["location"]["id"], "title": result["location"].get("title") or ""},
             "from": {"id": result["from"]["id"], "title": result["from"].get("title") or ""},

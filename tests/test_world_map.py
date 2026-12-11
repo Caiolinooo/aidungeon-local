@@ -470,6 +470,29 @@ def test_travel_turn_adds_the_action_and_streams_the_arrival(client):
     assert narrator and "Viajo para Praça" in json.dumps(narrator[-1], ensure_ascii=False)
 
 
+def test_undoing_a_travel_turn_returns_the_party_and_redo_takes_it_back(client):
+    from test_v2 import make_v2_transport, override_transport
+    override_transport(client, make_v2_transport())
+    ids = _two_places(client)
+    before = len(_action_rows(ids["adv"]))
+    with db.session() as conn:
+        sim_before = db.get_adventure(conn, ids["adv"])["sim_state"]
+    assert _travel_turn(client, ids["adv"], card_id=ids["square"]).status_code == 200
+    assert _current(ids["adv"]) == ids["square"]
+
+    undone = client.post(f"/api/adventures/{ids['adv']}/undo")
+    assert undone.status_code == 200, undone.text
+    assert len(_action_rows(ids["adv"])) == before
+    assert _current(ids["adv"]) == ids["beach"]            # de volta ao lugar de origem
+    with db.session() as conn:
+        assert db.get_adventure(conn, ids["adv"])["sim_state"] == sim_before   # tempo e XP da viagem voltam
+    # Dá para viajar de novo a partir da origem.
+    redone = client.post(f"/api/adventures/{ids['adv']}/redo")
+    assert redone.status_code == 200, redone.text
+    assert _current(ids["adv"]) == ids["square"]
+    assert [row["type"] for row in _action_rows(ids["adv"])[before:]] == ["do", "continue"]
+
+
 def test_travel_turn_refuses_without_moving_or_writing(client):
     from test_v2 import make_v2_transport, override_transport
     calls: list = []

@@ -43,7 +43,7 @@ import {
   Feather,
   Copy,
   Package,
-  Search,
+  Search, Images,
 } from 'lucide-react'
 
 // Tela 1 — Home: entrada do jogo. Primeiro a tarefa do jogador — continuar a
@@ -513,6 +513,7 @@ export default function Home() {
             </ToolButton>
             <ToolLink to="/entrar" icon={<UsersIcon className="h-4 w-4" />}>Entrar em uma mesa</ToolLink>
             <ToolLink to="/catalog" icon={<BookOpen className="h-4 w-4" />}>Catálogo</ToolLink>
+            <ToolLink to="/galeria" icon={<Images className="h-4 w-4" />}>Galeria</ToolLink>
             <ToolLink to="/users" icon={<UsersIcon className="h-4 w-4" />} className="sm:hidden">Contas e senha</ToolLink>
             {session?.admin && (
               <ToolLink to="/rulesets" icon={<ShieldCheck className="h-4 w-4" />} className="sm:hidden">Rulesets</ToolLink>

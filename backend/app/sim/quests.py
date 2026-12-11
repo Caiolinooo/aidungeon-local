@@ -1048,7 +1048,10 @@ def public_sim(sim: dict) -> dict:
     loaded.pop("rng", None)
     loaded.pop("story_queue", None)
     loaded.pop("flags", None)
-    loaded.pop("world", None)
+    # O texto do mundo é do dono; a visão em que a aventura abre é de todos.
+    hidden_world = loaded.pop("world", None)
+    if isinstance(hidden_world, dict) and hidden_world.get("start_view") == "cena":
+        loaded["start_view"] = "cena"
     loaded.pop("npc_plans", None)
     loaded["quests"] = public_quests(loaded, owner=False)
     loaded["triggers"] = public_triggers(loaded, owner=False)

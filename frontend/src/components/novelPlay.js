@@ -112,13 +112,14 @@ export function saveAutoVoice(on) {
 // Mundo com `start_view: 'cena'`: a aventura recém-criada abre na cena. Só
 // antes da primeira ação do jogador, e uma vez por aventura neste aparelho.
 export function opensInScene(adventure, actions) {
-  const sim = adventure?.sim_state
-  let world = null
-  if (sim && typeof sim === 'object') world = sim.world
-  else if (typeof sim === 'string') {
-    try { world = JSON.parse(sim)?.world } catch { world = null }
+  let sim = adventure?.sim_state
+  if (typeof sim === 'string') {
+    try { sim = JSON.parse(sim) } catch { sim = null }
   }
-  if (!world || typeof world !== 'object' || world.start_view !== 'cena') return false
+  if (!sim || typeof sim !== 'object') return false
+  // O dono recebe o mundo inteiro; o convidado, só `start_view` (o texto do mundo é do dono).
+  const view = sim.world && typeof sim.world === 'object' ? sim.world.start_view : sim.start_view
+  if (view !== 'cena') return false
   const list = Array.isArray(actions) ? actions : (Array.isArray(adventure?.actions) ? adventure.actions : [])
   return !list.some((action) => PLAYER_TYPES.has(String(action?.type || '')))
 }

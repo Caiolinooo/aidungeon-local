@@ -1,6 +1,8 @@
 // Cartões de quem está na cena (estilo Voyage): barra de vida quando o motor
 // sabe a vida. O jogador vem de hud.actor; grupo e inimigos, pelo nome.
 
+import { vitalView } from '../vitalView.js'
+
 function headName(name) {
   return String(name || '').split(',')[0].trim().toLowerCase()
 }
@@ -21,6 +23,17 @@ export function cardVitals(card, hud, playerCardId = '') {
   if (!wanted) return null
   const named = (rows) => (Array.isArray(rows) ? rows : []).find((row) => headName(row?.name) === wanted)
   return vitals(named(hud.party), 'party') || vitals(named(hud.foes), 'foe')
+}
+
+// Estado perto da morte ("Quase morto", "Morrendo (2)", "Caído") de quem o motor
+// acompanha: você e o grupo. Inimigo não tem contagem. null quando está bem.
+export function cardVitalState(card, hud, playerCardId = '') {
+  if (!card || !hud || typeof hud !== 'object') return null
+  if (playerCardId && card.id === playerCardId) return vitalView(hud.actor)
+  const wanted = headName(card.title)
+  if (!wanted) return null
+  const row = (Array.isArray(hud.party) ? hud.party : []).find((item) => headName(item?.name) === wanted)
+  return vitalView(row)
 }
 
 // Dano ou cura entre duas leituras da vida do mesmo cartão. null quando não

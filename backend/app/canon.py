@@ -74,12 +74,22 @@ def logical_view(conn, adventure_id: str) -> dict:
             (adventure_id,),
         )
     ]
-    return {
+    view = {
         "adventure": {key: adventure.get(key) for key in _ADVENTURE_FIELDS},
         "cards": cards,
         "memories": memories,
         "npc_memories": npc_memories,
     }
+    # Onde o grupo está no mapa: desfazer uma viagem devolve o lugar de antes.
+    # Aventura sem mapa não ganha a chave (a foto dela fica como sempre foi).
+    place = conn.execute(
+        "SELECT current_card_id, arrival_after_seq FROM map_state WHERE adventure_id=?",
+        (adventure_id,),
+    ).fetchone()
+    if place is not None and place["current_card_id"]:
+        view["map"] = {"current_card_id": place["current_card_id"],
+                       "arrival_after_seq": place["arrival_after_seq"]}
+    return view
 
 
 def fingerprint(conn, adventure_id: str) -> str:
@@ -93,8 +103,11 @@ KEEP = 40
 
 
 def capture(conn, adventure_id: str, generation_id: str,
-            anchor_action_id: int | None = None) -> None:
+            anchor_action_id: int | None = None, view: dict | None = None) -> None:
     """Grava a foto se esta geração ainda não tiver uma. Não substitui.
+
+    `view`: foto tirada antes (a viagem pelo mapa move o grupo antes de gravar a
+    ação; a foto do turno é a de antes de sair).
 
     Fica só com as `KEEP` fotos ancoradas mais novas da aventura; a foto sem âncora
     (continue ainda gerando) nunca sai daqui.
@@ -107,7 +120,7 @@ def capture(conn, adventure_id: str, generation_id: str,
            VALUES(?,?,?,?,?)
            ON CONFLICT(adventure_id, generation_id) DO NOTHING""",
         (adventure_id, generation_id, anchor_action_id,
-         _dumps(logical_view(conn, adventure_id)), db.utcnow()),
+         _dumps(view if isinstance(view, dict) and view else logical_view(conn, adventure_id)), db.utcnow()),
     )
     conn.execute(
         """DELETE FROM turn_canon
@@ -274,4 +287,14 @@ def _apply(conn, adventure_id: str, snapshot: dict) -> None:
                VALUES(?,?,?,?,?,?)""",
             (int(row["id"]), adventure_id, row.get("text") or "",
              row.get("seq_start"), row.get("seq_end"), db.utcnow()),
+        )
+    # Lugar do grupo no mapa (fotos antigas não têm a chave: o mapa fica como está).
+    place = snapshot.get("map") if isinstance(snapshot.get("map"), dict) else None
+    target = str(place.get("current_card_id") or "") if place else ""
+    if target and conn.execute(
+            "SELECT 1 FROM story_cards WHERE id=? AND adventure_id=? AND type='location'",
+            (target, adventure_id)).fetchone():
+        conn.execute(
+            "UPDATE map_state SET current_card_id=?, arrival_after_seq=?, updated_at=? WHERE adventure_id=?",
+            (target, place.get("arrival_after_seq"), db.utcnow(), adventure_id),
         )

@@ -29,7 +29,7 @@ import { registerSpeaker } from './avatarBus.js'
 import { mentionsNpc } from './emotionDetect.js'
 import { UserRound } from 'lucide-react'
 import { mergedVisual, parseSheet, visualStateOf } from './avatarMotion.js'
-import { cardVitals, vitalsChange, vitalsChangeText } from './castCards.js'
+import { cardVitals, cardVitalState, vitalsChange, vitalsChangeText } from './castCards.js'
 import './castFlash.css'
 import { castCardAction, castCardLabel } from '../sceneTalk.js'
 import { faceHint } from '../turnResultView.js'
@@ -70,7 +70,7 @@ function useVitalsFlash(vitals) {
   return flash
 }
 
-function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPlayer, onOpen, scene, playerCardId }) {
+function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, vitalState, isPlayer, onOpen, scene, playerCardId }) {
   const flash = useVitalsFlash(vitals)
   const status = parseSheet(card)?.status || ''
   const marked = status === 'dead' || status === 'missing' || status === 'injured'
@@ -87,6 +87,7 @@ function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPla
     scene ? faceHint(scene) || name : name,
     caption,
     vitals ? `Vida ${vitals.hp}/${vitals.max}` : '',
+    vitalState && !marked ? vitalState.hint : '',
     marked ? STATUS_LABEL[status] : '',
     voice ? `Voz: ${voice}` : '',
   ].filter(Boolean).join(' · ')
@@ -138,6 +139,14 @@ function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, isPla
       </span>
       {marked && (
         <span className="text-[9px] uppercase tracking-wide text-red-400">{STATUS_LABEL[status]}</span>
+      )}
+      {vitalState && !marked && (
+        <span
+          data-vital-state={vitalState.state}
+          className={`text-center text-[9px] font-semibold uppercase leading-tight tracking-wide ${vitalState.state === 'near_death' ? 'text-amber-300' : 'text-red-400'}`}
+        >
+          {vitalState.label}
+        </span>
       )}
     </button>
     {/* Fora do botão: o leitor de tela anuncia dano e cura sem mudar o rótulo. */}
@@ -248,6 +257,7 @@ export default function ChatAvatarDock({
                 voice={voiceLabel(c.voice, clonedNames)}
                 visual={mergedVisual(c, visualHints)}
                 vitals={cardVitals(c, hud, playerCardId)}
+                vitalState={cardVitalState(c, hud, playerCardId)}
                 isPlayer={isPlayerCard(c)}
                 playerCardId={playerCardId}
                 onOpen={onOpenCard}
