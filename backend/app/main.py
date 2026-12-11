@@ -51,6 +51,8 @@ from app.routes import users as users_routes
 from app.routes import community as community_routes
 from app.routes import ask as ask_routes
 from app.routes import achievements as achievements_routes
+from app.routes import home as home_routes
+from app import startup_tasks
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -86,6 +88,7 @@ async def lifespan(app: FastAPI):
     if cfg is not None:
         with db.session() as conn:
             users.ensure_seed(conn, cfg)
+    startup_tasks.run(cfg)
     if auth_core.auth_config() is None:
         log.warning(
             "AUTH NÃO CONFIGURADA — defina AUTH_USER, AUTH_PASSWORD_HASH e AUTH_SECRET "
@@ -168,6 +171,8 @@ async def own_stories(request: Request, call_next):
 
 _protected = [Depends(require_auth)]
 app.include_router(character_catalog_routes.router, prefix="/api", tags=["character-catalog"],
+                   dependencies=_protected)
+app.include_router(home_routes.router, prefix="/api", tags=["home"],
                    dependencies=_protected)
 app.include_router(users_routes.router, prefix="/api", tags=["users"],
                    dependencies=_protected)

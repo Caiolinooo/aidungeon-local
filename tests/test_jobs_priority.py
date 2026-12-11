@@ -462,6 +462,8 @@ def test_adventure_deleted_mid_render_drops_the_png(client, stack, tmp_path, kin
             job = jobs.enqueue_portrait(conn, adv["id"], ada["id"])
     if kind == "see_image":
         job = _pending_see(adv["id"])
+    with db.session() as conn:
+        kept = [row["id"] for row in conn.execute("SELECT id FROM images")]
     stack.sd_gate.clear()
     processed: list[int] = []
     worker = threading.Thread(
@@ -474,8 +476,15 @@ def test_adventure_deleted_mid_render_drops_the_png(client, stack, tmp_path, kin
         stack.sd_gate.set()
         worker.join(5)
     assert processed == [1]
-    assert _job(job["id"]) is None
+    # Apagar manda para a lixeira: o render em curso é cancelado e o PNG não fica.
+    assert _job(job["id"])["status"] == "canceled"
     assert list((tmp_path / "imgs" / adv["id"]).glob("*.png")) == []
+    with db.session() as conn:
+        # Só o que já existia fica guardado para uma restauração; o render novo não entra.
+        assert [row["id"] for row in conn.execute("SELECT id FROM images")] == kept
+    # Apagar de vez leva o job e as imagens junto.
+    assert client.delete(f"/api/adventures/{adv['id']}?purge=1").status_code == 200
+    assert _job(job["id"]) is None
     with db.session() as conn:
         assert conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 0
     assert adv["id"] not in events._channels

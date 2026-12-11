@@ -39,7 +39,7 @@ def require_voice(conn, owner, value):
 
 def _owned_story(conn, owner, adventure_id):
     row = conn.execute(
-        "SELECT 1 FROM adventures WHERE id=? AND owner=? AND source IS NOT ?",
+        "SELECT 1 FROM adventures WHERE id=? AND owner=? AND source IS NOT ? AND deleted_at IS NULL",
         (adventure_id, owner, STUDIO),
     ).fetchone()
     if not row:
@@ -62,7 +62,7 @@ _INSTANCES = (
     "SELECT i.adventure_id, i.card_id, a.title FROM character_catalog_instances i"
     " JOIN adventures a ON a.id=i.adventure_id"
     " JOIN story_cards c ON c.adventure_id=i.adventure_id AND c.id=i.card_id"
-    " WHERE i.catalog_id=? AND a.owner=? AND a.source IS NOT ?"
+    " WHERE i.catalog_id=? AND a.owner=? AND a.source IS NOT ? AND a.deleted_at IS NULL"
     " AND c.type='character' AND COALESCE(c.player_username,'')=''"
 )
 

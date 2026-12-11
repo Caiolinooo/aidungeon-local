@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import AuthGate from './components/AuthGate.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
+import GlobalSearch from './components/GlobalSearch.jsx'
 import OfflineBanner from './components/OfflineBanner.jsx'
 import MaintenanceBanner from './components/MaintenanceBanner.jsx'
 import SceneShareHost from './components/SceneShareHost.jsx'
@@ -28,7 +29,8 @@ const routeFallback = (
 )
 
 function Page({ children }) {
-  return <ErrorBoundary><Suspense fallback={routeFallback}>{children}</Suspense></ErrorBoundary>
+  // GlobalSearch: paleta de busca (Ctrl+K) disponível em toda página autenticada.
+  return <ErrorBoundary><Suspense fallback={routeFallback}>{children}</Suspense><GlobalSearch /></ErrorBoundary>
 }
 
 export default function App() {

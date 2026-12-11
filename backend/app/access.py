@@ -57,6 +57,8 @@ def adventure_visible(conn, username: str, adventure_id: str) -> bool:
     ).fetchone()
     if row is None:
         return True  # a rota responde o 404 de aventura inexistente
+    if row["deleted_at"]:
+        return False  # na lixeira
     return db.can_access_adventure(conn, db.adventure_to_dict(row), username)
 
 
@@ -90,6 +92,10 @@ def hidden_path(path: str, username: str, method: str = "GET") -> bool:
     if not adventure_id:
         return False
     with db.session() as conn:
+        from app import trash
+        if trash.deleted_at(conn, adventure_id):
+            # Na lixeira: nada dela responde, fora restaurar e apagar de vez.
+            return not trash.path_allowed(path, method)
         adv = db.get_adventure(conn, adventure_id)
         if adv and adv.get("source") == "character_studio" and _ADVENTURE.match(path):
             # A edição do estúdio passa pelo catálogo. Somente o upload/leitura da

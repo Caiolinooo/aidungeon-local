@@ -462,6 +462,11 @@ def _check_setup(config: dict, clean: dict, errors: list[str]) -> None:
     clean["map"] = {"start": _text(start, 80) if isinstance(start, str) else "", "links": good}
 
 
+def _start_traits(config: dict) -> list[dict]:
+    from app.sim import premade
+    return premade.start_traits(config)
+
+
 def summary(config: dict | None) -> dict:
     """O que um mundo traz, para a galeria. Sem segredos: arcos e gatilhos só
     entram como contagem; personagens prontos e classes com nome e descrição."""
@@ -489,6 +494,7 @@ def summary(config: dict | None) -> dict:
         "mode_options": [{"id": row["id"], "name": row.get("name") or row["id"]}
                          for row in modes({"world": config})],
         "classes": names("traits"),
+        "start_traits": _start_traits(config),
         "powers": count("powers"),
         "items": count("items"),
         "creatures": names("npc_types"),

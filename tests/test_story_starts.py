@@ -192,3 +192,56 @@ def test_from_draft_keeps_chosen_start(client):
     body = scenario.json()
     assert body["opening_text"] == "The tide is out."
     assert [item["id"] for item in body["story_starts"]] == ["dock", "alley"]
+
+
+# ------------------------------------------------------ abertura do anfitrião
+def _scenario_with_starts(client) -> dict:
+    created = client.post("/api/scenarios", json={**_scenario_body(), "story_starts": _two_starts()})
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def test_custom_start_replaces_the_world_opening(client):
+    scenario = _scenario_with_starts(client)
+    made = client.post("/api/adventures", json={
+        "scenario_id": scenario["id"], "start_id": "alley",
+        "custom_start": "  A chuva não parou desde que você chegou ao porto.  ",
+    })
+    assert made.status_code == 201, made.text
+    actions = made.json()["actions"]
+    assert [a["type"] for a in actions] == ["start"]
+    assert actions[0]["text"] == "A chuva não parou desde que você chegou ao porto."
+
+
+def test_blank_custom_start_falls_back_to_the_chosen_start(client):
+    scenario = _scenario_with_starts(client)
+    made = client.post("/api/adventures", json={
+        "scenario_id": scenario["id"], "start_id": "alley", "custom_start": "   \n "})
+    assert made.status_code == 201, made.text
+    assert made.json()["actions"][0]["text"] == "You wake in an alley."
+
+
+def test_custom_start_is_capped_at_8000_characters(client):
+    scenario = _scenario_with_starts(client)
+    ok = client.post("/api/adventures", json={"scenario_id": scenario["id"], "custom_start": "a" * 8000})
+    assert ok.status_code == 201, ok.text
+    assert len(ok.json()["actions"][0]["text"]) == 8000
+    too_long = client.post("/api/adventures", json={"scenario_id": scenario["id"], "custom_start": "a" * 8001})
+    assert too_long.status_code == 422
+
+
+def test_custom_start_opens_a_blank_adventure_and_a_published_world(client):
+    blank = client.post("/api/adventures", json={"custom_start": "Tudo começa numa estrada vazia."})
+    assert blank.status_code == 201, blank.text
+    assert [(a["type"], a["text"]) for a in blank.json()["actions"]] == [
+        ("start", "Tudo começa numa estrada vazia.")]
+    # Sem abertura, a aventura em branco continua sem ação inicial.
+    assert client.post("/api/adventures", json={}).json()["actions"] == []
+
+    scenario = _scenario_with_starts(client)
+    published = client.post("/api/publications", json={"kind": "scenario", "source_id": scenario["id"]})
+    assert published.status_code in (200, 201), published.text
+    made = client.post("/api/adventures", json={
+        "publication_id": published.json()["id"], "custom_start": "Abertura da mesa de sexta."})
+    assert made.status_code == 201, made.text
+    assert made.json()["actions"][0]["text"] == "Abertura da mesa de sexta."

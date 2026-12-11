@@ -350,7 +350,7 @@ def run_pending() -> int:
     with db.session() as conn:
         ids = [row["id"] for row in conn.execute(
             "SELECT a.id FROM adventures a JOIN sim_runtime r ON r.adventure_id=a.id "
-            "WHERE r.running=1 ORDER BY a.id"
+            "WHERE r.running=1 AND a.deleted_at IS NULL ORDER BY a.id"
         )]
     completed = 0
     for adventure_id in ids:

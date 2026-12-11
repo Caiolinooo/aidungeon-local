@@ -5,10 +5,10 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from app import auth, catalog_identity, character_catalog as catalog, db, events
+from app import auth, catalog_identity, character_catalog as catalog, db, events, saved_heroes
 from app.catalog_sources import public_url
 from app.deps import get_http_transport
 
@@ -135,3 +135,67 @@ def cast_entry(adventure_id: str, entry_id: str, body: CastEntry | None = None,
     if created:
         events.publish(adventure_id, "card_changed", {"card_id": card["id"], "action": "created"})
     return card
+
+
+# ------------------------------------------------------------ heróis salvos
+class SaveHero(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adventure_id: CardID
+    # Leva também nível e itens. Só valem em aventura cujo anfitrião permitir.
+    with_progress: bool = False
+    # Atualiza um herói já salvo em vez de criar outro.
+    hero_id: CardID | None = None
+
+
+class UpdateHero(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str | None = Field(default=None, max_length=80)
+    background: str | None = Field(default=None, max_length=4000)
+    voice: str | None = Field(default=None, max_length=160)
+    class_role: str | None = Field(default=None, max_length=80)
+    appearance: str | None = Field(default=None, max_length=4000)
+    forget_progress: bool = False
+
+
+@router.get("/heroes")
+def list_heroes(info: auth.AuthInfo = Depends(auth.require_auth)):
+    """Meus heróis: os personagens que este usuário salvou para levar a outros mundos."""
+    with db.session() as conn:
+        return {"heroes": saved_heroes.list_heroes(conn, info.user)}
+
+
+@router.post("/heroes", status_code=201)
+def save_hero(body: SaveHero, info: auth.AuthInfo = Depends(auth.require_auth)):
+    """Salva o personagem do jogador numa aventura como herói da conta."""
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        adventure = db.get_adventure(conn, body.adventure_id)
+        if not adventure or not db.can_access_adventure(conn, adventure, info.user):
+            from app.errors import GameError
+            raise GameError.not_found("Aventura não encontrada.")
+        return saved_heroes.save_from_adventure(
+            conn, info.user, body.adventure_id, with_progress=body.with_progress, hero_id=body.hero_id)
+
+
+@router.patch("/heroes/{hero_id}")
+def update_hero(hero_id: str, body: UpdateHero, info: auth.AuthInfo = Depends(auth.require_auth)):
+    with db.session() as conn:
+        return saved_heroes.update(conn, info.user, hero_id, body.model_dump(exclude_unset=True))
+
+
+@router.delete("/heroes/{hero_id}")
+def delete_hero(hero_id: str, info: auth.AuthInfo = Depends(auth.require_auth)):
+    """Apaga o herói salvo. As aventuras em que ele já entrou continuam como estão."""
+    with db.session() as conn:
+        saved_heroes.delete(conn, info.user, hero_id)
+    return {"deleted": True, "id": hero_id}
+
+
+@router.get("/heroes/{hero_id}/portrait")
+def hero_portrait(hero_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> Response:
+    with db.session() as conn:
+        content = saved_heroes.portrait_bytes(conn, info.user, hero_id)
+    return Response(content=content, media_type="image/png",
+                    headers={"Cache-Control": "private, no-store"})

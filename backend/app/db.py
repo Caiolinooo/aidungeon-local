@@ -742,8 +742,12 @@ def insert_adventure(conn: sqlite3.Connection, *, title: str, scenario_id: str |
     return adventure_to_dict(conn.execute("SELECT * FROM adventures WHERE id=?", (aid,)).fetchone())
 
 
-def get_adventure(conn: sqlite3.Connection, adventure_id: str) -> dict | None:
+def get_adventure(conn: sqlite3.Connection, adventure_id: str, *,
+                  include_deleted: bool = False) -> dict | None:
+    """Aventura na lixeira (deleted_at) não existe para o jogo: só app.trash a lê."""
     row = conn.execute("SELECT * FROM adventures WHERE id=?", (adventure_id,)).fetchone()
+    if row is not None and not include_deleted and row["deleted_at"]:
+        return None
     return adventure_to_dict(row) if row else None
 
 
@@ -949,7 +953,7 @@ def _merge_player_sheet(current_raw: str, incoming_raw: str) -> str:
     if not isinstance(incoming, dict):
         incoming = {}
     for key in ("body_state", "expression", "current_outfit", "portrait_state_key",
-                "portrait_job_id", "portrait_prompt"):
+                "portrait_job_id", "portrait_prompt", "portrait_history", "portrait_own"):
         if key not in incoming and key in current:
             incoming[key] = current[key]
     return _dumps(incoming, {})
@@ -1050,9 +1054,11 @@ def update_adventure_ui_state(conn: sqlite3.Connection, adventure_id: str,
                  (_dumps(state, {}), utcnow(), adventure_id))
 
 
-def list_adventure_summaries(conn: sqlite3.Connection) -> list[dict]:
+def list_adventure_summaries(conn: sqlite3.Connection, *, deleted: bool = False) -> list[dict]:
+    """`deleted=True` lista só a lixeira (app.trash); o padrão nunca a mostra."""
     rows = conn.execute(
-        "SELECT * FROM adventures WHERE source IS NOT 'character_studio' ORDER BY updated_at DESC"
+        "SELECT * FROM adventures WHERE source IS NOT 'character_studio'"
+        f" AND deleted_at IS {'NOT ' if deleted else ''}NULL ORDER BY updated_at DESC"
     ).fetchall()
     out = []
     for r in rows:
@@ -1074,6 +1080,7 @@ def list_adventure_summaries(conn: sqlite3.Connection) -> list[dict]:
             "action_count": count,
             "scenario_id": adv["scenario_id"], "publication_id": adv["publication_id"],
             "last_excerpt": excerpt, "updated_at": adv["updated_at"],
+            **({"deleted_at": r["deleted_at"]} if deleted else {}),
         })
     return out
 
@@ -1486,6 +1493,8 @@ def set_card_portrait(conn: sqlite3.Connection, card_id: str, image_id: str | No
                       *, anchor_id: str | None = None,
                       job_id: str | None = None) -> None:
     """Grava a foto exibida. anchor_id só preenche a âncora se ela ainda está vazia."""
+    from app import portrait_history
+    previous = portrait_history.current(conn, card_id)
     if anchor_id:
         sql = ("UPDATE story_cards SET portrait_image_id=?,"
                " portrait_anchor_id=COALESCE(NULLIF(portrait_anchor_id, ''), ?),"
@@ -1502,6 +1511,8 @@ def set_card_portrait(conn: sqlite3.Connection, card_id: str, image_id: str | No
         job = get_job(conn, job_id)
         if job is None or job["status"] != "running":
             raise JobCanceled(job_id)
+    if cur.rowcount:
+        portrait_history.remember(conn, card_id, previous, image_id)
 
 
 def delete_card(conn: sqlite3.Connection, adventure_id: str, card_id: str) -> bool:

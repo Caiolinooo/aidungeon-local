@@ -107,6 +107,42 @@ def choose(sim: dict, actor: dict, pack: dict | None, name: str) -> str:
     return f"Você agora é {row['name']}."
 
 
+def _offered(sim: dict | None, pack: dict | None) -> list[dict]:
+    from app.sim import traits
+    free = {row["id"]: row["name"] for row in traits.categories(sim, pack) if row["start"] > 0}
+    out = []
+    for trait in traits.trait_catalog(sim, pack).values():
+        if trait["min_level"] > 1 or trait["category"] not in free:
+            continue
+        out.append({
+            "name": trait["name"], "category": free[trait["category"]],
+            "description": trait["description"] or trait["narrative"],
+            "items": trait["items"], "powers": trait["powers"],
+        })
+    return out[:40]
+
+
+def start_traits(config: dict | None) -> list[dict]:
+    """Classes e traços que o mundo oferece na criação, com o kit inicial.
+
+    Só entram os de nível 1 em categoria com escolha grátis no começo
+    (`trait_categories[].start` > 0). Mundo sem traços próprios usa os do
+    sistema de regras dele (o d20 traz classes).
+    """
+    from app.sim import packs
+    config = config if isinstance(config, dict) else {}
+    pack = packs.load_pack(config["rules"]) if config.get("rules") in ("d20", "d100") else None
+    return _offered({"world": config}, pack)
+
+
+def choose_start_trait(sim: dict, actor: dict, pack: dict | None, name: str) -> str:
+    """A escolha de classe/traço da criação: só o que o mundo oferece no começo."""
+    from app.sim import traits
+    if fold(name or "") not in {fold(row["name"]) for row in _offered(sim, pack)}:
+        raise _qerr("trait_not_found", f"este mundo não oferece {name} na criação")
+    return traits.choose(sim, actor, pack, name)
+
+
 def public(sim: dict | None, actor: dict | None) -> dict:
     return {
         "options": catalog(sim),

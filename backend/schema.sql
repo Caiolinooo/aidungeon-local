@@ -706,3 +706,32 @@ CREATE TABLE IF NOT EXISTS user_voice_prefs (
   voice_volume REAL NOT NULL DEFAULT 1.0,
   updated_at TEXT NOT NULL
 );
+-- Lixeira de aventuras, heróis salvos e refazer (migration 051).
+ALTER TABLE adventures ADD COLUMN deleted_at TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_adventures_deleted ON adventures(deleted_at);
+
+CREATE TABLE IF NOT EXISTS saved_heroes (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL,
+  name TEXT NOT NULL,
+  background TEXT NOT NULL DEFAULT '',
+  sheet TEXT NOT NULL DEFAULT '{}',
+  portrait_prompt TEXT NOT NULL DEFAULT '',
+  voice TEXT NOT NULL DEFAULT '',
+  portrait_path TEXT NOT NULL DEFAULT '',
+  portrait_media_type TEXT NOT NULL DEFAULT '',
+  level INTEGER NOT NULL DEFAULT 1,
+  items TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_saved_heroes_owner ON saved_heroes(owner, updated_at);
+
+CREATE TABLE IF NOT EXISTS redo_stash (
+  adventure_id TEXT PRIMARY KEY REFERENCES adventures(id) ON DELETE CASCADE,
+  payload TEXT NOT NULL,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);

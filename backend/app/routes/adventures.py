@@ -9,11 +9,13 @@ import urllib.parse
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, File, Response, UploadFile
+from pydantic import BaseModel, Field
 
 import exporter
 from app import (auth, consistency, db, events, game_engine, jobs, npc_assets,
                  publications, world_map, stats as stats_mod)
+from app import trash as trash_bin
 from app.deps import get_http_transport
 from app.routes import generation
 from app.errors import GameError
@@ -27,6 +29,14 @@ _RULES_CAP = 4000
 from app.users import get_user, is_admin
 
 router = APIRouter()
+
+
+class PortraitRevert(BaseModel):
+    image_id: str | None = Field(default=None, max_length=64)
+
+
+class HeroUse(BaseModel):
+    hero_id: str = Field(min_length=1, max_length=64)
 
 
 def _may_manage(adv: dict, username: str) -> bool:
@@ -49,6 +59,17 @@ def _visible_adventure(conn, adventure_id: str, username: str) -> dict:
 def _managed_adventure(conn, adventure_id: str, username: str) -> dict:
     adv = _visible_adventure(conn, adventure_id, username)
     if adv.get("source") == "character_studio":
+        raise GameError.not_found(f"adventure {adventure_id} not found")
+    if not _may_manage(adv, username):
+        raise GameError(403, "forbidden", "only the owner can change this adventure")
+    return adv
+
+
+def _trashed_adventure(conn, adventure_id: str, username: str) -> dict:
+    """Aventura na lixeira que este usuário pode restaurar ou apagar de vez."""
+    adv = trash_bin.get(conn, adventure_id)
+    if (not adv or adv.get("source") == "character_studio"
+            or not db.can_access_adventure(conn, adv, username)):
         raise GameError.not_found(f"adventure {adventure_id} not found")
     if not _may_manage(adv, username):
         raise GameError(403, "forbidden", "only the owner can change this adventure")
@@ -229,14 +250,26 @@ def _install_map(conn, adventure_id: str, plan: dict | None) -> None:
 
 
 def _configure_start(conn, adventure_id: str, user: str, body: AdventureCreate) -> None:
-    from app.sim import packs, premade, quests, rules, state, world
+    from app import saved_heroes
+    from app.sim import packs, premade, quests, rules, state, traits, world
     sim = state.load(db.get_adventure(conn, adventure_id))
     try:
         if body.initial_mode:
             world.set_mode(sim, body.initial_mode)
+        pack = packs.load_pack(sim["pack"]) if sim.get("pack") else None
+        if body.hero_id:
+            if body.premade_name:
+                raise GameError.bad_request(
+                    "invalid_character", "Escolha um personagem do mundo ou um herói salvo, não os dois.")
+            # Quem cria a aventura é o anfitrião: a escolha dele vale para a mesa.
+            sim["hero_carry"] = bool(body.hero_carry)
+            saved_heroes.apply(conn, adventure_id, user, body.hero_id, sim, pack)
+            db.set_sim_state(conn, adventure_id, sim)
+            return
         name = (body.premade_name or body.character_name or "").strip()
+        if body.starting_trait and not body.premade_name and not name:
+            name = user or "Jogador"
         if name:
-            pack = packs.load_pack(sim["pack"]) if sim.get("pack") else None
             actor = rules.ensure_actor(sim, pack, user, name, {})
             if body.premade_name:
                 premade.choose(sim, actor, pack, body.premade_name)
@@ -245,11 +278,20 @@ def _configure_start(conn, adventure_id: str, user: str, body: AdventureCreate) 
                 raise GameError.bad_request("premade_required", "Escolha um dos personagens do mundo.")
             else:
                 actor["background"] = body.character_background
-            db.upsert_player_character(conn, adventure_id, user, title=name, entry=actor["background"],
-                                       sheet=json.dumps({"stats": actor["abilities"]}))
+                if body.starting_trait:
+                    # Classe ou traço do mundo, com o kit inicial dele.
+                    premade.choose_start_trait(sim, actor, pack, body.starting_trait)
+            if body.premade_name or (body.character_name or "").strip():
+                db.upsert_player_character(conn, adventure_id, user, title=name, entry=actor["background"],
+                                           sheet=json.dumps({"stats": actor["abilities"]}))
     except quests.QuestError as exc:
         raise GameError.bad_request(exc.code, exc.message) from exc
     db.set_sim_state(conn, adventure_id, sim)
+
+
+def _opening_text(body: AdventureCreate) -> str:
+    """Abertura escrita pelo anfitrião, sem espaço sobrando. Vazia = usar o começo do mundo."""
+    return (body.custom_start or "").strip()
 
 
 @router.post("", status_code=201)
@@ -291,10 +333,12 @@ def create_adventure(body: AdventureCreate,
                 publication_version=publication["selected_version"] if publication else None,
                 source="new",
             )
-            try:
-                start_text = db.resolve_start_text(sc, body.start_id)
-            except ValueError as exc:
-                raise GameError.bad_request("unknown_start", "story start not found") from exc
+            start_text = _opening_text(body)
+            if not start_text:
+                try:
+                    start_text = db.resolve_start_text(sc, body.start_id)
+                except ValueError as exc:
+                    raise GameError.bad_request("unknown_start", "story start not found") from exc
             db.insert_action(conn, adv["id"], 0, "start", start_text)
             if publication:
                 _copy_publication_assets(conn, adv["id"], sc)
@@ -314,8 +358,12 @@ def create_adventure(body: AdventureCreate,
                 character_rules=body.character_rules or "",
                 source="new",
             )
+            if _opening_text(body):
+                # Aventura em branco também pode abrir com um texto do anfitrião.
+                db.insert_action(conn, adv["id"], 0, "start", _opening_text(body))
         adventure_id = adv["id"]
-        if body.initial_mode or body.premade_name or body.character_name:
+        if (body.initial_mode or body.premade_name or body.character_name
+                or body.starting_trait or body.hero_id):
             _configure_start(conn, adventure_id, info.user, body)
     if body.scenario_id or body.publication_id:
         _enqueue_creation_jobs(adventure_id)
@@ -404,8 +452,15 @@ def create_adventure_from_draft(
 
 
 @router.get("")
-def list_adventures(info: auth.AuthInfo = Depends(auth.require_auth)) -> list[dict]:
+def list_adventures(trash: bool = False,
+                    info: auth.AuthInfo = Depends(auth.require_auth)) -> list[dict]:
+    """Aventuras de quem está logado. `?trash=1` lista a lixeira (só de quem pode
+    restaurar) e, de passagem, apaga de vez o que passou do prazo."""
     with db.session() as conn:
+        if trash:
+            for gone in trash_bin.purge_expired(conn):
+                game_engine.forget_adventure(gone)
+            return [row for row in trash_bin.summaries(conn) if _may_manage(row, info.user)]
         rows = db.list_adventure_summaries(conn)
         visible = []
         for row in rows:
@@ -472,15 +527,41 @@ def patch_adventure(adventure_id: str, body: AdventureUpdate,
 
 
 @router.delete("/{adventure_id}")
-def delete_adventure(adventure_id: str,
+def delete_adventure(adventure_id: str, purge: bool = False,
                      info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
-    """Remove a aventura e todos os dependentes (ações, cards, memórias...)."""
+    """Manda a aventura para a lixeira: ela some das listas e do jogo e pode ser
+    restaurada por 30 dias. `?purge=1` apaga de vez uma aventura que já está lá."""
     with db.session() as conn:
-        _managed_adventure(conn, adventure_id, info.user)
-        if not db.delete_adventure(conn, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+        if trash_bin.deleted_at(conn, adventure_id):
+            _trashed_adventure(conn, adventure_id, info.user)
+            if not purge:
+                raise GameError.conflict("already_in_trash", "A aventura já está na lixeira.")
+            trash_bin.purge(conn, adventure_id)
+            result = {"deleted": True, "id": adventure_id, "purged": True}
+        else:
+            _managed_adventure(conn, adventure_id, info.user)
+            if purge:
+                raise GameError.conflict(
+                    "not_in_trash", "Mande a aventura para a lixeira antes de apagar de vez.")
+            stamp = trash_bin.soft_delete(conn, adventure_id)
+            if not stamp:
+                raise GameError.not_found(f"adventure {adventure_id} not found")
+            result = {"deleted": True, "id": adventure_id, "purged": False,
+                      "deleted_at": stamp, "purge_at": trash_bin.purge_at(stamp)}
     game_engine.forget_adventure(adventure_id)
-    return {"deleted": True, "id": adventure_id}
+    return result
+
+
+@router.post("/{adventure_id}/restore")
+def restore_adventure(adventure_id: str,
+                      info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Tira a aventura da lixeira, do jeito que ela estava."""
+    with db.session() as conn:
+        _trashed_adventure(conn, adventure_id, info.user)
+        restored = trash_bin.restore(conn, adventure_id)
+        if not restored:
+            raise GameError.not_found(f"adventure {adventure_id} not found")
+    return {"restored": True, "id": adventure_id, "title": restored["title"]}
 
 
 @router.get("/{adventure_id}/intents")
@@ -710,3 +791,101 @@ def post_undo(adventure_id: str,
     if coop.after_undo(adventure_id, last_round, [row["id"] for row in result["removed"]]):
         coop.notify(adventure_id, info.user)
     return result
+
+
+@router.get("/{adventure_id}/redo")
+def get_redo(adventure_id: str,
+             info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Há um turno desfeito para refazer, e quem pergunta pode refazê-lo?"""
+    from app import redo
+    return redo.status(adventure_id, info.user)
+
+
+@router.post("/{adventure_id}/redo")
+def post_redo(adventure_id: str,
+              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Devolve o último turno desfeito. Vale uma vez e só se nada mudou depois do desfazer."""
+    from app import redo
+    return redo.handle_redo(adventure_id, info.user)
+
+
+# ------------------------------------------------------------ retrato próprio
+def _portrait_card(conn, adventure_id: str, card_id: str, username: str) -> dict:
+    """Card de personagem cujo retrato este usuário pode trocar: o dele, ou
+    qualquer um quando ele é o dono da aventura."""
+    adv = _visible_adventure(conn, adventure_id, username)
+    card = db.get_card(conn, adventure_id, card_id)
+    if not card:
+        raise GameError.not_found(f"card {card_id} not found")
+    mine = (card.get("player_username") or "") == username
+    if not mine and not db.is_adventure_owner(adv, username):
+        raise GameError(403, "forbidden", "Só o dono da aventura troca o retrato de outro personagem.")
+    return card
+
+
+def _portrait_view(conn, card: dict) -> dict:
+    from app import portrait_history
+    return {"card": db.attach_portrait(conn, dict(card)), **portrait_history.view(conn, card)}
+
+
+@router.get("/{adventure_id}/cards/{card_id}/portrait/history")
+def get_portrait_history(adventure_id: str, card_id: str,
+                         info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Retrato atual e os anteriores (até 5), para comparar lado a lado."""
+    with db.session() as conn:
+        _visible_adventure(conn, adventure_id, info.user)
+        card = db.get_card(conn, adventure_id, card_id)
+        if not card:
+            raise GameError.not_found(f"card {card_id} not found")
+        return _portrait_view(conn, card)
+
+
+@router.put("/{adventure_id}/cards/{card_id}/portrait")
+def put_portrait(adventure_id: str, card_id: str, file: UploadFile = File(...),
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Retrato enviado pelo jogador: vira o retrato atual do card, sem passar pela geração."""
+    from app import portrait_history
+    content = file.file.read(portrait_history.MAX_BYTES + 1)
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        card = _portrait_card(conn, adventure_id, card_id, info.user)
+        portrait_history.store_upload(conn, adventure_id, card, content)
+        payload = _portrait_view(conn, db.get_card(conn, adventure_id, card_id) or card)
+    events.publish(adventure_id, "card_changed", {"card_id": card_id, "action": "portrait"})
+    return payload
+
+
+@router.post("/{adventure_id}/cards/{card_id}/portrait/revert")
+def revert_portrait(adventure_id: str, card_id: str, body: PortraitRevert | None = None,
+                    info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Volta ao retrato anterior (ou ao `image_id` escolhido do histórico)."""
+    from app import portrait_history
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        card = _portrait_card(conn, adventure_id, card_id, info.user)
+        updated = portrait_history.revert(conn, adventure_id, card, body.image_id if body else None)
+        payload = _portrait_view(conn, updated)
+    events.publish(adventure_id, "card_changed", {"card_id": card_id, "action": "portrait"})
+    return payload
+
+
+# ------------------------------------------------------------- herói salvo
+@router.post("/{adventure_id}/character/from-hero")
+def character_from_hero(adventure_id: str, body: HeroUse,
+                        info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Entra na aventura com um herói salvo. Nível e itens só vêm se o anfitrião permitiu."""
+    from app import saved_heroes
+    from app.sim import packs, quests, state as sim_state
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        adv = _visible_adventure(conn, adventure_id, info.user)
+        sim = sim_state.load(adv)
+        pack = packs.load_pack(sim["pack"]) if sim.get("pack") else None
+        try:
+            card = saved_heroes.apply(conn, adventure_id, info.user, body.hero_id, sim, pack)
+        except quests.QuestError as exc:
+            raise GameError.bad_request(exc.code, exc.message) from exc
+        db.set_sim_state(conn, adventure_id, sim)
+        payload = {"card": _character_view(conn, card), "carried": saved_heroes.carry_allowed(sim)}
+    events.publish(adventure_id, "character_changed", {"username": info.user})
+    return payload
