@@ -1844,7 +1844,8 @@ def _execute_backdrop(job: dict, transport: Any) -> dict:
             conn, job["adventure_id"], kind="backdrop",
             ref_id=effective_ref, cache_key=cache_key,
         )
-        if cached:
+        # "Gerar outra" (scene_art): pinta de novo em vez de reusar o cache.
+        if cached and not payload.get("variation"):
             return {"image": db.image_ref(cached), "ref_id": effective_ref,
                     "reused": True}
     image_id = db.new_id()
@@ -1869,6 +1870,10 @@ def _execute_backdrop(job: dict, transport: Any) -> dict:
                 image_id=image_id, kind="backdrop", ref_id=effective_ref,
                 cache_key=cache_key, job_id=job["id"],
             )
+            if payload.get("variation"):
+                from app import scene_art
+                scene_art.promote(conn, job["adventure_id"], job.get("ref_id") or effective_ref,
+                                  image["id"], previous_id=payload.get("previous_image_id"))
     except db.JobCanceled:
         _discard_png(meta["file_path"])
         raise

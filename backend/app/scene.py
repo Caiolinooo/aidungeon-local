@@ -851,6 +851,9 @@ def _backdrop_state(conn, adventure_id: str, ref: str, *,
         )
     if not current:
         current = _finished_backdrop(conn, adventure_id, ref)
+    # Versão que o jogador escolheu para esta cena (app/scene_art.py).
+    from app import scene_art
+    current = scene_art.chosen(conn, adventure_id, ref) or current
     fallback = current or db.latest_image(conn, adventure_id, "backdrop")
     image = db.image_ref(fallback) if fallback else None
 

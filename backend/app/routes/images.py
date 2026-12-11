@@ -24,6 +24,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
 
 from app import look_lock, access, auth, db, death_rules, image_budget, image_client, image_english, jobs, likeness, llm_client, npc_assets, scene, settings_store
 from app import world_facts
@@ -1760,3 +1761,57 @@ def get_image(image_id: str, download: bool = Query(default=False)) -> FileRespo
         raise GameError.not_found(f"image file for {image_id} not found")
     media = _served_media_type(image)
     return FileResponse(path, media_type=media, filename=path.name if download else None)
+
+
+# ------------------------------------------------- versões da arte de cena
+# A assinatura vem de POST /scene (`signature`). O acesso à aventura é
+# barrado antes, no middleware `own_stories`.
+class SceneArtChoice(BaseModel):
+    image_id: str = Field(min_length=1, max_length=64)
+
+
+def _scene_art_ref(conn, adventure_id: str, signature: str) -> str:
+    from app import scene_art
+    if not db.get_adventure(conn, adventure_id):
+        raise GameError.not_found(f"adventure {adventure_id} not found")
+    return scene_art.scene_ref(adventure_id, signature)
+
+
+@router.get("/adventures/{adventure_id}/scene-art/{signature}")
+def get_scene_art(adventure_id: str, signature: str) -> dict:
+    """Todas as pinturas guardadas desta cena e qual delas está valendo."""
+    from app import scene_art
+    with db.session() as conn:
+        return scene_art.state(conn, adventure_id, _scene_art_ref(conn, adventure_id, signature))
+
+
+@router.post("/adventures/{adventure_id}/scene-art/{signature}/generate", status_code=202)
+def post_scene_art_generate(adventure_id: str, signature: str) -> dict:
+    """Pinta outra versão. A atual continua guardada e pode ser retomada."""
+    from app import scene_art
+    with db.session() as conn:
+        ref = _scene_art_ref(conn, adventure_id, signature)
+        if not image_client.effective_settings(conn, adventure_id)["enabled"]:
+            raise GameError(503, "image_disabled",
+                            "image generation is disabled (settings.image.enabled)")
+        job = scene_art.request_variation(conn, adventure_id, ref)
+        return {"job_id": job["id"], **scene_art.state(conn, adventure_id, ref)}
+
+
+@router.put("/adventures/{adventure_id}/scene-art/{signature}/current")
+def put_scene_art_current(adventure_id: str, signature: str, body: SceneArtChoice) -> dict:
+    from app import scene_art
+    with db.session() as conn:
+        ref = _scene_art_ref(conn, adventure_id, signature)
+        scene_art.choose(conn, adventure_id, ref, body.image_id)
+        return scene_art.state(conn, adventure_id, ref)
+
+
+@router.post("/adventures/{adventure_id}/scene-art/{signature}/restore")
+def post_scene_art_restore(adventure_id: str, signature: str) -> dict:
+    """Volta para a versão que estava antes da atual."""
+    from app import scene_art
+    with db.session() as conn:
+        ref = _scene_art_ref(conn, adventure_id, signature)
+        scene_art.restore_previous(conn, adventure_id, ref)
+        return scene_art.state(conn, adventure_id, ref)
