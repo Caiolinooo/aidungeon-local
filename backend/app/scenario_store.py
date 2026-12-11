@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 from app import db
@@ -108,6 +109,16 @@ def record(conn, scenario_id: str, author: str = "", *, restored_from: str | Non
         "DELETE FROM scenario_revisions WHERE scenario_id=? AND seq <= ?",
         (scenario_id, row["seq"] - KEEP_REVISIONS))
     return row
+
+
+@contextmanager
+def recorded(conn, scenario_id: str, author: str = ""):
+    """Envolve uma gravação do mundo feita por qualquer tela (assistente, mods,
+    LoRAs, arte de ficha): o estado de antes e o de depois entram no histórico
+    na hora, sem esperar o próximo salvamento do editor."""
+    record(conn, scenario_id, "")
+    yield
+    record(conn, scenario_id, author)
 
 
 def list_revisions(conn, scenario_id: str) -> list[dict]:

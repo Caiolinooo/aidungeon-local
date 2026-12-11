@@ -303,7 +303,9 @@ def apply(conn: sqlite3.Connection, scenario: dict, patch: Any, actor: str, requ
     if not result["ok"]:
         raise GameError(422, "invalid_world", "; ".join(result["errors"][:8]))
     after = result["config"]
-    saved = db.set_scenario_world(conn, scenario["id"], after)
+    from app import scenario_store
+    with scenario_store.recorded(conn, scenario["id"], actor):
+        saved = db.set_scenario_world(conn, scenario["id"], after)
     entry_id = db.new_id()
     conn.execute(
         "INSERT INTO world_assist_log(id, scenario_id, actor, request, summary_json, before_json, after_json,"
@@ -329,7 +331,7 @@ def entries(conn: sqlite3.Connection, scenario: dict, limit: int = 20) -> list[d
     return [_entry(row, current) for row in rows]
 
 
-def undo(conn: sqlite3.Connection, scenario: dict, entry_id: str) -> dict:
+def undo(conn: sqlite3.Connection, scenario: dict, entry_id: str, actor: str = "") -> dict:
     row = conn.execute("SELECT * FROM world_assist_log WHERE id=? AND scenario_id=?",
                        (entry_id, scenario["id"])).fetchone()
     if row is None:
@@ -341,7 +343,9 @@ def undo(conn: sqlite3.Connection, scenario: dict, entry_id: str) -> dict:
         raise GameError.conflict(
             "world_changed", "O mundo mudou de novo depois desta mudança. Desfaça primeiro a mais recente.")
     before = db._loads(row["before_json"], {})
-    saved = db.set_scenario_world(conn, scenario["id"], before)
+    from app import scenario_store
+    with scenario_store.recorded(conn, scenario["id"], actor):
+        saved = db.set_scenario_world(conn, scenario["id"], before)
     conn.execute("UPDATE world_assist_log SET undone_at=? WHERE id=?", (db.utcnow(), entry_id))
     fresh = conn.execute("SELECT * FROM world_assist_log WHERE id=?", (entry_id,)).fetchone()
     return {"config": (saved or {}).get("world_config") or before, "entry": _entry(fresh)}

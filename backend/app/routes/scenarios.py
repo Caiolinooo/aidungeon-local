@@ -137,7 +137,7 @@ def generate_world(body: Premise, info: auth.AuthInfo = Depends(auth.require_aut
                                    description="\n\n".join(filter(None, [body.description, body.source])),
                                    plot_essentials=body.description, story_cards=cards, story_starts=starts,
                                    tags=["mundo"])
-        return _public(db.set_scenario_world(conn, draft["id"], config))
+        return _public(scenario_drafts.saved(conn, None, db.set_scenario_world(conn, draft["id"], config), info.user))
 
 
 @router.post("", status_code=201)
@@ -351,4 +351,4 @@ def import_public_setup(body: SetupImport, info: auth.AuthInfo = Depends(auth.re
         draft = db.insert_scenario(conn, title=body.title, owner=info.user, story_starts=starts, story_cards=cards,
                                    description="\n\n".join(filter(None, [body.description, body.source])),
                                    plot_essentials=body.description, tags=["Voyage"])
-        return _public(db.set_scenario_world(conn, draft["id"], config))
+        return _public(scenario_drafts.saved(conn, None, db.set_scenario_world(conn, draft["id"], config), info.user))
