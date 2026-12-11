@@ -26,7 +26,7 @@ export const TASK_NAMES = {
   npc_updates: 'mudanças nos NPCs', new_npc: 'NPC novo', dialogue: 'conversa com NPC', summary: 'resumo',
   location: 'local novo', encounter: 'encontros', item: 'itens',
   'image.npc': 'imagem de NPC', 'image.location': 'imagem de local', 'image.area': 'imagem de área',
-  'image.region': 'imagem de região', 'image.item': 'imagem de item',
+  'image.item': 'imagem de item',
 }
 
 /** Nome das seções de ajustes do mundo que um mod altera por chave ou por inteiro. */

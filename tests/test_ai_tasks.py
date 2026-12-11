@@ -249,3 +249,34 @@ def test_scene_and_portrait_prompts_get_the_art_direction(client, tmp_path, monk
     assert base64.b64decode(_PNG)  # o PNG do dublê é válido
     assert stored["prompt"].startswith("ink sketch") and _mark("image.npc") in stored["prompt"]
     assert _others(stored["prompt"], "image.npc") == []
+
+
+def test_region_image_task_is_gone_and_old_worlds_and_mods_still_validate():
+    """Nenhuma geração ilustra região: a tarefa saiu da lista em vez de ficar sem efeito."""
+    import pytest
+    from app import mods, world_schema
+    assert "region" not in ai_tasks.IMAGE_TASKS and "image.region" not in ai_tasks.all_tasks()
+    assert set(ai_tasks.HELP) == set(ai_tasks.all_tasks())
+    section = next(row for row in world_schema.schema()["sections"] if row["key"] == "ai_tasks")
+    assert "image.region" not in [field["key"] for field in section["fields"]]
+
+    # Mundo gravado antes: valida, instala e o texto da região não entra.
+    old = {"story": "Frases curtas.", "image": {"region": "mapa em aquarela", "npc": "aquarela"}}
+    clean, errors, _warnings = world.validate({"ai_tasks": old})
+    assert errors == [] and clean["ai_tasks"] == {"story": "Frases curtas.", "image": {"npc": "aquarela"}}
+    assert ai_tasks.clean({"image": {"region": "só isto"}}) == ({}, [])
+    sim = sim_state.empty()
+    world.install(sim, {"ai_tasks": old})
+    assert world.task_instructions(sim, "image.region") == ""
+    assert world.task_instructions(sim, "image.npc") == "aquarela"
+
+    # Mod publicado antes: o pacote continua aceito, sem a tarefa.
+    package = mods.normalize_package({"ai_tasks": {"dialogue": "Fale pouco.", "image": {"region": "x"}}})
+    assert package["ai_tasks"] == {"dialogue": "Fale pouco."}
+    with pytest.raises(ValueError):
+        mods.normalize_package({"ai_tasks": {"image": {"region": "x"}}})  # só isso: pacote vazio
+
+    # O que um mod antigo deixou no mundo ainda se tira (desligar devolve o de antes).
+    tasks = {"image": {"region": "do mod", "npc": "aquarela"}}
+    ai_tasks.put(tasks, "image.region", "")
+    assert tasks == {"image": {"npc": "aquarela"}}
