@@ -67,10 +67,13 @@ def _actor_view(actor: dict, sim: dict | None = None, pack: dict | None = None) 
 
 def run_turn(adventure_id: str, adventure: dict, player_action: dict,
              actions: list[dict], user: str, llm_cfg: dict, cfg: dict,
-             transport, cancel=None) -> dict | None:
+             transport, cancel=None, *, elapsed: int = 0) -> dict | None:
     """Duas fases. As chamadas ao modelo (intenção, táticas) usam o estado lido
     antes; a resolução relê o estado sob o lock e grava na mesma transação, para
     não apagar o que outra rota (equipar, viajar, traço) gravou nesse meio-tempo.
+
+    `elapsed`: minutos que a rodada da mesa já andou por outro jogador; as ações
+    são simultâneas, então este turno só anda o que passar disso.
     """
     settings = _sim_settings(cfg)
     if not settings["enabled"]:
@@ -156,7 +159,7 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         payload, before, cards_before, time_info = _resolve_turn(
             conn, adventure_id, loaded, pack, pack_id, classified, plans, user, key, name,
             stats_raw, sheet, cards, recent, mechanics, world_live, settings,
-            adventure=fresh, scene_text=recent + "\n" + text,
+            adventure=fresh, scene_text=recent + "\n" + text, elapsed=elapsed,
         )
         if payload.get("refusal"):
             return {"refusal": payload["refusal"]}
@@ -322,7 +325,7 @@ def _full_actor(loaded: dict, pack, user: str, name: str, stats_raw) -> dict:
 def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, classified: dict,
                   plans, user: str, key: str, name: str, stats_raw, sheet: dict, cards: list,
                   recent: str, mechanics: bool, life_on: bool, settings: dict, *,
-                  adventure: dict | None = None, scene_text: str = ""):
+                  adventure: dict | None = None, scene_text: str = "", elapsed: int = 0):
     """Tudo que muda o estado num turno. Sem chamada ao modelo.
 
     `life_on`: a vida do mundo está ligada (`life.world_on`); o corpo do jogador e os
@@ -354,6 +357,12 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
         if plans:
             loaded["npc_plans"] = plans
     was_down = bool(actor.get("down")) if actor else False
+    if mechanics:
+        # Mesa sem PvP: atacar ou roubar o personagem de outro jogador não passa.
+        from app import coop
+        blocked = coop.pvp_refusal(conn, adventure_id, classified, cards, key)
+        if blocked:
+            return {"refusal": blocked}, before, {}, None
     resolution = (
         rules.resolve(loaded, pack, classified, key, cards, penalty, rng)
         if mechanics else rules.Resolution()
@@ -395,7 +404,7 @@ def _resolve_turn(conn, adventure_id: str, loaded: dict, pack, pack_id: str, cla
         activity, source = life.feasibility(loaded, wanted, actor, scene)
         life.spend_food(conn, adventure or {"id": adventure_id}, loaded, actor, scene, activity, source)
         jumped = life.advance(
-            loaded, int(classified.get("minutes") or 30), activity, key, cards, rng,
+            loaded, max(0, int(classified.get("minutes") or 30) - int(elapsed or 0)), activity, key, cards, rng,
             settings["npc_colocation_chance"], locations=scene["locations"], pinned=scene["pinned"],
             player_nature=nat, others=others_of(loaded, cards, user),
         )

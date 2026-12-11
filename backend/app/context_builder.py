@@ -734,6 +734,9 @@ def build_context(adventure: dict, actions: list[dict], cfg: dict,
         players = _players_block(conn, adventure)
         if players:
             system_parts.append("[Players]\n" + _fit_budget(players, 500))
+        from app import coop
+        if not coop.table_config(conn, adventure["id"])["pvp"]:
+            system_parts.append("[Table]\n" + coop.NO_PVP_LINE)
 
     def _render_action(action: dict) -> str:
         actor = action.get("actor") or ""

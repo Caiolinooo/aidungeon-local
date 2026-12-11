@@ -3,6 +3,7 @@ import {
   ScrollText, ShowerHead, Skull, Sparkles, Swords, Toilet, UserRound, Users, Utensils,
 } from 'lucide-react'
 import { NEED_LABEL } from './lifeView.js'
+import TableChatPill from './TableChatPill.jsx'
 import { endedSeal, hudWhen, presentHud } from './turnResultView.js'
 
 // Barra da cena, no alto da partida (como no Voyage): os atalhos Personagem,
@@ -126,6 +127,8 @@ export default function MiniHud({
   onOpenMap,
   onOpenNovel,
   novelOpen,
+  onOpenChat,
+  chatUnread = 0,
 }) {
   const engine = presentHud(rawHud)
   const place = scene?.location || engine?.here || ''
@@ -151,7 +154,7 @@ export default function MiniHud({
   const hasStatus = Boolean(seal || engine?.hp || engine?.level || engine?.gold || engine?.quest || bodyView)
     || (engine?.foes.length ?? 0) > 0
     || stats.length > 0 || pain > 0 || conditions.length > 0 || hud.length > 0
-  const hasShortcuts = Boolean(onOpenCharacter || onOpenJournal || onOpenMap || onOpenNovel)
+  const hasShortcuts = Boolean(onOpenCharacter || onOpenJournal || onOpenMap || onOpenNovel || onOpenChat)
   if (!hasScene && !hasStatus && !hasShortcuts) return null
 
   const conditionText = conditions
@@ -177,6 +180,7 @@ export default function MiniHud({
               onClick={onOpenNovel}
               pressed={onOpenNovel ? Boolean(novelOpen) : undefined}
             />
+            <TableChatPill onClick={onOpenChat} unread={chatUnread} />
           </div>
         )}
 

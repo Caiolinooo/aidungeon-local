@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { clearToken, getToken } from '../auth.js'
+import { loginState } from './authReturn.js'
 
 // Guard das rotas protegidas:
-//  - sem token → Navigate para /login;
+//  - sem token → Navigate para /login, levando de onde a pessoa veio
+//    (um convite /entrar/CODIGO volta para o convite depois do login);
 //  - com token → valida UMA vez via GET /api/auth/check:
 //      · ok → libera;
 //      · 401 → clearToken + /login (token inválido/expirado);
@@ -14,11 +16,15 @@ import { clearToken, getToken } from '../auth.js'
 //    disparado por api.js/sse.js) → volta ao /login.
 export default function AuthGate({ children }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const token = getToken()
   const [checked, setChecked] = useState(false)
+  const back = loginState(location)
+  const backRef = useRef(back)
+  backRef.current = back
 
   useEffect(() => {
-    const onUnauthorized = () => navigate('/login', { replace: true })
+    const onUnauthorized = () => navigate('/login', { replace: true, state: backRef.current })
     window.addEventListener('aidl:unauthorized', onUnauthorized)
     return () => window.removeEventListener('aidl:unauthorized', onUnauthorized)
   }, [navigate])
@@ -34,7 +40,7 @@ export default function AuthGate({ children }) {
         if (cancelled) return
         if (e.status === 401) {
           clearToken()
-          navigate('/login', { replace: true })
+          navigate('/login', { replace: true, state: backRef.current })
         } else {
           setChecked(true) // backend fora do ar: deixa seguir (banner cobre)
         }
@@ -44,7 +50,7 @@ export default function AuthGate({ children }) {
     }
   }, [token, navigate])
 
-  if (!token) return <Navigate to="/login" replace />
+  if (!token) return <Navigate to="/login" replace state={back} />
   if (!checked) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-zinc-500">
