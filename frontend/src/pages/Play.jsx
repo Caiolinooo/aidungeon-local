@@ -39,6 +39,7 @@ import SceneConversation from '../components/SceneConversation.jsx'
 import { castCardAction } from '../components/sceneTalk.js'
 import { copyPlayPath, friendlyTurnError, turnErrorKind } from '../components/playMessages.js'
 import { duplicateAdventure } from '../api/portability.js'
+import SceneSoundtrack, { useSceneTheme } from '../components/soundtrack/SceneSoundtrack.jsx'
 import { talkKey, talkTargets } from '../components/feedTalk.js'
 import RecapCard, { useRecap } from '../components/RecapCard.jsx'
 import {
@@ -71,6 +72,7 @@ import {
   X,
   MoreHorizontal,
   CopyPlus,
+  Music,
   Activity,
   SlidersHorizontal,
   Users,
@@ -1038,6 +1040,8 @@ export default function Play() {
   const adventureOver = adventureClosed(simHud)
   // "Anteriormente…": resumo ao reabrir depois de horas ou de turnos perdidos.
   const recap = useRecap(id, adventure, actions)
+  // Trilha: o tema segue a cena (combate, tipo de lugar) até o jogador escolher um.
+  const sceneTheme = useSceneTheme(id, { hud: simHud, scene: sceneInfo })
 
   const openInspectorTab = useCallback((tab) => {
     setInspectorTab(tab)
@@ -1917,6 +1921,14 @@ export default function Play() {
           </h1>
 
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            {/* A leitura cinematográfica tem o próprio controle: um som de cada vez. */}
+            {!novelOpen && (
+              <SceneSoundtrack
+                campaignId={id}
+                version={sceneTheme.version}
+                onUserChange={sceneTheme.noteChange}
+              />
+            )}
             <AdventureJobs
               adventureId={id}
               onJobsChange={handleJobsChange}
@@ -2037,6 +2049,18 @@ export default function Play() {
                 <MenuItem icon={Activity} onClick={() => { setMobileMenuOpen(false); setFeedOpen(true) }}>
                   Atividade do mundo
                 </MenuItem>
+                {sceneTheme.manual && (
+                  <MenuItem
+                    icon={Music}
+                    onClick={() => {
+                      setMobileMenuOpen(false)
+                      sceneTheme.followScene()
+                      toast('A trilha volta a acompanhar a cena.', 'ok')
+                    }}
+                  >
+                    Trilha: seguir a cena
+                  </MenuItem>
+                )}
                 <MenuItem
                   icon={duplicating ? LoaderCircle : CopyPlus}
                   disabled={duplicating || generating}
