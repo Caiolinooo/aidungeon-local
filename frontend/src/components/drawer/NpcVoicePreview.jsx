@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { emotionForLine } from '../../ttsText.js'
 import { useToast } from '../Toast.jsx'
+import { applyVoiceOutput } from '../../voiceOutput.js'
 
 export default function NpcVoicePreview({ voice, name, description, adventureId }) {
   const toast = useToast()
@@ -36,7 +37,7 @@ export default function NpcVoicePreview({ voice, name, description, adventureId 
       const line = (text.match(/^[\s\S]{1,200}?[.!?](?:\s|$)/)?.[0] || text.slice(0, 200)).trim()
       const blob = await api.voice.tts(line, voice, { adventureId, emotion: emotionForLine(line), signal: controller.signal })
       if (controller.signal.aborted) return
-      const audio = new Audio(URL.createObjectURL(blob))
+      const audio = applyVoiceOutput(new Audio(URL.createObjectURL(blob)))
       audioRef.current = audio
       audio.onended = stopAudio
       await audio.play()

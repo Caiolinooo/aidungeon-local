@@ -1,0 +1,139 @@
+// Fala uma linha solta: a resposta de um NPC na conversa, um quadro da cena.
+// Usa a voz dada (a do card) ou, sem ela, a do narrador; passa pelo mesmo
+// tocador PCM da narração, então a velocidade e o volume do jogador valem.
+// Uma fala por vez: falar de novo corta a anterior.
+
+import { api } from './api.js'
+import { createPcmPlayer, readAhead, readPcm16Wav } from './pcmStream.js'
+import { emotionForLine, splitNarration } from './ttsText.js'
+import { STOP_EVENT } from './liveNarration.js'
+
+const PART_CHARS = 1200
+
+// Texto que vale a pena falar: sem marcação de ação do jogador nem asteriscos.
+export function speakableLine(text) {
+  return String(text || '')
+    .replace(/^\s*>\s*/gm, '')
+    .replace(/[*_`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+// Pedidos de síntese de uma linha, na ordem.
+export function lineParts(text, voice = null) {
+  const line = speakableLine(text)
+  if (!line) return []
+  return splitNarration(line, PART_CHARS).map((part) => ({
+    text: part,
+    voice: voice || null,
+    emotion: emotionForLine(part),
+  }))
+}
+
+// onState('idle' | 'loading' | 'playing', key): key é o que o chamador passou
+// em speak(), para a tela saber qual linha está falando.
+export function createLineVoice({ adventureId = '', onState, onError, deps = {} } = {}) {
+  const tts = deps.ttsStream || ((part, signal) => api.voice.ttsStream(part.text, part.voice, {
+    emotion: part.emotion, adventureId, signal,
+  }))
+  const makePlayer = deps.createPlayer || createPcmPlayer
+  const readWav = deps.readWav || readPcm16Wav
+  const ahead = deps.readAhead || readAhead
+  let token = 0
+  let controller = null
+  let player = null
+  let currentKey = null
+
+  const emit = (state, key) => {
+    try { onState?.(state, key) } catch { /* tela */ }
+  }
+
+  function stop() {
+    token += 1
+    controller?.abort()
+    controller = null
+    player?.stop()
+    player = null
+    if (currentKey !== null) {
+      const key = currentKey
+      currentKey = null
+      emit('idle', key)
+    }
+  }
+
+  async function playOne(response, mine, key) {
+    let ended
+    const done = new Promise((resolve) => { ended = resolve })
+    const current = makePlayer({ onEnded: ended })
+    player = current
+    let noted = false
+    try {
+      await readWav(response, {
+        onFormat: (fmt) => current.start(fmt.sampleRate),
+        onSamples: (pcm) => {
+          if (!noted && mine()) {
+            noted = true
+            emit('playing', key)
+          }
+          current.write(pcm)
+        },
+      })
+      if (!mine()) return
+      current.finish()
+      await done
+    } finally {
+      if (player === current) player = null
+      if (!mine()) current.stop()
+    }
+  }
+
+  // Resolve true quando a linha tocou até o fim; false se foi cortada, vazia
+  // ou falhou (o erro vai para onError).
+  async function speak(text, { voice = null, key = text } = {}) {
+    stop()
+    const parts = lineParts(text, voice)
+    if (!parts.length) return false
+    // A narração ao vivo do turno cede a vez.
+    if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(STOP_EVENT))
+    }
+    const id = ++token
+    const mine = () => token === id
+    const ctrl = new AbortController()
+    controller = ctrl
+    currentKey = key
+    emit('loading', key)
+    try {
+      let next = tts(parts[0], ctrl.signal)
+      for (let i = 0; i < parts.length; i++) {
+        const response = await next
+        if (!mine()) {
+          try { await response?.body?.cancel() } catch { /* corpo já fechado */ }
+          return false
+        }
+        // O pedaço seguinte já entra na fila enquanto este toca.
+        next = i + 1 < parts.length ? tts(parts[i + 1], ctrl.signal).then(ahead) : null
+        next?.catch(() => {})
+        await playOne(response, mine, key)
+        if (!mine()) return false
+      }
+      if (controller === ctrl) controller = null
+      currentKey = null
+      emit('idle', key)
+      return true
+    } catch (err) {
+      if (!mine()) return false
+      stop()
+      if (err?.name !== 'AbortError') onError?.(err)
+      return false
+    }
+  }
+
+  return {
+    speak,
+    stop,
+    get speaking() {
+      return currentKey
+    },
+  }
+}

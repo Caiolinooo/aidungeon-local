@@ -29,11 +29,12 @@ from typing import Any, TypeVar
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field
 from starlette.requests import ClientDisconnect
 
 
 from app import (access, auth, db, npc_bonds, settings_store, voice_client, voice_emotion,
-                 voice_plan)
+                 voice_plan, voice_prefs)
 from app.deps import get_http_transport
 from app.errors import GameError
 from app.schemas import TtsPlanRequest, TtsRequest, VoiceSettingsUpdate
@@ -128,6 +129,31 @@ def put_voice_settings(body: VoiceSettingsUpdate,
         provider_profiles.mark_active(conn, "voice", moved)
         return _voice_settings_response(conn)
 
+
+
+# ------------------------------------------------------- settings/voice/me
+class VoiceOutputUpdate(BaseModel):
+    """Como este jogador ouve a voz. Campos omitidos ficam como estão."""
+    voice_speed: float | None = Field(
+        default=None, ge=voice_prefs.SPEED_MIN, le=voice_prefs.SPEED_MAX)
+    voice_volume: float | None = Field(
+        default=None, ge=voice_prefs.VOLUME_MIN, le=voice_prefs.VOLUME_MAX)
+
+
+@router.get("/settings/voice/me")
+def get_my_voice_output(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Velocidade e volume da voz de quem está logado (padrão 1,0 e 1,0)."""
+    with db.session() as conn:
+        return voice_prefs.get(conn, info.user)
+
+
+@router.put("/settings/voice/me")
+def put_my_voice_output(body: VoiceOutputUpdate,
+                        info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Qualquer jogador grava as próprias preferências; não mexe na voz dos outros
+    nem na configuração do servidor de voz (essa continua só do admin)."""
+    with db.session() as conn:
+        return voice_prefs.save(conn, info.user, **body.model_dump(exclude_unset=True))
 
 
 # --------------------------------------------------------------- /health/voice

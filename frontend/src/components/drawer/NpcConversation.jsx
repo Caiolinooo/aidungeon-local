@@ -3,6 +3,7 @@ import { request } from '../../api.js'
 import { chatBlocks, chatKeySends } from '../sceneTalk.js'
 import { chatStarters } from '../../api/narrator.js'
 import { starterChips } from '../askNarrator.js'
+import { createLineVoice } from '../../lineVoice.js'
 
 // Conversa privada com um NPC (POST /cards/:id/chat). Não avança o turno: a
 // troca vira memória "dialogue" do NPC, e o narrador a lê nos próximos turnos.
@@ -21,6 +22,18 @@ export default function NpcConversation({ adventureId, card, embedded = false })
   const logRef = useRef(null)
   const areaRef = useRef(null)
   const fieldId = useId()
+  // Ouvir a resposta do NPC na voz do card (ou do narrador, sem voz no card).
+  const [speaking, setSpeaking] = useState(null)
+  const voiceRef = useRef(null)
+  useEffect(() => {
+    const voice = createLineVoice({
+      adventureId,
+      onState: (state, key) => setSpeaking(state === 'idle' ? null : { key, state }),
+      onError: (err) => setError(err?.message || 'A voz não respondeu.'),
+    })
+    voiceRef.current = voice
+    return () => voice.stop()
+  }, [adventureId, card.id])
 
   useEffect(() => {
     if (!open) return
@@ -97,6 +110,18 @@ export default function NpcConversation({ adventureId, card, embedded = false })
             <p className="text-[10px] font-semibold uppercase tracking-wide text-accent-pri">{block.speaker}</p>
           )}
           <p className="whitespace-pre-line text-sm text-primary">{block.text}</p>
+          {block.npc && (
+            <button
+              type="button"
+              onClick={() => (speaking?.key === i
+                ? voiceRef.current?.stop()
+                : voiceRef.current?.speak(block.text, { voice: card.voice || null, key: i }))}
+              aria-label={speaking?.key === i ? `Parar a voz de ${card.title}` : `Ouvir ${card.title}`}
+              className="mt-1 inline-flex min-h-8 items-center rounded px-1.5 text-[11px] text-muted hover:bg-elevated hover:text-primary"
+            >
+              {speaking?.key === i ? (speaking.state === 'loading' ? 'Preparando a voz…' : '■ Parar') : '▶ Ouvir'}
+            </button>
+          )}
         </div>
       ))}
       {busy && <p className="pl-3 text-xs text-muted" role="status">{card.title} está pensando…</p>}

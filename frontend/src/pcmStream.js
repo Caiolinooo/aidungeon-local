@@ -2,6 +2,9 @@
 // O retrato do dock e o botão de narração usam este player, um de cada vez:
 // se o dock está registrado, o botão entrega o Response só para ele.
 
+import { createTimeStretcher } from './timeStretch.js'
+import { ensureVoiceOutputLoaded, getVoiceOutput, onVoiceOutput } from './voiceOutput.js'
+
 export const PCM_FRAME_SAMPLES = 4096
 
 const UNKNOWN_CHUNK = 0xffffffff
@@ -294,9 +297,25 @@ function voiceChange(delta) {
   } catch { /* ouvinte da trilha */ }
 }
 
+// Volume da voz: cada player liga o worklet a um ganho; mexer no controle
+// vale para a fala que já está tocando.
+const liveGains = new Set()
+
+function setGain(gain, volume) {
+  try { gain.gain.value = volume } catch { /* nó já solto */ }
+}
+
+onVoiceOutput((prefs) => {
+  for (const gain of liveGains) setGain(gain, prefs.volume)
+})
+
 export function createPcmPlayer({ onEnded } = {}) {
   let ctx = null
   let node = null
+  let gain = null
+  // Velocidade sem mudar o tom: a fala é esticada antes de ir ao worklet.
+  // Vale a velocidade de quando esta fala começou.
+  let stretcher = null
   let stopped = false
   let ended = false
   let pending = []
@@ -314,9 +333,24 @@ export function createPcmPlayer({ onEnded } = {}) {
     try { onEnded?.() } catch { /* callback do chamador */ }
   }
 
+  const dropGain = () => {
+    if (!gain) return
+    liveGains.delete(gain)
+    try { gain.disconnect() } catch { /* nó já desligado */ }
+    gain = null
+  }
+
+  // PCM16 na velocidade escolhida; null quando o trecho ainda não rende áudio.
+  const paced = (arrayBuffer) => {
+    if (!stretcher || stretcher.bypass) return arrayBuffer
+    const out = stretcher.process(new Int16Array(arrayBuffer, 0, arrayBuffer.byteLength >> 1))
+    return out.length ? out.buffer : null
+  }
+
   const dropNode = () => {
     try { node?.disconnect() } catch { /* nó já desligado */ }
     node = null
+    dropGain()
     if (ctx && sharedCtx !== ctx) {
       try { ctx.close() } catch { /* contexto já fechado */ }
     }
@@ -328,6 +362,9 @@ export function createPcmPlayer({ onEnded } = {}) {
       if (stopped) return
       if (!(sampleRate > 0)) throw new Error('Invalid sample rate.')
       const id = ++session
+      ensureVoiceOutputLoaded()
+      const output = getVoiceOutput()
+      stretcher = createTimeStretcher({ sampleRate, speed: output.speed })
       const context = sharedContextFor(sampleRate)
       ctx = context
       try {
@@ -350,7 +387,15 @@ export function createPcmPlayer({ onEnded } = {}) {
       node.port.onmessage = (event) => {
         if (event.data?.type === 'ended') emitEnded()
       }
-      node.connect(context.destination)
+      if (typeof context.createGain === 'function') {
+        gain = context.createGain()
+        setGain(gain, getVoiceOutput().volume)
+        node.connect(gain)
+        gain.connect(context.destination)
+        liveGains.add(gain)
+      } else {
+        node.connect(context.destination)
+      }
       if (context.state === 'suspended') {
         try { await context.resume() } catch { /* autoplay: sem gesto, fica mudo */ }
       }
@@ -371,15 +416,23 @@ export function createPcmPlayer({ onEnded } = {}) {
 
     write(arrayBuffer) {
       if (stopped || !arrayBuffer || arrayBuffer.byteLength === 0) return
+      const data = paced(arrayBuffer)
+      if (!data) return
       if (!node) {
-        pending.push(arrayBuffer)
+        pending.push(data)
         return
       }
-      node.port.postMessage({ type: 'audio', data: arrayBuffer }, [arrayBuffer])
+      node.port.postMessage({ type: 'audio', data }, [data])
     },
 
     finish() {
       if (stopped) return
+      // O fim da fala ainda está dentro do esticador: sai antes do "finish".
+      const rest = stretcher && !stretcher.bypass ? stretcher.flush() : null
+      if (rest?.length) {
+        if (node) node.port.postMessage({ type: 'audio', data: rest.buffer }, [rest.buffer])
+        else pending.push(rest.buffer)
+      }
       if (!node) {
         pendingFinish = true
         return
@@ -396,6 +449,7 @@ export function createPcmPlayer({ onEnded } = {}) {
       try { node?.port.postMessage({ type: 'stop' }) } catch { /* porta já fechada */ }
       try { node?.disconnect() } catch { /* nó já desligado */ }
       node = null
+      dropGain()
       ctx = null
       emitEnded()
     },
