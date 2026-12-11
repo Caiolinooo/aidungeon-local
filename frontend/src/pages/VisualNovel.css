@@ -120,12 +120,17 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   width: 100%;
   max-height: 100%;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+}
+
+/* Encosta embaixo quando cabe; quando não cabe (celular com a caixa de resposta),
+   o topo continua alcançável pela rolagem. `justify-content: flex-end` cortaria o elenco. */
+.vn-foreground > :first-child {
+  margin-top: auto;
 }
 
 .vn-cast {
