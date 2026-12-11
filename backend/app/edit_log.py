@@ -189,18 +189,23 @@ def _encode(changes: list, side: int) -> list[dict]:
 
 
 def record_sim(conn: sqlite3.Connection, adventure_id: str, actor: str, sim_after: dict,
-               *, label: str | None = None, kind: str | None = None) -> str | None:
+               *, label: str | None = None, kind: str | None = None,
+               before: dict | None = None) -> str | None:
     """Compara o estado que está no banco com o que vai ser gravado e loga a diferença.
 
-    Chame logo antes de `db.set_sim_state`: o "antes" é lido do banco.
+    Chame logo antes de `db.set_sim_state`: o "antes" é lido do banco. Operação em
+    vários passos (que já gravou no meio) passa o próprio `before`.
     """
     try:
-        row = conn.execute("SELECT sim_state FROM adventures WHERE id=?", (adventure_id,)).fetchone()
-        if row is None:
-            return None
-        # O mesmo carregador dos dois lados: chave que `state.load` completa com o
-        # padrão vazio não vira edição.
-        before = _loaded(row["sim_state"])
+        if before is None:
+            row = conn.execute("SELECT sim_state FROM adventures WHERE id=?", (adventure_id,)).fetchone()
+            if row is None:
+                return None
+            # O mesmo carregador dos dois lados: chave que `state.load` completa com o
+            # padrão vazio não vira edição.
+            before = _loaded(row["sim_state"])
+        else:
+            before = _loaded(json.dumps(before, ensure_ascii=False))
         after = json.loads(json.dumps(sim_after if isinstance(sim_after, dict) else {}, ensure_ascii=False))
         changes: list = []
         _diff(before, after, [], 3, changes)

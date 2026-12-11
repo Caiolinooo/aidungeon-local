@@ -23,3 +23,11 @@ export function discardPlaytest(scenarioId, adventureId) {
 export function runPlaytest(scenarioId, adventureId, body = {}) {
   return request(`/scenarios/${scenarioId}/playtests/${adventureId}/run`, { method: 'POST', body })
 }
+
+export function previewWorldUpdate(adventureId) {
+  return request(`/adventures/${adventureId}/sim/world/preview`, { method: 'POST', body: {} })
+}
+
+export function applyWorldUpdate(adventureId) {
+  return request(`/adventures/${adventureId}/sim/world/update`, { method: 'POST', body: {} })
+}

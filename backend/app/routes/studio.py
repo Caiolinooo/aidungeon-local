@@ -4,6 +4,8 @@ Montado em `app.main` com prefixo `/api`:
 
     GET    /api/adventures/{adventure_id}/edits
     POST   /api/adventures/{adventure_id}/edits/{edit_id}/undo
+    POST   /api/adventures/{adventure_id}/sim/world/preview
+    POST   /api/adventures/{adventure_id}/sim/world/update
     POST   /api/scenarios/{scenario_id}/playtest
     GET    /api/scenarios/{scenario_id}/playtests
     DELETE /api/scenarios/{scenario_id}/playtests/{adventure_id}
@@ -18,7 +20,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from app import access, auth, db, edit_log, playtest
+from app import access, auth, db, edit_log, playtest, world_update
 from app.errors import GameError
 from app.users import is_admin
 
@@ -158,3 +160,28 @@ def post_playtest_run(scenario_id: str, adventure_id: str, body: PlaytestRunBody
             "user": info.user, "turns": playtest.clean_turns(body.turns, script), "script": script,
         })
         return {"job": job, "playtest": playtest.view(conn, db.get_adventure(conn, adventure_id))}
+
+
+# --- versão nova do mundo num save ---------------------------------------------
+
+@router.post("/adventures/{adventure_id}/sim/world/preview")
+def post_world_preview(adventure_id: str,
+                       info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """O que a versão atual do mundo de origem mudaria neste save. Não grava nada."""
+    from app import game_engine
+    with game_engine.appending(adventure_id) as conn:
+        _managed_adventure(conn, adventure_id, info.user)
+        return world_update.preview(conn, adventure_id, info.user)
+
+
+@router.post("/adventures/{adventure_id}/sim/world/update")
+def post_world_update(adventure_id: str,
+                      info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Aplica a versão atual do mundo; fica nas edições recentes e pode ser desfeita."""
+    from app import game_engine
+    with game_engine.appending(adventure_id) as conn:
+        _managed_adventure(conn, adventure_id, info.user)
+        report = world_update.apply(conn, adventure_id, info.user)
+        sim = _sim_view(conn, adventure_id, info.user)
+    _publish(adventure_id)
+    return {"update": report, "sim": sim}
