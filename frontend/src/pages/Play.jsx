@@ -6,6 +6,7 @@ import { getToken } from '../auth.js'
 import { streamGeneration } from '../sse.js'
 import { useToast } from '../components/Toast.jsx'
 import Modal from '../components/Modal.jsx'
+import { Field, btnPrimary, btnSecondary, inputCls } from '../components/modalUi.jsx'
 import FeedItem from '../components/FeedItem.jsx'
 import { MenuUnreadDot, NotificationsIcon, NotificationsMenuLabel, openNotifications } from '../components/NotificationBell.jsx'
 import TurnBeat from '../components/TurnBeat.jsx'
@@ -88,6 +89,8 @@ import {
   Puzzle,
   Type,
   HelpCircle,
+  Paintbrush,
+  Pencil,
 } from 'lucide-react'
 
 // Dock de retratos 2D, carregado sob demanda.
@@ -489,6 +492,19 @@ export default function Play() {
   const focusComposerRef = useRef(false)
   const closeMap = useCallback(() => setMapOpen(false), [])
   const mapDialogRef = useDialog(mapOpen, closeMap)
+  // Menu "Mais ações" e painel de controles: Esc fecha, Tab fica dentro, o foco volta ao botão.
+  const menuDialogRef = useDialog(mobileMenuOpen, () => setMobileMenuOpen(false))
+  // O cabeçalho tem backdrop-blur, que prende o "fixed" do fundo do menu dentro
+  // dele: o toque fora do cabeçalho é ouvido aqui.
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined
+    const onDown = (event) => {
+      if (!menuDialogRef.current?.contains(event.target)) setMobileMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [mobileMenuOpen, menuDialogRef])
+  const panelDialogRef = useDialog(panelOpen && !isInspectorDocked, () => setPanelOpen(false))
 
   const abortRef = useRef(null)
   const seenIdsRef = useRef(new Set())
@@ -2057,6 +2073,7 @@ export default function Play() {
                 onClick={() => setMobileMenuOpen(false)}
               />
               <div
+                ref={menuDialogRef}
                 role="menu"
                 aria-label="Mais ações"
                 className="absolute right-3 top-full z-50 mt-1 max-h-[calc(100dvh-5rem)] w-64 overflow-y-auto rounded-xl border border-subtle bg-surface p-1 shadow-2xl"
@@ -2364,6 +2381,9 @@ export default function Play() {
             }}
           >
             <aside
+              ref={panelDialogRef}
+              role="dialog"
+              aria-modal="true"
               aria-label="Controles do jogo"
               className="flex min-h-0 max-h-[min(70dvh,var(--app-height,100dvh))] w-full min-w-0 max-w-full flex-col overflow-hidden border-t border-subtle bg-surface shadow-2xl sm:h-full sm:max-h-full sm:w-[min(24rem,calc(100%-1rem))] sm:border-l sm:border-t-0"
               onPointerDown={(event) => event.stopPropagation()}
@@ -2554,46 +2574,43 @@ export default function Play() {
       )}
 
       {seeOpen && (
-        <Modal title="Pintar a cena" onClose={() => setSeeOpen(false)}>
-          <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted">
-            Detalhe visual (opcional)
-          </label>
-          <textarea
-            value={seePrompt}
-            onChange={(e) => setSeePrompt(e.target.value)}
-            rows={3}
-            autoFocus
-            placeholder='ex.: "ao pôr do sol, chuva na pedra"'
-            className="w-full resize-y rounded-xl border border-subtle bg-surface-input px-3 py-2 text-sm text-primary outline-none focus:border-accent-pri transition placeholder:text-muted"
-          />
-          <div className="mt-3 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setSeeOpen(false)}
-              className="rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary hover:bg-elevated transition"
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              onClick={() => doSee(0)}
-              className="rounded-lg bg-accent-pri px-3 py-1.5 text-xs font-semibold text-canvas hover:bg-accent-hov shadow transition"
-            >
-              Pintar a cena
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const nextVariation = seeVariation + 1
-                setSeeVariation(nextVariation)
-                doSee(nextVariation)
-              }}
-              className="rounded-lg border border-accent-pri/50 px-3 py-1.5 text-xs font-semibold text-accent-pri hover:bg-accent-pri/10 transition"
-              title={`Gerar a variação ${seeVariation + 1} da cena`}
-            >
-              Gerar variação
-            </button>
-          </div>
+        <Modal
+          title="Pintar a cena"
+          icon={Paintbrush}
+          onClose={() => setSeeOpen(false)}
+          footer={(
+            <>
+              <button type="button" onClick={() => setSeeOpen(false)} className={btnSecondary}>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextVariation = seeVariation + 1
+                  setSeeVariation(nextVariation)
+                  doSee(nextVariation)
+                }}
+                className={btnSecondary}
+                title={`Gerar a variação ${seeVariation + 1} da cena`}
+              >
+                Gerar variação
+              </button>
+              <button type="button" onClick={() => doSee(0)} className={btnPrimary}>
+                Pintar a cena
+              </button>
+            </>
+          )}
+        >
+          <Field label="Detalhe visual (opcional)" hint="Em branco, a cena é pintada como a história a descreve.">
+            <textarea
+              value={seePrompt}
+              onChange={(e) => setSeePrompt(e.target.value)}
+              rows={3}
+              data-autofocus=""
+              placeholder='ex.: "ao pôr do sol, chuva na pedra"'
+              className={`${inputCls} resize-y`}
+            />
+          </Field>
         </Modal>
       )}
 
@@ -2709,35 +2726,40 @@ function EditActionModal({ action, onClose, onSave }) {
       ] ?? action.type)
 
   return (
-    <Modal title={`Editar — ${label}`} onClose={onClose} wide>
-      <div className="space-y-4">
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          rows={10}
-          autoFocus
-          className="w-full resize-y rounded-xl border border-subtle bg-surface px-3 py-2 text-xs text-primary font-serif outline-none focus:border-accent-pri transition leading-relaxed"
-        />
-        <div className="flex justify-end gap-2 border-t border-subtle pt-3">
-          <button
-            onClick={onClose}
-            className="rounded-xl border border-subtle px-4 py-2 text-xs text-secondary hover:bg-elevated transition"
-          >
+    <Modal
+      title={`Editar: ${label}`}
+      icon={Pencil}
+      onClose={onClose}
+      wide
+      footer={(
+        <>
+          <button type="button" onClick={onClose} className={btnSecondary}>
             Cancelar
           </button>
           <button
+            type="button"
             onClick={async () => {
               setSaving(true)
               await onSave(action, text)
               setSaving(false)
             }}
             disabled={saving}
-            className="rounded-xl bg-accent-pri px-4 py-2 text-xs font-semibold text-canvas hover:bg-accent-hov shadow transition disabled:opacity-50"
+            className={btnPrimary}
           >
             {saving ? 'Salvando…' : 'Salvar'}
           </button>
-        </div>
-      </div>
+        </>
+      )}
+    >
+      <Field label="Texto">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          rows={10}
+          data-autofocus=""
+          className={`${inputCls} resize-y font-serif leading-relaxed`}
+        />
+      </Field>
     </Modal>
   )
 }

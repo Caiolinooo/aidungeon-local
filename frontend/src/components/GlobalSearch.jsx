@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 
 import { searchAll } from '../api/home.js'
 import { useDialog } from '../hooks/useDialog.js'
@@ -100,7 +100,7 @@ function SearchPalette({ onClose }) {
   const activeId = flat[active] ? `${listId}-${active}` : undefined
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-canvas/70 p-3 pt-[8dvh] sm:p-4 sm:pt-[12dvh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-3 pt-[8dvh] backdrop-blur-sm animate-fade-in sm:p-4 sm:pt-[12dvh]"
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) {
           event.preventDefault()
@@ -114,10 +114,10 @@ function SearchPalette({ onClose }) {
         aria-modal="true"
         aria-label="Buscar"
         tabIndex={-1}
-        className="flex max-h-[min(70dvh,34rem)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-subtle bg-elevated shadow-2xl"
+        className="flex max-h-[min(70dvh,34rem)] w-full max-w-xl animate-modal-in flex-col overflow-hidden rounded-2xl border border-subtle bg-elevated shadow-2xl outline-none"
       >
-        <div className="flex items-center gap-2 border-b border-subtle px-4">
-          <Search className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+        <div className="flex items-center gap-2 border-b border-subtle pl-4 pr-2">
+          <Search className="h-4 w-4 shrink-0 text-accent-pri" aria-hidden="true" />
           <input
             ref={inputRef}
             type="search"
@@ -137,9 +137,12 @@ function SearchPalette({ onClose }) {
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-md border border-subtle px-2 py-1 text-[11px] text-muted hover:bg-surface hover:text-primary"
+            aria-label="Fechar a busca"
+            data-dialog-chrome=""
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-secondary transition hover:bg-surface hover:text-primary"
           >
-            Esc
+            <X className="h-5 w-5 sm:hidden" aria-hidden="true" />
+            <kbd className="hidden rounded-md border border-subtle px-2 py-1 font-sans text-[11px] text-muted sm:inline">Esc</kbd>
           </button>
         </div>
 

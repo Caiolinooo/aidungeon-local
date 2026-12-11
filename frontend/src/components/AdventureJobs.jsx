@@ -11,6 +11,8 @@ import {
 } from 'lucide-react'
 import { api } from '../api.js'
 import { jobTypeLabel } from '../sceneClip.js'
+import { useDialog } from '../hooks/useDialog.js'
+import { backdropCls, headerBtnCls, panelTitleCls } from './modalUi.jsx'
 import { useToast } from './Toast.jsx'
 
 const ACTIVE_STATUSES = new Set(['preparing', 'pending', 'running'])
@@ -154,14 +156,8 @@ export default function AdventureJobs({
     onJobsChange?.(jobs)
   }, [jobs, onJobsChange])
 
-  useEffect(() => {
-    if (!open) return undefined
-    const onKey = (event) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  // Esc fecha, Tab fica dentro do painel e o foco volta ao botão que abriu.
+  const dialogRef = useDialog(open, () => setOpen(false))
 
   // Um único poll atende ao painel aberto e ao See; o bus cobre a atualização em segundo plano.
   useEffect(() => {
@@ -259,27 +255,36 @@ export default function AdventureJobs({
         <div className="fixed inset-0 z-50">
           <button
             type="button"
-            className="absolute inset-0 bg-black/60 lg:bg-transparent"
+            tabIndex={-1}
+            className={`absolute inset-0 cursor-default ${backdropCls}`}
             aria-label="Fechar central de tarefas"
             onClick={() => setOpen(false)}
           />
         <section
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
           aria-label="Tarefas da aventura"
-          className="absolute inset-y-0 right-0 z-10 flex h-full max-h-[100dvh] w-[min(22rem,calc(100%-1rem))] min-w-0 max-w-full flex-col overflow-hidden border-l border-subtle bg-surface shadow-2xl"
+          tabIndex={-1}
+          className="absolute inset-y-0 right-0 z-10 flex h-full max-h-[100dvh] w-[min(22rem,calc(100%-1rem))] min-w-0 max-w-full flex-col overflow-hidden border-l border-subtle bg-surface shadow-2xl outline-none"
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-subtle px-3 py-2.5">
-            <div>
-              <h2 className="text-sm font-semibold text-primary">Tarefas da aventura</h2>
-              <p className="text-[11px] text-muted">Gerações de imagem e tarefas em segundo plano</p>
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle py-1.5 pl-4 pr-1.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <ListChecks className="h-5 w-5 shrink-0 text-accent-pri" aria-hidden="true" />
+              <div className="min-w-0">
+                <h2 className={panelTitleCls}>Tarefas da aventura</h2>
+                <p className="truncate text-xs text-muted">Imagens e tarefas em segundo plano</p>
+              </div>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center">
               <button
                 type="button"
                 onClick={fetchJobs}
                 disabled={loading}
                 aria-label="Atualizar tarefas"
                 title="Atualizar tarefas"
-                className="rounded-lg p-2 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-40"
+                data-dialog-chrome=""
+                className={headerBtnCls}
               >
                 <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
@@ -287,9 +292,9 @@ export default function AdventureJobs({
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label="Fechar central de tarefas"
-                className="rounded-lg p-2 text-secondary hover:bg-elevated hover:text-primary"
+                className={headerBtnCls}
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
           </div>

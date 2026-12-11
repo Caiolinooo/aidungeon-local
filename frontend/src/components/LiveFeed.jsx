@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { Activity, ChevronDown, Pause, Play, X } from 'lucide-react'
 import { api } from '../api.js'
 import { jobTypeLabel } from '../sceneClip.js'
+import { useDialog } from '../hooks/useDialog.js'
+import { backdropCls, headerBtnCls, panelTitleCls } from './modalUi.jsx'
 import { useToast } from './Toast.jsx'
 
 const FILTERS = [
@@ -246,18 +248,15 @@ export default function LiveFeed({ adventureId, open: openProp, onOpenChange, an
       if (anchorEl()) setAnchor(popoverStyle(anchorEl()))
     }
     place()
-    const onKey = (event) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
     window.addEventListener('resize', place)
     window.visualViewport?.addEventListener('resize', place)
-    document.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('resize', place)
       window.visualViewport?.removeEventListener('resize', place)
-      document.removeEventListener('keydown', onKey)
     }
   }, [open])
+  // Esc fecha, Tab fica dentro do painel e o foco volta a quem abriu.
+  const dialogRef = useDialog(open && Boolean(anchor), () => setOpen(false))
 
   const toggle = () => {
     if (anchorEl()) setAnchor(popoverStyle(anchorEl()))
@@ -309,22 +308,30 @@ export default function LiveFeed({ adventureId, open: openProp, onOpenChange, an
         <div className="fixed inset-0 z-50">
           <button
             type="button"
-            className="absolute inset-0 cursor-default"
+            tabIndex={-1}
+            className={`absolute inset-0 cursor-default ${backdropCls}`}
             aria-label="Fechar atividade"
             onClick={() => setOpen(false)}
           />
         <section
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
           aria-label="Atividade do mundo"
+          tabIndex={-1}
           style={anchor}
-          className="fixed z-10 flex min-h-0 max-h-[min(70dvh,var(--app-height,100dvh))] max-w-[min(25rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-subtle bg-surface shadow-2xl max-md:inset-x-3 md:w-[min(25rem,calc(100vw-1.5rem))]"
+          className="fixed z-10 flex min-h-0 max-h-[min(70dvh,var(--app-height,100dvh))] max-w-[min(25rem,calc(100vw-1.5rem))] animate-modal-in flex-col overflow-hidden rounded-2xl border border-subtle bg-surface shadow-2xl outline-none max-md:inset-x-3 md:w-[min(25rem,calc(100vw-1.5rem))]"
         >
-          <header className="flex shrink-0 items-center justify-between border-b border-subtle px-3 py-2.5">
-            <div>
-              <h2 className="text-sm font-semibold text-primary">Atividade do mundo</h2>
-              <p className="text-[11px] text-muted">Eventos duráveis e atualizações ao vivo</p>
+          <header className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle py-1.5 pl-4 pr-1.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Activity className="h-5 w-5 shrink-0 text-accent-pri" aria-hidden="true" />
+              <div className="min-w-0">
+                <h2 className={panelTitleCls}>Atividade do mundo</h2>
+                <p className="truncate text-xs text-muted">Eventos e atualizações ao vivo</p>
+              </div>
             </div>
-            <button type="button" onClick={() => setOpen(false)} aria-label="Fechar atividade" className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-secondary hover:bg-elevated hover:text-primary">
-              <X className="h-4 w-4" />
+            <button type="button" onClick={() => setOpen(false)} aria-label="Fechar atividade" data-dialog-chrome="" className={headerBtnCls}>
+              <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </header>
           <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-subtle p-2" role="group" aria-label="Filtrar atividade">
