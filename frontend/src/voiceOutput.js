@@ -6,7 +6,7 @@
 // cópia local faz a preferência valer já na primeira fala, antes da resposta
 // do servidor. O tocador PCM lê daqui (ver pcmStream.js).
 
-import { clampSpeed, SPEED_MAX, SPEED_MIN } from './timeStretch.js'
+import { clampSpeed, combineSpeed, SPEED_MAX, SPEED_MIN } from './timeStretch.js'
 
 export { SPEED_MAX, SPEED_MIN }
 export const VOLUME_MIN = 0
@@ -106,14 +106,15 @@ export function ensureVoiceOutputLoaded() {
 }
 
 // <audio> comum (prévia de voz em MP3): o navegador já mantém o tom.
-export function applyVoiceOutput(audio) {
+// voiceSpeed: velocidade própria da voz (voz do mundo), vezes a de quem ouve.
+export function applyVoiceOutput(audio, voiceSpeed = 1) {
   if (!audio) return audio
   const { speed, volume } = current
   try {
     audio.preservesPitch = true
     audio.mozPreservesPitch = true
     audio.webkitPreservesPitch = true
-    audio.playbackRate = speed
+    audio.playbackRate = combineSpeed(speed, voiceSpeed)
     audio.volume = Math.min(1, volume)
   } catch { /* elemento sem suporte */ }
   return audio

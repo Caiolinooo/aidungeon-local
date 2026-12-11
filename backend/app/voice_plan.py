@@ -95,18 +95,20 @@ def _before(text: str, start: int, prev_end: int) -> str:
     return chunk[cut + 1:] if cut >= 0 else chunk
 
 
-def plan(text: str, cards: list[dict], usable) -> list[dict]:
-    """Trechos [{text, voice, card_id}] na ordem do texto.
+def plan(text: str, cards: list[dict], usable, speed_of=None) -> list[dict]:
+    """Trechos [{text, voice, card_id, speed}] na ordem do texto.
 
     `voice` None é o narrador. `usable(voice)` diz se esta pessoa pode usar a
-    voz do card (clones de outra pessoa não servem)."""
+    voz do card (clones de outra pessoa não servem). `speed_of(card)` é a
+    velocidade da voz do mundo daquela ficha; o narrador fala em 1,0 e quem
+    toca multiplica pela preferência de quem ouve."""
     clean = str(text or "").strip()
     if not clean:
         return []
     speakers = _speakers(cards)
     voiced = [(card, names) for card, names in speakers if str(card.get("voice") or "").strip()]
     if not voiced or _first_named(voiced, clean) is None:
-        return [{"text": clean, "voice": None, "card_id": None}]
+        return [{"text": clean, "voice": None, "card_id": None, "speed": 1.0}]
 
     spans = _speech_spans(clean)
     pieces: list[dict] = []
@@ -128,23 +130,33 @@ def plan(text: str, cards: list[dict], usable) -> list[dict]:
         if voice and not usable(voice):
             voice = None
         if start > cursor:
-            pieces.append({"text": clean[cursor:start], "voice": None, "card_id": None})
+            pieces.append({"text": clean[cursor:start], "voice": None, "card_id": None, "speed": 1.0})
         pieces.append({"text": clean[start:end], "voice": voice,
-                       "card_id": (card or {}).get("id") if voice else None})
+                       "card_id": (card or {}).get("id") if voice else None,
+                       "speed": _speed(speed_of, card) if voice else 1.0})
         cursor = end
     if cursor < len(clean):
-        pieces.append({"text": clean[cursor:], "voice": None, "card_id": None})
+        pieces.append({"text": clean[cursor:], "voice": None, "card_id": None, "speed": 1.0})
     return _merge(pieces)
 
 
+def _speed(speed_of, card) -> float:
+    try:
+        value = float(speed_of(card)) if speed_of and card else 1.0
+    except (TypeError, ValueError):
+        return 1.0
+    return round(min(2.0, max(0.5, value)), 2)
+
+
 def _merge(pieces: list[dict]) -> list[dict]:
-    """Junta trechos vizinhos da mesma voz e larga os que são só pontuação."""
+    """Junta trechos vizinhos da mesma voz (e da mesma velocidade) e larga os
+    que são só pontuação."""
     merged: list[dict] = []
     for piece in pieces:
         words = " ".join(piece["text"].split()).strip('"”»“«—–― ')
         if not re.search(r"\w", words):
             continue
-        if merged and merged[-1]["voice"] == piece["voice"]:
+        if merged and merged[-1]["voice"] == piece["voice"] and merged[-1]["speed"] == piece["speed"]:
             joined = f"{merged[-1]['text']} {words}"
             merged[-1]["text"] = re.sub(r"\s+([,;:.!?…])", r"\1", joined)
             continue

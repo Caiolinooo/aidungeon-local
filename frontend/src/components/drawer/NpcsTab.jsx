@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { useNpcVoices } from '../../hooks/useNpcVoices.js'
 import WorldVoicePicker from '../WorldVoicePicker.jsx'
+import { voiceSpeed } from '../worldVoiceView.js'
 import NpcVoicePreview from './NpcVoicePreview.jsx'
 import { useToast } from '../Toast.jsx'
 import VoiceCloneModal from '../VoiceCloneModal.jsx'
@@ -614,8 +615,10 @@ function NpcRow({
     entry: card.entry ?? '',
     portrait_prompt: card.portrait_prompt ?? '',
     voice: card.voice ?? '',
+    world_voice_id: card.world_voice_id ?? '',
     sheet: parseSheet(card.sheet),
   })
+  const [worldVoices, setWorldVoices] = useState([])
   const [sheetOpen, setSheetOpen] = useState(false)
   const [memories, setMemories] = useState([])
   const [cloneOpen, setCloneOpen] = useState(false)
@@ -647,6 +650,7 @@ function NpcRow({
       entry: card.entry ?? '',
       portrait_prompt: card.portrait_prompt ?? '',
       voice: card.voice ?? '',
+      world_voice_id: card.world_voice_id ?? '',
       sheet: parseSheet(card.sheet),
     })
   }, [card])
@@ -659,6 +663,7 @@ function NpcRow({
     form.entry !== (card.entry ?? '') ||
     form.portrait_prompt !== (card.portrait_prompt ?? '') ||
     form.voice !== (card.voice ?? '') ||
+    form.world_voice_id !== (card.world_voice_id ?? '') ||
     JSON.stringify(form.sheet) !== JSON.stringify(parseSheet(card.sheet))
 
   const inputCls =
@@ -706,7 +711,7 @@ function NpcRow({
             <span className="text-xs font-semibold uppercase tracking-wide text-muted">Voz</span>
             <select
               value={form.voice}
-              onChange={(e) => setForm({ ...form, voice: e.target.value })}
+              onChange={(e) => setForm({ ...form, voice: e.target.value, world_voice_id: '' })}
               className="min-w-0 flex-1 rounded-lg border border-subtle bg-surface px-2 py-1 text-sm outline-none focus:border-accent-pri"
             >
               <option value="">Sem voz</option>
@@ -734,20 +739,22 @@ function NpcRow({
                   cardName: card.title || 'Personagem',
                 }}
                 onDeleted={(id) => {
-                  setForm((f) => (f.voice === id ? { ...f, voice: '' } : f))
+                  setForm((f) => (f.voice === id ? { ...f, voice: '', world_voice_id: '' } : f))
                   onVoiceDeleted?.(id)
                 }}
                 onClose={(result) => {
                   setCloneOpen(false)
                   if (!result?.id) return
-                  setForm((f) => ({ ...f, voice: result.id }))
+                  setForm((f) => ({ ...f, voice: result.id, world_voice_id: '' }))
                   onVoiceSaved?.(result)
                 }}
               />
             )}
-            <NpcVoicePreview voice={form.voice} name={form.title} description={form.entry} adventureId={adventureId} />
+            <NpcVoicePreview voice={form.voice} name={form.title} description={form.entry} adventureId={adventureId}
+              speed={voiceSpeed(worldVoices, form.voice, form.world_voice_id)} />
           </label>
-          <WorldVoicePicker id={adventureId} value={form.voice} onPick={(voice) => setForm((f) => ({ ...f, voice: voice.voice }))} />
+          <WorldVoicePicker id={adventureId} value={form.voice} voiceId={form.world_voice_id} onVoices={setWorldVoices}
+            onPick={(voice) => setForm((f) => ({ ...f, voice: voice.voice, world_voice_id: voice.id }))} />
           <button
             onClick={() => setSheetOpen((o) => !o)}
             className="flex items-center gap-1 text-left text-xs font-semibold uppercase tracking-wide text-muted hover:text-secondary"
@@ -1074,6 +1081,11 @@ export default function NpcsTab({ adventure, currentUser }) {
     if (form.entry !== (card.entry ?? '')) patch.entry = form.entry
     if (form.portrait_prompt !== (card.portrait_prompt ?? '')) patch.portrait_prompt = form.portrait_prompt
     if (form.voice !== (card.voice ?? '')) patch.voice = form.voice
+    // Voz do mundo: o id vai junto para a fala sair na velocidade dela.
+    if (form.voice !== (card.voice ?? '') || form.world_voice_id !== (card.world_voice_id ?? '')) {
+      patch.voice = form.voice
+      patch.voice_id = form.world_voice_id || null
+    }
     if (JSON.stringify(form.sheet) !== JSON.stringify(parseSheet(card.sheet))) patch.sheet = form.sheet
     if (Object.keys(patch).length === 0) return
     setSavingId(card.id)

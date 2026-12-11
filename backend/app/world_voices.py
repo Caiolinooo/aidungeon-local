@@ -6,7 +6,14 @@ curtas de gênero, idade e tom, usadas como filtro onde se escolhe a voz.
 
 Fichas do cenário e personagens prontos podem apontar para uma voz do mundo
 pelo id (`voice_id`). Quando a aventura nasce, o id vira a voz da ficha
-(`story_cards.voice`): a aventura não depende mais do JSON de mundo.
+(`story_cards.voice`) e fica guardado em `story_cards.world_voice_id`.
+
+Velocidade (`speed`): o servidor de voz não tem controle de ritmo (o
+omnivoice-serve recebe só texto, voz, passos e semente), então ela vale na
+hora de tocar. O plano de vozes (`/tts/plan`) manda a velocidade de cada
+trecho e o tocador do navegador multiplica pela preferência de quem ouve,
+sem mudar o tom. A velocidade vem da voz do mundo ligada à ficha; ficha sem
+ligação usa a velocidade da única voz do mundo com aquela voz do servidor.
 """
 
 from __future__ import annotations
@@ -100,27 +107,79 @@ def apply_to_adventure(conn, adventure_id: str, source: dict | None) -> int:
         return 0
     config = source.get("world_config") if isinstance(source.get("world_config"), dict) else {}
     voices = of_config(config)
-    wanted: dict[str, str] = {}
+    # título dobrado -> (voz do servidor, id da voz do mundo ou "")
+    wanted: dict[str, tuple[str, str]] = {}
     for card in source.get("story_cards") or []:
         if not isinstance(card, dict):
             continue
         entry = find(voices, card.get("voice_id"))
         voice = entry["voice"] if entry else str(card.get("voice") or "").strip()
         if voice and card.get("title"):
-            wanted.setdefault(fold(card["title"]), voice)
+            wanted.setdefault(fold(card["title"]), (voice, entry["id"] if entry else ""))
     premades = config.get("premade_characters")
     for row in premades if isinstance(premades, list) else []:
         entry = find(voices, row.get("voice_id")) if isinstance(row, dict) else None
         if entry and row.get("name"):
-            wanted.setdefault(fold(str(row["name"])), entry["voice"])
+            wanted.setdefault(fold(str(row["name"])), (entry["voice"], entry["id"]))
     if not wanted:
         return 0
     changed = 0
     rows = conn.execute(
         "SELECT id, title, voice FROM story_cards WHERE adventure_id=?", (adventure_id,)).fetchall()
     for row in rows:
-        voice = wanted.get(fold(row["title"] or ""))
+        voice, world_voice_id = wanted.get(fold(row["title"] or ""), ("", ""))
         if voice and not (row["voice"] or ""):
-            conn.execute("UPDATE story_cards SET voice=? WHERE id=?", (voice, row["id"]))
+            conn.execute("UPDATE story_cards SET voice=?, world_voice_id=? WHERE id=?",
+                         (voice, world_voice_id, row["id"]))
             changed += 1
     return changed
+
+
+def of_adventure(adventure: dict | None) -> list[dict]:
+    """Elenco de vozes do mundo desta aventura (vazio se ela não tem mundo)."""
+    from app.sim import state as sim_state
+    try:
+        return of_config(sim_state.load(adventure).get("world")) if adventure else []
+    except Exception:
+        return []
+
+
+def card_speed(voices: list[dict], card: dict | None) -> float:
+    """Velocidade da fala desta ficha: a da voz do mundo ligada a ela.
+
+    A ligação só vale enquanto a ficha usa a voz do servidor daquela voz do
+    mundo. Sem ligação, vale a velocidade da voz do mundo que usa a mesma voz
+    do servidor, se for uma só; com duas ou mais, não dá para saber: 1,0.
+    """
+    voice = str((card or {}).get("voice") or "").strip()
+    if not voice or not voices:
+        return 1.0
+    entry = find(voices, (card or {}).get("world_voice_id"))
+    if entry and entry["voice"] == voice:
+        return float(entry["speed"])
+    same = [row for row in voices if row["voice"] == voice]
+    return float(same[0]["speed"]) if len(same) == 1 else 1.0
+
+
+def attach_speed(adventure: dict | None, cards: list[dict]) -> list[dict]:
+    """Põe `voice_speed` nas fichas com voz (as telas que falam uma linha solta
+    com a voz da ficha tocam nessa velocidade)."""
+    voiced = [card for card in cards if str(card.get("voice") or "").strip()]
+    if voiced:
+        cast = of_adventure(adventure)
+        for card in voiced:
+            card["voice_speed"] = card_speed(cast, card)
+    return cards
+
+
+def link_card(conn, adventure: dict, card_id: str, voice_id) -> dict | None:
+    """Liga a ficha a uma voz do mundo (a voz do servidor vem junto) ou, com
+    id vazio ou desconhecido, desfaz a ligação. Devolve a voz do mundo ligada."""
+    entry = find(of_adventure(adventure), voice_id)
+    if entry:
+        conn.execute("UPDATE story_cards SET voice=?, world_voice_id=? WHERE id=? AND adventure_id=?",
+                     (entry["voice"], entry["id"], card_id, adventure["id"]))
+    else:
+        conn.execute("UPDATE story_cards SET world_voice_id='' WHERE id=? AND adventure_id=?",
+                     (card_id, adventure["id"]))
+    return entry

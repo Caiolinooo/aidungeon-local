@@ -896,3 +896,8 @@ CREATE TABLE IF NOT EXISTS world_assist_log(
   undone_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_world_assist_scenario ON world_assist_log(scenario_id, created_at DESC);
+
+-- Voz do mundo escolhida para a ficha da aventura (world.voices[].id). A voz
+-- do servidor continua em `voice`; por este id a fala sai na velocidade que o
+-- autor declarou. Vazio: voz escolhida à mão.
+ALTER TABLE story_cards ADD COLUMN world_voice_id TEXT DEFAULT '';

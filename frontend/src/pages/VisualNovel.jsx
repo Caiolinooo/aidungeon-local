@@ -184,7 +184,7 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, 
     liveVoiceRef.current = null
     setVoiceError('')
     spokenKeyRef.current = speechKey
-    lineVoiceRef.current?.speak(speech.text, { voice: speech.voice, plan: speech.plan, key: speechKey })
+    lineVoiceRef.current?.speak(speech.text, { voice: speech.voice, plan: speech.plan, speed: speech.speed, key: speechKey })
   }
 
   // Voz automática: cada quadro novo na tela é falado uma vez. O turno que

@@ -56,6 +56,8 @@ async function narrationParts(text, adventureId, signal) {
     text: part,
     voice: segment.voice || null,
     emotion: segment.emotion || emotionForLine(part),
+    // Velocidade da voz do mundo deste NPC; o narrador fala em 1.
+    speed: segment.voice ? segment.speed || 1 : 1,
   })))
 }
 
@@ -312,12 +314,12 @@ function NarrateButton({ text, actionId, adventureId = '', onActiveChange = null
 
   // Devolve a espera do fim do áudio. O corpo WAV já terminou: o chamador
   // pode abrir a síntese seguinte sem uma segunda carga OmniVoice.
-  const playPcm = async (response, signal, onFirstSample) => {
+  const playPcm = async (response, signal, onFirstSample, speed = 1) => {
     let resolveEnded
     const ended = new Promise((resolve) => {
       resolveEnded = resolve
     })
-    const player = createPcmPlayer({ onEnded: resolveEnded })
+    const player = createPcmPlayer({ onEnded: resolveEnded, speed })
     playerRef.current = player
     let noted = false
     const release = async () => {
@@ -416,6 +418,7 @@ function NarrateButton({ text, actionId, adventureId = '', onActiveChange = null
             interrupt: i === 0,
             onended: finish,
             onFirstSample,
+            speed: parts[i].speed,
           })
           if (playback) {
             useAvatar = true
@@ -427,7 +430,7 @@ function NarrateButton({ text, actionId, adventureId = '', onActiveChange = null
           useAvatar = false
           viaAvatarRef.current = false
         }
-        const release = await playPcm(response, controller.signal, onFirstSample)
+        const release = await playPcm(response, controller.signal, onFirstSample, parts[i].speed)
         await release()
         if (!alive()) return
       }

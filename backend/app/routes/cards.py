@@ -98,6 +98,9 @@ def list_cards(
             c for c in db.list_cards(conn, adventure_id, q=q, card_type=type, pinned=pinned)
             if _show_card(conn, adventure_id, adventure, c, info.user)
         ]
+        # Velocidade da voz do mundo de cada ficha com voz: quem toca a fala usa.
+        from app import world_voices
+        world_voices.attach_speed(adventure, visible)
         return [db.attach_portrait(conn, c) for c in visible]
 
 
@@ -149,6 +152,12 @@ def update_card(adventure_id: str, card_id: str, body: StoryCardUpsert,
             fields["sheet"] = db._merge_player_sheet(
                 current.get("sheet") or "", _sheet_str(fields["sheet"]))
         card = db.update_card(conn, adventure_id, card_id, fields)
+        if card and ("voice_id" in fields or "voice" in fields):
+            # Voz do mundo: `voice_id` liga a ficha a ela; voz trocada à mão desfaz a ligação.
+            from app import world_voices
+            world_voices.link_card(conn, db.get_adventure(conn, adventure_id), card_id,
+                                   fields.get("voice_id"))
+            card = db.get_card(conn, adventure_id, card_id)
         if card and "sheet" in fields:
             try:
                 from app import portrait_sync

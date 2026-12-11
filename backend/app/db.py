@@ -503,6 +503,7 @@ def card_to_dict(row: sqlite3.Row) -> dict:
         "portrait_anchor_id": row["portrait_anchor_id"],
         "portrait_prompt": row["portrait_prompt"] or "",
         "voice": row["voice"] or "",
+        "world_voice_id": (row["world_voice_id"] if "world_voice_id" in row.keys() else "") or "",
         "vrm_id": row["vrm_id"] or "",
         # v0.5.0: ficha estruturada do NPC (JSON ou '')
         "sheet": row["sheet"] or "",

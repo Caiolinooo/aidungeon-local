@@ -20,13 +20,16 @@ export function speakableLine(text) {
 }
 
 // Pedidos de síntese de uma linha, na ordem.
-export function lineParts(text, voice = null) {
+// speed: velocidade própria da voz (voz do mundo); o tocador multiplica pela
+// preferência de quem ouve.
+export function lineParts(text, voice = null, speed = 1) {
   const line = speakableLine(text)
   if (!line) return []
   return splitNarration(line, PART_CHARS).map((part) => ({
     text: part,
     voice: voice || null,
     emotion: emotionForLine(part),
+    speed: Number(speed) > 0 ? Number(speed) : 1,
   }))
 }
 
@@ -62,10 +65,10 @@ export function createLineVoice({ adventureId = '', onState, onError, deps = {} 
     }
   }
 
-  async function playOne(response, mine, key) {
+  async function playOne(response, mine, key, speed = 1) {
     let ended
     const done = new Promise((resolve) => { ended = resolve })
-    const current = makePlayer({ onEnded: ended })
+    const current = makePlayer({ onEnded: ended, speed })
     player = current
     let noted = false
     try {
@@ -92,9 +95,9 @@ export function createLineVoice({ adventureId = '', onState, onError, deps = {} 
   // ou falhou (o erro vai para onError).
   // plan: pede ao servidor os trechos da narração (narrador + falas de NPC com
   // voz no card); sem plano, a linha inteira sai na voz dada.
-  async function speak(text, { voice = null, key = text, plan = false } = {}) {
+  async function speak(text, { voice = null, key = text, plan = false, speed = 1 } = {}) {
     stop()
-    let parts = lineParts(text, voice)
+    let parts = lineParts(text, voice, speed)
     if (!parts.length) return false
     // A narração ao vivo do turno cede a vez.
     if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
@@ -111,7 +114,8 @@ export function createLineVoice({ adventureId = '', onState, onError, deps = {} 
         try {
           const planned = await planFor(speakableLine(text), ctrl.signal)
           const segments = Array.isArray(planned?.segments) ? planned.segments : []
-          const fromPlan = segments.flatMap((segment) => lineParts(segment?.text, segment?.voice || voice)
+          const fromPlan = segments.flatMap((segment) => lineParts(
+            segment?.text, segment?.voice || voice, segment?.voice ? segment?.speed : speed)
             .map((part) => ({ ...part, emotion: segment?.emotion || part.emotion })))
           if (fromPlan.length) parts = fromPlan
         } catch (err) {
@@ -129,7 +133,7 @@ export function createLineVoice({ adventureId = '', onState, onError, deps = {} 
         // O pedaço seguinte já entra na fila enquanto este toca.
         next = i + 1 < parts.length ? tts(parts[i + 1], ctrl.signal).then(ahead) : null
         next?.catch(() => {})
-        await playOne(response, mine, key)
+        await playOne(response, mine, key, parts[i].speed)
         if (!mine()) return false
       }
       if (controller === ctrl) controller = null

@@ -6,6 +6,7 @@ import {
 } from '../src/voiceOutput.js'
 import { createPcmPlayer, resetPcmPlaybackForTests } from '../src/pcmStream.js'
 import { createLineVoice, lineParts, speakableLine } from '../src/lineVoice.js'
+import { combineSpeed } from '../src/timeStretch.js'
 
 test('velocidade e volume ficam dentro da faixa', () => {
   assert.deepEqual(normalizeVoiceOutput({ speed: 9, volume: -3 }), { speed: 2, volume: 0 })
@@ -233,4 +234,75 @@ test('erro da voz chega a quem chamou e a linha volta ao repouso', async () => {
   assert.equal(await voice.speak('Oi.'), false)
   assert.deepEqual(errors, ['voz desligada'])
   assert.deepEqual(states, ['loading', 'idle'])
+})
+
+// ---- Velocidade da voz do mundo: vale ao tocar, vezes a de quem ouve ----
+
+test('a velocidade da voz multiplica a de quem ouve e fica entre 0,5× e 2×', () => {
+  assert.equal(combineSpeed(1, 1), 1)
+  assert.equal(combineSpeed(1.5, 0.8), 1.2)
+  assert.equal(combineSpeed(1, 1.25), 1.25)
+  assert.equal(combineSpeed(2, 1.5), 2)
+  assert.equal(combineSpeed(0.5, 0.5), 0.5)
+  // Sem velocidade própria (narrador, voz sem ajuste) vale só a de quem ouve.
+  for (const none of [undefined, null, 0, 'x', NaN]) assert.equal(combineSpeed(1.5, none), 1.5)
+})
+
+async function playToneWithVoice(listener, voiceSpeed) {
+  resetVoiceOutputForTests()
+  setVoiceOutput({ speed: listener })
+  const fake = installAudio()
+  const player = createPcmPlayer({ speed: voiceSpeed })
+  await player.start(24000)
+  const pcm = tone(1)
+  for (let at = 0; at < pcm.length; at += 4096) player.write(pcm.slice(at, at + 4096).buffer)
+  player.finish()
+  const samples = audioSamples(fake.posted)
+  player.stop()
+  resetPcmPlaybackForTests()
+  resetVoiceOutputForTests()
+  return samples
+}
+
+test('uma voz do mundo a 0,8× dura mais; com quem ouve a 1,25× volta ao tamanho de origem', async () => {
+  const slow = await playToneWithVoice(1, 0.8)
+  assert.ok(Math.abs(slow - 30000) < 500, String(slow))
+  const fast = await playToneWithVoice(1, 1.6)
+  assert.ok(Math.abs(fast - 15000) < 500, String(fast))
+  // 1,25 × 0,8 = 1: o áudio passa como chegou.
+  assert.equal(await playToneWithVoice(1.25, 0.8), 24000)
+})
+
+test('a prévia em <audio> toca na velocidade da voz vezes a de quem ouve, sem mudar o tom', () => {
+  resetVoiceOutputForTests()
+  setVoiceOutput({ speed: 1.5 })
+  const audio = applyVoiceOutput({}, 0.8)
+  assert.equal(audio.playbackRate, 1.2)
+  assert.equal(audio.preservesPitch, true)
+  assert.equal(applyVoiceOutput({}).playbackRate, 1.5)
+  resetVoiceOutputForTests()
+})
+
+test('cada trecho do plano toca na velocidade da voz do seu NPC; o narrador em 1×', async () => {
+  installAudio()
+  const speeds = []
+  const deps = fakeLineDeps([])
+  const base = deps.createPlayer
+  deps.createPlayer = (options) => {
+    speeds.push(options.speed)
+    return base(options)
+  }
+  deps.plan = async () => ({ segments: [
+    { text: 'Devagar', voice: 'M1', speed: 0.8, emotion: null },
+    { text: 'disse o velho.', voice: null, speed: 1, emotion: null },
+    { text: 'Depressa!', voice: 'M1', speed: 1.3, emotion: null },
+  ] })
+  const voice = createLineVoice({ adventureId: 'a1', deps })
+  assert.equal(await voice.speak('"Devagar", disse o velho. "Depressa!"', { plan: true }), true)
+  assert.deepEqual(speeds, [0.8, 1, 1.3])
+  // Linha solta com a voz do card: a velocidade dada vale para ela.
+  speeds.length = 0
+  assert.equal(await voice.speak('Eu guardo a chave.', { voice: 'M1', speed: 0.8 }), true)
+  assert.deepEqual(speeds, [0.8])
+  assert.equal(lineParts('Oi.', 'M1')[0].speed, 1)
 })

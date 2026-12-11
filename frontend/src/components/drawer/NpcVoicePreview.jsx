@@ -4,7 +4,8 @@ import { emotionForLine } from '../../ttsText.js'
 import { useToast } from '../Toast.jsx'
 import { applyVoiceOutput } from '../../voiceOutput.js'
 
-export default function NpcVoicePreview({ voice, name, description, adventureId }) {
+// speed: velocidade da voz do mundo escolhida (1 sem ela).
+export default function NpcVoicePreview({ voice, name, description, adventureId, speed = 1 }) {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const requestRef = useRef(null)
@@ -37,7 +38,7 @@ export default function NpcVoicePreview({ voice, name, description, adventureId 
       const line = (text.match(/^[\s\S]{1,200}?[.!?](?:\s|$)/)?.[0] || text.slice(0, 200)).trim()
       const blob = await api.voice.tts(line, voice, { adventureId, emotion: emotionForLine(line), signal: controller.signal })
       if (controller.signal.aborted) return
-      const audio = applyVoiceOutput(new Audio(URL.createObjectURL(blob)))
+      const audio = applyVoiceOutput(new Audio(URL.createObjectURL(blob)), speed)
       audioRef.current = audio
       audio.onended = stopAudio
       await audio.play()
