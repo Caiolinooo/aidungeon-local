@@ -238,3 +238,59 @@ export function neighborInDirection(locations, fromId, direction) {
   }
   return best
 }
+
+// Faixa de nível da região, do jeito que o mapa mostra: "Nv 1–3" ou "Nv 5".
+export function levelLabel(location) {
+  const range = location?.level_range
+  if (!Array.isArray(range) || range.length !== 2) return ''
+  const [low, high] = range.map((v) => Math.round(Number(v)))
+  if (!Number.isFinite(low) || !Number.isFinite(high) || low < 1) return ''
+  return low === high ? `Nv ${low}` : `Nv ${Math.min(low, high)}–${Math.max(low, high)}`
+}
+
+// Pontos de viagem que dá para usar agora: o grupo está num ponto e o destino é
+// outro ponto já descoberto (visível no mapa), de reino conhecido e sem rota
+// direta daqui (com rota, o botão normal de viajar já serve).
+export function travelPointsFrom(current, locations, reachable = {}) {
+  if (!current?.travel_point) return []
+  return (locations || []).filter((loc) => (
+    loc.travel_point && loc.id !== current.id && !loc.locked && !reachable[loc.id]
+  ))
+}
+
+// Reinos do mundo para o painel: abertos primeiro, depois os fechados.
+// Reino fechado não mostra a descrição (o jogador ainda não o conhece).
+export function realmRows(realms) {
+  const rows = (Array.isArray(realms) ? realms : [])
+    .filter((row) => row && typeof row.name === 'string' && row.name.trim())
+    .map((row) => ({
+      name: row.name.trim(),
+      known: row.known !== false,
+      description: row.known !== false ? String(row.description || '') : '',
+    }))
+  return [...rows.filter((row) => row.known), ...rows.filter((row) => !row.known)]
+}
+
+export function realmSummary(realms) {
+  const rows = realmRows(realms)
+  if (!rows.length) return ''
+  return `${rows.filter((row) => row.known).length} de ${rows.length} reinos abertos`
+}
+
+// O que a viagem pelo mapa manda ao servidor: destino conhecido ou saída na névoa.
+export function travelRequest(target) {
+  if (target?.linkId) return { link_id: String(target.linkId) }
+  if (target?.cardId) return { card_id: String(target.cardId) }
+  return null
+}
+
+// Por que a viagem não pode sair agora (texto para o jogador), ou '' se pode.
+// Mesmas travas de uma ação: personagem, fim da história, rodada, vez, narração.
+export function travelBlocker({ needsCharacter, adventureOver, coopActive, turnBlocked, generating } = {}) {
+  if (needsCharacter) return 'Crie seu personagem antes de viajar.'
+  if (adventureOver) return 'A história terminou: não dá para viajar.'
+  if (coopActive) return 'Rodada simultânea aberta: combine a viagem na sua intenção da rodada.'
+  if (turnBlocked) return 'Espere a sua vez para viajar.'
+  if (generating) return 'Espere a narração terminar para viajar.'
+  return ''
+}

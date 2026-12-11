@@ -400,3 +400,306 @@ def test_map_routes_omit_fog_until_reveal_and_travel(client):
     assert {ids["beach"], ids["cave"], ids["peak"]} <= final_ids
     assert final.json()["current"]["id"] == ids["peak"]
     assert PEAK_ENTRY in final.text
+
+
+# ------------------------------------------------------- viagem como turno
+
+def _login(client, username, password):
+    res = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert res.status_code == 200, res.text
+    client.headers["Authorization"] = f"Bearer {res.json()['token']}"
+
+
+def _character(client, adventure_id, title):
+    res = client.put(
+        f"/api/adventures/{adventure_id}/character",
+        json={"title": title, "sheet": {"appearance": title, "status": "alive"}},
+    )
+    assert res.status_code == 200, res.text
+
+
+def _two_places(client, title="Costazul", **sheet_b) -> dict:
+    adv = client.post("/api/adventures", json={"title": title}).json()
+    with db.session() as conn:
+        beach = _location(conn, adv["id"], "Praia")
+        square = db.insert_card(conn, adv["id"], type="location", title="Praça",
+                                entry="Uma praça de pedra com um chafariz.",
+                                sheet=json.dumps(sheet_b) if sheet_b else "")
+        world_map.ensure_link(conn, adv["id"], beach["id"], square["id"])
+        world_map.set_current_location(conn, adv["id"], beach["id"])
+    return {"adv": adv["id"], "beach": beach["id"], "square": square["id"]}
+
+
+def _current(adventure_id) -> str:
+    with db.session() as conn:
+        return world_map.current_location(conn, adventure_id)["id"]
+
+
+def _action_rows(adventure_id) -> list[dict]:
+    with db.session() as conn:
+        return db.list_actions(conn, adventure_id)
+
+
+def _travel_turn(client, adventure_id, **body):
+    return client.post(f"/api/adventures/{adventure_id}/map/travel-turn", json=body)
+
+
+def test_travel_turn_adds_the_action_and_streams_the_arrival(client):
+    from test_v2 import make_v2_transport, override_transport
+    calls: list = []
+    override_transport(client, make_v2_transport(capture=calls))
+    ids = _two_places(client)
+    before = len(_action_rows(ids["adv"]))
+
+    res = _travel_turn(client, ids["adv"], card_id=ids["square"])
+
+    assert res.status_code == 200, res.text
+    assert res.headers["content-type"].startswith("text/event-stream")
+    # O `travel` vem antes da narração; o turno fecha em `done`, como em /action.
+    assert res.text.index("event: travel") < res.text.index("event: token") < res.text.index("event: done")
+    rows = _action_rows(ids["adv"])[before:]
+    assert [row["type"] for row in rows] == ["do", "continue"]
+    assert "Viajo para Praça" in rows[0]["text"]
+    assert rows[0]["actor"] == "tester"
+    assert rows[1]["text"] == "You open"
+    assert _current(ids["adv"]) == ids["square"]
+    with db.session() as conn:
+        assert any(e["kind"] == "travel" for e in world_map.journal_for(conn, ids["adv"]))
+    # O narrador recebeu a ação de viagem no prompt do turno.
+    narrator = [c for c in calls if c.get("stream")]
+    assert narrator and "Viajo para Praça" in json.dumps(narrator[-1], ensure_ascii=False)
+
+
+def test_travel_turn_refuses_without_moving_or_writing(client):
+    from test_v2 import make_v2_transport, override_transport
+    calls: list = []
+    override_transport(client, make_v2_transport(capture=calls))
+    ids = _two_places(client)
+    with db.session() as conn:
+        far = _location(conn, ids["adv"], "Ilha")
+    before = _action_rows(ids["adv"])
+
+    res = _travel_turn(client, ids["adv"], card_id=far["id"])
+    assert res.status_code == 409
+    assert res.json()["error"]["code"] == "travel_not_allowed"
+    here = _travel_turn(client, ids["adv"], card_id=ids["beach"])
+    assert here.status_code == 409
+    both = _travel_turn(client, ids["adv"], card_id=ids["square"], link_id="x")
+    assert both.status_code == 400
+    assert _action_rows(ids["adv"]) == before
+    assert _current(ids["adv"]) == ids["beach"]
+    assert calls == []
+    # A aventura não ficou presa em "geração em andamento".
+    ok = _travel_turn(client, ids["adv"], card_id=ids["square"])
+    assert ok.status_code == 200 and "event: done" in ok.text
+
+
+def test_travel_turn_follows_a_fog_exit_by_link_id(client):
+    from test_v2 import make_v2_transport, override_transport
+    override_transport(client, make_v2_transport())
+    with db.session() as conn:
+        ids = _seed_fog(conn)
+        fog = next(l for l in world_map.map_payload(conn, ids["adv"])["locations"][0]["links"]
+                   if l["hidden"])
+
+    res = _travel_turn(client, ids["adv"], link_id=fog["id"])
+
+    assert res.status_code == 200, res.text
+    assert _current(ids["adv"]) == ids["cave"]
+    # O título só entra na história depois da chegada.
+    assert f"Viajo para {SECRET_TITLE}" in _action_rows(ids["adv"])[-2]["text"]
+    assert PEAK_TITLE not in res.text
+
+
+def test_travel_turn_queues_the_arrival_for_the_narrator_when_the_world_runs(client):
+    from test_v2 import make_v2_transport, override_transport
+    from app.sim import state as sim_state
+    calls: list = []
+    override_transport(client, make_v2_transport(capture=calls))
+    ids = _two_places(client)
+    with db.session() as conn:
+        # Sem motor: nada na fila, a ação basta.
+        assert world_map.queue_arrival(conn, ids["adv"], {
+            "from": {"title": "Praia"}, "location": {"title": "Praça"}}) is False
+        sim = sim_state.load(db.get_adventure(conn, ids["adv"]))
+        sim["factions"] = {"guarda": {"id": "guarda", "name": "Guarda", "reputation": 0}}
+        db.set_sim_state(conn, ids["adv"], sim)
+
+    res = _travel_turn(client, ids["adv"], card_id=ids["square"])
+
+    assert res.status_code == 200 and "event: done" in res.text, res.text
+    prompt = json.dumps([c for c in calls if c.get("stream")][-1], ensure_ascii=False)
+    assert "[Chegada]" in prompt and "saiu de Praia" in prompt and "chafariz" in prompt
+    with db.session() as conn:
+        # Instrução de uma vez: o turno a consumiu.
+        assert not sim_state.load(db.get_adventure(conn, ids["adv"])).get("story_queue")
+
+
+def test_travel_obeys_turn_order(client):
+    from app import users
+    from test_v2 import make_v2_transport, override_transport
+    with db.session() as conn:
+        users.create_user(conn, "Mira", "mira-pass")
+    override_transport(client, make_v2_transport())
+    ids = _two_places(client, "Mesa em turnos")
+    aid = ids["adv"]
+    owner = client.headers["Authorization"]
+    assert client.post(f"/api/adventures/{aid}/sharing", json={"username": "Mira"}).status_code == 201
+    _character(client, aid, "Tester")
+    _login(client, "Mira", "mira-pass")
+    _character(client, aid, "Mira")
+    client.headers["Authorization"] = owner
+    assert client.patch(f"/api/adventures/{aid}", json={"turn_mode": True}).status_code == 200
+    before = _action_rows(aid)
+
+    _login(client, "Mira", "mira-pass")
+    for res in (_travel_turn(client, aid, card_id=ids["square"]),
+                client.post(f"/api/adventures/{aid}/map/travel/{ids['square']}")):
+        assert res.status_code == 403, res.text
+        assert res.json()["error"]["code"] == "not_your_turn"
+    assert _current(aid) == ids["beach"]
+    assert _action_rows(aid) == before
+
+    client.headers["Authorization"] = owner
+    mine = _travel_turn(client, aid, card_id=ids["square"])
+    assert mine.status_code == 200 and "event: done" in mine.text, mine.text
+    assert _current(aid) == ids["square"]
+    # Viajar gastou a vez, como qualquer ação.
+    assert client.get(f"/api/adventures/{aid}").json()["turn_user"] == "Mira"
+
+
+def test_travel_with_a_dm_queues_an_intent_for_the_guest(client):
+    from app import users
+    from test_v2 import make_v2_transport, override_transport
+    with db.session() as conn:
+        users.create_user(conn, "Mira", "mira-pass")
+    calls: list = []
+    override_transport(client, make_v2_transport(capture=calls))
+    ids = _two_places(client, "Mesa do mestre")
+    aid = ids["adv"]
+    owner = client.headers["Authorization"]
+    assert client.post(f"/api/adventures/{aid}/sharing", json={"username": "Mira"}).status_code == 201
+    _character(client, aid, "Tester")
+    _login(client, "Mira", "mira-pass")
+    _character(client, aid, "Mira")
+    client.headers["Authorization"] = owner
+    assert client.patch(f"/api/adventures/{aid}", json={"dm_mode": True}).status_code == 200
+    before = _action_rows(aid)
+
+    _login(client, "Mira", "mira-pass")
+    queued = _travel_turn(client, aid, card_id=ids["square"])
+    assert queued.status_code == 202, queued.text
+    intent = queued.json()["intent"]
+    assert intent["text"] == "Viajo para Praça" and intent["username"] == "Mira"
+    assert intent["status"] == "pending"
+    silent = client.post(f"/api/adventures/{aid}/map/travel/{ids['square']}")
+    assert silent.status_code == 403
+    assert _current(aid) == ids["beach"]
+    assert _action_rows(aid) == before
+    assert calls == []
+
+    # O mestre viaja e narra normalmente.
+    client.headers["Authorization"] = owner
+    mine = _travel_turn(client, aid, card_id=ids["square"])
+    assert mine.status_code == 200 and "event: done" in mine.text, mine.text
+    assert _current(aid) == ids["square"]
+
+
+def test_travel_waits_while_a_coop_round_is_open(client):
+    from app import coop
+    from test_v2 import make_v2_transport, override_transport
+    calls: list = []
+    override_transport(client, make_v2_transport(capture=calls))
+    ids = _two_places(client, "Mesa simultânea")
+    with db.session() as conn:
+        coop.set_config(conn, ids["adv"], by="tester", enabled_=True)
+    before = _action_rows(ids["adv"])
+
+    for res in (_travel_turn(client, ids["adv"], card_id=ids["square"]),
+                client.post(f"/api/adventures/{ids['adv']}/map/travel/{ids['square']}")):
+        assert res.status_code == 409, res.text
+        assert res.json()["error"]["code"] == "coop_round"
+    assert _current(ids["adv"]) == ids["beach"]
+    assert _action_rows(ids["adv"]) == before
+    assert calls == []
+
+
+# ---------------------------------------- nível da região e pontos de viagem
+
+def test_map_payload_shows_the_region_level_range_and_travel_points(tmp_db):
+    from app.sim import state as sim_state
+    with db.session() as conn:
+        adv = db.insert_adventure(conn, title="Níveis")
+        marsh = db.insert_card(conn, adv["id"], type="location", title="Brejo",
+                               sheet=json.dumps({"region": "Pântano Velho", "travel_point": True}))
+        town = db.insert_card(conn, adv["id"], type="location", title="Vila",
+                              sheet=json.dumps({"region": "Sem Tabela", "travel_point": "sim"}))
+        world_map.ensure_link(conn, adv["id"], marsh["id"], town["id"])
+        world_map.set_current_location(conn, adv["id"], marsh["id"])
+        sim = sim_state.load(adv)
+        sim["world"] = {"regions": [{"name": "pântano velho", "npc_level": [3, 1]}]}
+        db.set_sim_state(conn, adv["id"], sim)
+        nodes = {n["title"]: n for n in world_map.map_payload(conn, adv["id"])["locations"]}
+    assert nodes["Brejo"]["level_range"] == [1, 3]
+    assert nodes["Brejo"]["travel_point"] is True
+    assert nodes["Vila"]["level_range"] is None
+    # Só `true` liga o ponto de viagem.
+    assert nodes["Vila"]["travel_point"] is False
+
+
+def _points(conn, *, far_discovered=True):
+    """Praia (ponto) — Vila; Farol (ponto) ligado só à Vila. Sem rota Praia–Farol."""
+    adv = db.insert_adventure(conn, title="Pontos")
+    point = json.dumps({"travel_point": True, "coordinates": {"x": 0, "y": 0}})
+    beach = db.insert_card(conn, adv["id"], type="location", title="Praia", sheet=point)
+    town = _location(conn, adv["id"], "Vila")
+    tower = db.insert_card(conn, adv["id"], type="location", title="Farol",
+                           sheet=json.dumps({"travel_point": True, "coordinates": {"x": 40, "y": 0}}))
+    world_map.ensure_link(conn, adv["id"], beach["id"], town["id"])
+    world_map.ensure_link(conn, adv["id"], town["id"], tower["id"], discovered=far_discovered)
+    world_map.set_current_location(conn, adv["id"], beach["id"])
+    return adv["id"], beach["id"], town["id"], tower["id"]
+
+
+def test_travel_point_jumps_between_two_discovered_points(tmp_db):
+    with db.session() as conn:
+        adv_id, beach, town, tower = _points(conn)
+        result = world_map.travel(conn, adv_id, tower, user="")
+        assert result["travelled"] is True and result["via"] == "point"
+        # Salto: sem horas de estrada, mesmo com 40 km entre os pontos.
+        assert result["trip"]["distance_km"] == 40.0 and result["trip"]["minutes"] is None
+        assert world_map.current_location(conn, adv_id)["id"] == tower
+        entry = next(e for e in world_map.journal_for(conn, adv_id) if e["kind"] == "travel")
+        assert "ponto de viagem" in entry["text"]
+        # Rota normal continua sendo rota.
+        assert world_map.travel(conn, adv_id, town, user="")["via"] == "route"
+
+
+def test_travel_point_needs_both_ends_and_a_discovered_destination(tmp_db):
+    import pytest
+    with db.session() as conn:
+        adv_id, beach, town, tower = _points(conn, far_discovered=False)
+        # Farol ainda na névoa: não dá para saltar para um ponto que ninguém descobriu.
+        with pytest.raises(ValueError, match="location_not_connected"):
+            world_map.travel(conn, adv_id, tower, user="")
+        world_map.travel(conn, adv_id, town, user="")
+        # Da Vila (que não é ponto) para a Praia há rota; para um ponto sem rota, não.
+        other = db.insert_card(conn, adv_id, type="location", title="Mirante",
+                               sheet=json.dumps({"travel_point": True}))
+        with pytest.raises(ValueError, match="location_not_connected"):
+            world_map.travel(conn, adv_id, other["id"], user="")
+        assert world_map.current_location(conn, adv_id)["id"] == town
+
+
+def test_travel_point_is_a_turn_through_the_route(client):
+    from test_v2 import make_v2_transport, override_transport
+    override_transport(client, make_v2_transport())
+    with db.session() as conn:
+        adv_id, beach, town, tower = _points(conn)
+
+    res = _travel_turn(client, adv_id, card_id=tower)
+
+    assert res.status_code == 200 and "event: done" in res.text, res.text
+    assert '"via": "point"' in res.text
+    assert _current(adv_id) == tower
+    assert "Viajo para Farol" in _action_rows(adv_id)[-2]["text"]

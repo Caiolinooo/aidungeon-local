@@ -16,3 +16,11 @@ export function revealLocation(adventureId, cardId) {
 export function travelByLink(adventureId, linkId) {
   return request(`/adventures/${adventureId}/map/travel-link/${linkId}`, { method: 'POST', body: {} })
 }
+
+// Viagem como turno. Quem narra abre este caminho como stream (ver Play);
+// jogador de mesa com mestre recebe 202 com a intenção enfileirada.
+export const travelTurnPath = (adventureId) => `/adventures/${adventureId}/map/travel-turn`
+
+export function requestTravelIntent(adventureId, body) {
+  return request(travelTurnPath(adventureId), { method: 'POST', body })
+}

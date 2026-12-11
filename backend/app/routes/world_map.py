@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import itertools
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app import auth, db, events, image_client, jobs, settings_store, world_map
@@ -42,10 +44,109 @@ def get_journal(adventure_id: str, limit: int = 40,
             conn, adventure_id, limit=limit, viewer=info.user)}
 
 
+def _travel_guards(adventure_id: str, info: auth.AuthInfo) -> tuple[dict, bool]:
+    """As travas de /action valem para a viagem: rodada simultânea aberta, modo
+    mestre e ordem de turnos. Devolve (aventura, é jogador de mesa com mestre).
+
+    Com mestre, o jogador não move o grupo: quem chama decide se enfileira a
+    intenção (viagem como turno) ou recusa (viagem silenciosa).
+    """
+    from app import coop
+    from app.routes import generation
+    with db.session() as conn:
+        adventure = _visible_adventure(conn, adventure_id, info.user)
+        if coop.enabled(conn, adventure_id):
+            raise GameError.conflict(
+                "coop_round", "A mesa está em rodada simultânea: combine a viagem na rodada.")
+        dm_guest = bool(adventure.get("dm_mode")) and not db.is_adventure_owner(adventure, info.user)
+    if not dm_guest:
+        generation._require_turn(adventure_id, info)
+    return adventure, dm_guest
+
+
+def _travel_error(exc: ValueError, *, fog: bool = False) -> GameError:
+    code = str(exc)
+    if code == "realm_unknown":
+        return GameError(409, "realm_unknown", "Esse lugar fica num reino que você ainda não conhece.")
+    if code == "already_there":
+        return GameError(409, "travel_not_allowed", "Você já está neste lugar.")
+    if fog:
+        return GameError(409, "travel_not_allowed", "Essa saída não parte daqui.")
+    if code == "location_not_connected":
+        return GameError(409, "travel_not_allowed", "Não há caminho conhecido daqui até esse lugar.")
+    return GameError(409, "travel_not_allowed", code)
+
+
+class TravelTurnRequest(BaseModel):
+    """Destino pelo card (rota conhecida ou ponto de viagem) ou pela saída na névoa."""
+    card_id: str = Field(default="", max_length=64)
+    link_id: str = Field(default="", max_length=64)
+
+
+@router.post("/adventures/{adventure_id}/map/travel-turn")
+async def post_travel_turn(adventure_id: str, body: TravelTurnRequest,
+                           transport: Any = Depends(get_http_transport),
+                           info: auth.AuthInfo = Depends(auth.require_auth)) -> Response:
+    """Viajar é um turno: move o grupo, grava "Viajo para X" na história e streama
+    a narração da chegada pelo mesmo caminho de /action (mesmos eventos SSE,
+    precedidos de um `travel`). Jogador de mesa com mestre só enfileira a intenção.
+    """
+    from app import game_engine
+    from app.routes import generation
+    if bool(body.card_id) == bool(body.link_id):
+        raise GameError.bad_request("invalid_payload", "informe card_id ou link_id")
+    adventure, dm_guest = _travel_guards(adventure_id, info)
+    if dm_guest:
+        with db.session() as conn:
+            generation._require_character(conn, adventure, info.user)
+            try:
+                _target, text = world_map.travel_target(
+                    conn, adventure_id, card_id=body.card_id, link_id=body.link_id, user=info.user)
+            except ValueError as exc:
+                raise _travel_error(exc, fog=bool(body.link_id)) from exc
+            intent = db.insert_intent(conn, adventure_id, info.user, "do", text)
+            events.record(conn, adventure_id, "intent_pending", intent, actor=info.user)
+        return JSONResponse(status_code=202, content={"intent": intent})
+
+    def turn(cancel):
+        # Nada se move se a história já acabou ou se outra narração está no ar.
+        game_engine._refuse_if_ended(adventure)
+        if game_engine.is_generation_active(adventure_id):
+            raise GameError.conflict("generation_in_progress",
+                                     "a generation is already running for this adventure")
+        with game_engine.appending(adventure_id) as conn:
+            try:
+                target, _text = world_map.travel_target(
+                    conn, adventure_id, card_id=body.card_id, link_id=body.link_id, user=info.user)
+                result = world_map.travel(conn, adventure_id, target, user=info.user)
+            except ValueError as exc:
+                raise _travel_error(exc, fog=bool(body.link_id)) from exc
+            events.record(conn, adventure_id, "travel_completed",
+                          {"from": result["from"]["id"], "to": target},
+                          entity_id=target, actor=info.user)
+            world_map.queue_arrival(conn, adventure_id, result)
+        stream = game_engine.handle_action(
+            adventure_id, "do", world_map.travel_text(result["location"].get("title") or ""),
+            transport=transport, user=info.user, cancel=cancel)
+        arrived = {"event": "travel", "data": {
+            "location": {"id": result["location"]["id"], "title": result["location"].get("title") or ""},
+            "from": {"id": result["from"]["id"], "title": result["from"].get("title") or ""},
+            "via": result.get("via") or "route",
+            "trip": result.get("trip") or {},
+        }}
+        return itertools.chain([arrived], stream)
+
+    return generation._response(adventure_id, turn)
+
+
 @router.post("/adventures/{adventure_id}/map/travel/{card_id}")
 def post_travel(adventure_id: str, card_id: str,
                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Viagem silenciosa (sem narração). As travas de turno valem aqui também."""
     from app import game_engine
+    _adventure, dm_guest = _travel_guards(adventure_id, info)
+    if dm_guest:
+        raise GameError(403, "forbidden", "Com mestre na mesa, peça a viagem pelo mapa: ela vira uma intenção.")
     # A viagem grava o sim_state (XP, encontro): mesmo lock do turno.
     with game_engine.appending(adventure_id) as conn:
         _visible_adventure(conn, adventure_id, info.user)
@@ -66,6 +167,9 @@ def post_travel_link(adventure_id: str, link_id: str,
                      info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     """Seguir uma saída ainda na névoa: o cliente só conhece o id da rota."""
     from app import game_engine
+    _adventure, dm_guest = _travel_guards(adventure_id, info)
+    if dm_guest:
+        raise GameError(403, "forbidden", "Com mestre na mesa, peça a viagem pelo mapa: ela vira uma intenção.")
     with game_engine.appending(adventure_id) as conn:
         _visible_adventure(conn, adventure_id, info.user)
         try:

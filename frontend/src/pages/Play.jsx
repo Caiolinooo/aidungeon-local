@@ -41,6 +41,8 @@ import {
 } from '../components/turnResultView.js'
 import useSimHud from '../hooks/useSimHud.js'
 import WorldMap from '../components/WorldMap.jsx'
+import { travelBlocker, travelRequest } from '../components/worldMapView.js'
+import { requestTravelIntent, travelTurnPath } from '../api/worldMap.js'
 import ReaderPreferencesModal from '../components/ReaderPreferencesModal.jsx'
 import { useTheme } from '../themeContext.jsx'
 import { useDialog } from '../hooks/useDialog'
@@ -1292,6 +1294,7 @@ export default function Play() {
         onEvent: (name, data) => {
           if (abortRef.current !== ctrl) return
           if (name === 'action_check') handleCheckData(data)
+          if (name === 'travel' && data?.trip?.notes?.length) toast(data.trip.notes.join(' '), 'ok')
           if (name === 'rules_roll' && data?.action_id != null) {
             setRulesChips((prev) => ({ ...prev, [String(data.action_id)]: data }))
             setSimVersion((v) => v + 1)
@@ -1510,6 +1513,36 @@ export default function Play() {
       null,
       applyStreamedAction,
     )
+  }
+
+  // Viagem pelo mapa é um turno: o mapa fecha e a chegada entra no feed.
+  const travelFromMap = async (target) => {
+    const body = travelRequest(target)
+    const blocked = travelBlocker({
+      needsCharacter, adventureOver, coopActive: coop.active,
+      turnBlocked: !queuesIntent && turnBlocked, generating,
+    })
+    if (!body || blocked) {
+      if (blocked) toast(blocked)
+      return
+    }
+    if (queuesIntent) {
+      try {
+        const intent = (await requestTravelIntent(id, body))?.intent
+        if (intent?.id) setIntents((prev) => (prev.some((item) => item.id === intent.id) ? prev : [...prev, intent]))
+        toast('Pedido de viagem enviado ao mestre')
+        closeMap()
+      } catch (e) {
+        toast(e.message || 'Não foi possível pedir a viagem')
+      }
+      return
+    }
+    closeMap()
+    streamMetaRef.current = { type: 'do' }
+    sentTextRef.current = ''
+    await runStream('action', travelTurnPath(id), body, applyStreamedAction)
+    refreshPlayer()
+    setDockRefresh((value) => value + 1)
   }
 
   const rejectIntent = async (intent) => {
@@ -2460,7 +2493,7 @@ export default function Play() {
             tabIndex={-1}
             className="h-full min-h-0 w-full md:w-[min(72rem,calc(100%-0.5rem))] min-w-0 max-w-full overflow-x-hidden border-l border-subtle bg-canvas shadow-2xl outline-none"
           >
-            <WorldMap adventure={adventure} open={mapOpen} onClose={closeMap}
+            <WorldMap adventure={adventure} open={mapOpen} onClose={closeMap} onTravel={travelFromMap}
               onTravelled={() => {
                 refreshAdventure()
                 refreshPlayer()

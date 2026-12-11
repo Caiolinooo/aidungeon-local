@@ -489,6 +489,33 @@ def _public_links(conn, adventure_id: str, card_id: str,
     return public
 
 
+def is_travel_point(card: dict | None) -> bool:
+    """Ficha do local com `travel_point: true`: ponto de viagem."""
+    if not card or (card.get("type") or "") != "location":
+        return False
+    return npc_assets.parse_sheet(card.get("sheet") or "").get("travel_point") is True
+
+
+def point_jump_allowed(conn, adventure_id: str, current: dict | None, to_card_id: str,
+                       user: str = "") -> bool:
+    """Salto entre dois pontos de viagem: o grupo está num ponto e o destino é
+    outro ponto que quem viaja já descobriu. Não precisa de rota direta."""
+    if not current or current["id"] == to_card_id or not is_travel_point(current):
+        return False
+    if not is_travel_point(db.get_card(conn, adventure_id, to_card_id)):
+        return False
+    return location_visible(conn, adventure_id, to_card_id, viewer=user or None)
+
+
+def level_range(sim: dict | None, place: dict) -> list[int] | None:
+    """Faixa de nível [mín, máx] da região do local (mundo: `regions[].npc_level`)."""
+    from app.sim import creatures
+    from app.sim.state import fold
+    key = fold(place.get("region") or "")
+    row = creatures.regions(sim).get(key) if key else None
+    return list(row["npc_level"]) if row and row.get("npc_level") else None
+
+
 def travel(conn, adventure_id: str, to_card_id: str, user: str = "") -> dict:
     current = current_location(conn, adventure_id)
     if current is None:
@@ -496,8 +523,11 @@ def travel(conn, adventure_id: str, to_card_id: str, user: str = "") -> dict:
     if current["id"] == to_card_id:
         return {"location": current, "travelled": False, "links": []}
     options = links_for(conn, adventure_id, current["id"], include_undiscovered=True)
+    via = "route"
     if not any(item["to_card_id"] == to_card_id for item in options):
-        raise ValueError("location_not_connected")
+        if not point_jump_allowed(conn, adventure_id, current, to_card_id, user):
+            raise ValueError("location_not_connected")
+        via = "point"
     from app.sim import realms, state as sim_state
     target = db.get_card(conn, adventure_id, to_card_id)
     sim = sim_state.load(db.get_adventure(conn, adventure_id) or {})
@@ -510,11 +540,14 @@ def travel(conn, adventure_id: str, to_card_id: str, user: str = "") -> dict:
         "WHERE adventure_id=?) WHERE adventure_id=?", (adventure_id, adventure_id),
     )
     from app.sim import travel as sim_travel
-    trip = sim_travel.after_travel(conn, adventure_id, current, destination, user=user or "")
+    trip = sim_travel.after_travel(conn, adventure_id, current, destination, user=user or "",
+                                   instant=via == "point")
     trip["traveler"] = user or ""
     add_journal(
         conn, adventure_id, kind="travel", title=f"Viagem para {destination['title']}",
-        text=f"O jogador saiu de {current['title']} e chegou a {destination['title']}.",
+        text=(f"O jogador usou o ponto de viagem de {current['title']} e chegou a {destination['title']}."
+              if via == "point" else
+              f"O jogador saiu de {current['title']} e chegou a {destination['title']}."),
         entity_type="location", entity_id=to_card_id,
         related=[{"type": "location", "id": current["id"], "title": current["title"]}],
     )
@@ -523,6 +556,7 @@ def travel(conn, adventure_id: str, to_card_id: str, user: str = "") -> dict:
     return {
         "location": destination,
         "travelled": True,
+        "via": via,
         "trip": trip,
         "from": current,
         "links": _public_links(conn, adventure_id, destination["id"], revealed),
@@ -553,6 +587,86 @@ def travel_link(conn, adventure_id: str, link_id: str, user: str = "") -> dict:
     return travel(conn, adventure_id, target, user=user)
 
 
+# ------------------------------------------------------- viagem como turno
+HIDDEN_EXIT_TEXT = "Sigo por uma saída ainda não explorada"
+
+
+def travel_text(title: str) -> str:
+    """A ação do jogador que entra na história quando ele viaja pelo mapa."""
+    return f"Viajo para {' '.join(str(title or '').split()) or 'um novo local'}"
+
+
+def travel_target(conn, adventure_id: str, *, card_id: str = "", link_id: str = "",
+                  user: str = "") -> tuple[str, str]:
+    """(id do destino, texto da ação) sem mover ninguém. Valida que dá para ir.
+
+    Saída na névoa (`link_id`) não devolve o título do destino no texto: ele só
+    aparece depois da chegada.
+    """
+    current = current_location(conn, adventure_id)
+    if current is None:
+        raise ValueError("no_current_location")
+    if link_id:
+        row = conn.execute(
+            "SELECT * FROM location_links WHERE adventure_id=? AND id=?",
+            (adventure_id, link_id),
+        ).fetchone()
+        target = ""
+        if row:
+            if row["from_card_id"] == current["id"]:
+                target = row["to_card_id"]
+            elif row["to_card_id"] == current["id"] and int(row["bidirectional"] or 0):
+                target = row["from_card_id"]
+        if not target:
+            raise ValueError("location_not_connected")
+        return target, HIDDEN_EXIT_TEXT
+    card = db.get_card(conn, adventure_id, card_id) if card_id else None
+    if not card or (card.get("type") or "") != "location":
+        raise ValueError("location_not_connected")
+    if card["id"] == current["id"]:
+        raise ValueError("already_there")
+    options = links_for(conn, adventure_id, current["id"], include_undiscovered=True)
+    linked = any(item["to_card_id"] == card["id"] for item in options)
+    if not linked and not point_jump_allowed(conn, adventure_id, current, card["id"], user):
+        raise ValueError("location_not_connected")
+    from app.sim import realms, state as sim_state
+    sim = sim_state.load(db.get_adventure(conn, adventure_id) or {})
+    if not realms.known(sim, location_hierarchy(card).get("world") or ""):
+        raise ValueError("realm_unknown")
+    if not location_visible(conn, adventure_id, card["id"], viewer=user or None):
+        # Destino ainda na névoa pedido pelo id: o texto não entrega o nome.
+        return card["id"], HIDDEN_EXIT_TEXT
+    return card["id"], travel_text(card.get("title") or "")
+
+
+def queue_arrival(conn, adventure_id: str, result: dict) -> bool:
+    """Deixa na fila do narrador a instrução da chegada (uma vez só).
+
+    Só em aventura que já passa pelo motor (pacote de regras ou mundo): as
+    outras narram a chegada pela própria ação "Viajo para X".
+    """
+    from app.sim import state as sim_state, story
+    adventure = db.get_adventure(conn, adventure_id) or {}
+    sim = sim_state.load(adventure)
+    if not (sim.get("pack") or story.has_world(sim)):
+        return False
+    origin = (result.get("from") or {}).get("title") or ""
+    dest = result.get("location") or {}
+    trip = result.get("trip") or {}
+    bits = [f"[Chegada] O grupo {'usou um ponto de viagem em' if result.get('via') == 'point' else 'saiu de'} "
+            f"{origin} e acaba de chegar a {dest.get('title') or 'um novo local'}."]
+    if trip.get("distance_km") and result.get("via") != "point":
+        bits.append(f"Caminho de {trip['distance_km']} km"
+                    + (f", cerca de {trip['minutes']} minutos." if trip.get("minutes") else "."))
+    if dest.get("entry"):
+        bits.append(f"O lugar: {' '.join(str(dest['entry']).split())[:500]}")
+    bits.append("Narre a chegada: o caminho em uma frase, depois o que se vê e ouve e quem está "
+                "no lugar. Pare na chegada, sem decidir o que o jogador faz ali.")
+    story.queue(sim, " ".join(bits))
+    db.set_sim_state(conn, adventure_id, sim)
+    return True
+
+
 def map_payload(conn, adventure_id: str, *, viewer: str | None = None) -> dict:
     adventure = db.get_adventure(conn, adventure_id) or {}
     cards = _location_cards(conn, adventure_id)
@@ -574,6 +688,8 @@ def map_payload(conn, adventure_id: str, *, viewer: str | None = None) -> dict:
         nodes.append({
             "areas": realms.areas_of(card),
             "locked": not realms.known(sim, place.get("world") or ""),
+            "level_range": level_range(sim, place),
+            "travel_point": is_travel_point(card),
             "id": card["id"],
             "title": card.get("title") or "",
             "entry": card.get("entry") or "",

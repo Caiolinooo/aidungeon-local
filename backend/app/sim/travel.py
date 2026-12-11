@@ -146,11 +146,13 @@ def _road_time(conn, adventure: dict, sim: dict, dest: dict, minutes: int, user:
         world_chronicle.enqueue_if_due(conn, adventure_id, state=sim)
 
 
-def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict, *, user: str = "") -> dict:
+def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict, *, user: str = "",
+                 instant: bool = False) -> dict:
     """Depois de mudar de local: horas da estrada, XP de descoberta e talvez um encontro.
 
     Devolve {distance_km, minutes, encounter, notes}. Grava o sim_state.
     `user` é quem viaja (o corpo dele anda com a vida do mundo ligada).
+    `instant`: salto por ponto de viagem, sem horas de estrada nem encontro.
     """
     from app import db, world_map
     from app.sim import combat, ending, life, packs, progress, rng as sim_rng, rules, state, story
@@ -160,7 +162,7 @@ def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict, *, us
     distance = distance_km(origin, dest)
     info: dict = {
         "distance_km": distance,
-        "minutes": round(distance / cfg["speed_kmh"] * 60) if distance else None,
+        "minutes": round(distance / cfg["speed_kmh"] * 60) if distance and not instant else None,
         "encounter": None,
         "notes": [],
     }
@@ -198,7 +200,7 @@ def after_travel(conn, adventure_id: str, origin: dict | None, dest: dict, *, us
     del visited[:-500]
     if time_on and info["minutes"]:
         _road_time(conn, adventure, sim, dest, info["minutes"], user, info)
-    if (encounters_on and not ending.ended(sim) and cfg["encounters_enabled"]
+    if (encounters_on and not instant and not ending.ended(sim) and cfg["encounters_enabled"]
             and cfg["encounter_chance"] > 0):
         rng = sim_rng.gameplay_rng(sim)
         if rng.random() < cfg["encounter_chance"]:
