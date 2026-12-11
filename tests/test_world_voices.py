@@ -181,3 +181,105 @@ def test_existing_database_gains_the_card_world_voice_column(tmp_path):
     conn.execute("INSERT INTO story_cards(id, voice) VALUES('a', 'M1')")
     conn.executescript(sql)
     assert conn.execute("SELECT world_voice_id FROM story_cards").fetchone()[0] == ""
+
+
+# ------------------------------------------------- editor de vozes do mundo
+def _cast_scenario(client) -> dict:
+    made = client.post("/api/scenarios", json={
+        "title": "Feira", "opening_text": "A feira abre.",
+        "story_cards": [
+            {"title": "Velho Nilo", "type": "character", "entry": "Feirante.", "voice_id": "velho"},
+            {"title": "Garoto Tito", "type": "character", "entry": "Ajudante.", "voice_id": "garoto"},
+        ]}).json()
+    config = {"rules": "d20", "summary_focus": "A feira.", "lore": "Uma feira antiga.", "voices": [
+        {"id": "velho", "name": "Velho", "voice": "M1", "speed": 0.8, "tags": ["idosa"]},
+        {"id": "garoto", "name": "Garoto", "voice": "M1", "speed": 1.3},
+    ], "premade_characters": [{"name": "Bento", "description": "Marujo.", "voice_id": "garoto"}]}
+    assert client.put(f"/api/scenarios/{made['id']}/world", json={"config": config}).status_code == 200
+    return made
+
+
+def test_voices_editor_adds_renames_retunes_and_keeps_the_rest_of_the_world(client):
+    scenario = _cast_scenario(client)
+    path = f"/api/scenarios/{scenario['id']}/world-voices"
+    listed = client.get(path).json()
+    assert listed["unknown_voices"] == []
+    voices = listed["voices"]
+    voices[0] = {**voices[0], "name": "Velho feirante", "speed": 0.75, "tags": ["Idosa", "rouca"]}
+    voices.append({"name": "Dona Rosa", "voice": "F2", "speed": 1.1, "tags": ["feminina"]})
+    saved = client.put(path, json={"voices": voices})
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert [(row["id"], row["name"], row["voice"], row["speed"], row["tags"]) for row in body["voices"]] == [
+        ("velho", "Velho feirante", "M1", 0.75, ["idosa", "rouca"]),
+        ("garoto", "Garoto", "M1", 1.3, []),
+        ("dona-rosa", "Dona Rosa", "F2", 1.1, ["feminina"]),
+    ]
+    assert body["removed"] == [] and body["tag_groups"]["idade"]
+    # O resto do JSON de mundo fica como estava, e o id estável da voz também.
+    world = client.get(f"/api/scenarios/{scenario['id']}/world").json()["config"]
+    assert world["summary_focus"] == "A feira." and world["rules"] == "d20"
+    # Chave que o motor não conhece continua guardada.
+    assert world["_unknown"]["lore"] == "Uma feira antiga."
+    assert world["voices"][0]["voyage_id"] == listed["voices"][0]["voyage_id"]
+    # A aventura criada depois fala na velocidade nova.
+    made = client.post("/api/adventures", json={"scenario_id": scenario["id"]}).json()
+    adventure_id = made.get("id") or made["adventure"]["id"]
+    planned = client.post("/api/tts/plan", json={
+        "text": '"Devagar", disse Velho Nilo.', "adventure_id": adventure_id}).json()["segments"]
+    assert [(item["voice"], item["speed"]) for item in planned if item["voice"]] == [("M1", 0.75)]
+
+
+def test_removing_a_world_voice_releases_the_cards_that_used_it(client):
+    scenario = _cast_scenario(client)
+    path = f"/api/scenarios/{scenario['id']}/world-voices"
+    voices = [row for row in client.get(path).json()["voices"] if row["id"] != "garoto"]
+    saved = client.put(path, json={"voices": voices})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["removed"] == ["garoto"]
+    after = client.get(f"/api/scenarios/{scenario['id']}").json()
+    by_title = {card["title"]: card.get("voice_id") for card in after["story_cards"]}
+    assert by_title == {"Velho Nilo": "velho", "Garoto Tito": None}
+    world = client.get(f"/api/scenarios/{scenario['id']}/world").json()["config"]
+    assert "voice_id" not in world["premade_characters"][0]
+    # Tirar todas: a chave some do mundo, o resto fica.
+    assert client.put(path, json={"voices": []}).json()["voices"] == []
+    world = client.get(f"/api/scenarios/{scenario['id']}/world").json()["config"]
+    assert "voices" not in world and world["summary_focus"] == "A feira."
+
+
+def test_voices_editor_refuses_bad_rows_unknown_server_voices_and_strangers(client):
+    scenario = _cast_scenario(client)
+    path = f"/api/scenarios/{scenario['id']}/world-voices"
+    voices = client.get(path).json()["voices"]
+    stranger = _user("estranha")
+    assert client.put(path, json={"voices": voices}, headers=stranger).status_code == 403
+    assert client.put("/api/scenarios/" + "0" * 32 + "/world-voices", json={"voices": []}).status_code == 404
+    repeated = client.put(path, json={"voices": voices + [{"id": "velho", "name": "Outro", "voice": "M2"}]})
+    assert repeated.status_code == 422 and repeated.json()["error"]["code"] == "invalid_voices"
+    nameless = client.put(path, json={"voices": [{"name": "", "voice": "M1"}]})
+    assert nameless.status_code == 422
+    # Voz nova precisa existir no servidor de voz; clone de outra pessoa não serve.
+    ghost = client.put(path, json={"voices": voices + [{"name": "Fantasma", "voice": "X9"}]})
+    assert ghost.status_code == 422 and ghost.json()["error"]["code"] == "unknown_server_voice"
+    assert "Fantasma" in ghost.json()["error"]["message"]
+    with db.session() as conn:
+        db.insert_cloned_voice(conn, voice_id="cv_alheia", name="Alheia", ref_text="oi", rvq=b"x",
+                               sample_seconds=3.0, owner="estranha")
+        db.insert_cloned_voice(conn, voice_id="cv_minha", name="Minha", ref_text="oi", rvq=b"x",
+                               sample_seconds=3.0, owner="tester")
+    foreign = client.put(path, json={"voices": voices + [{"name": "Alheia", "voice": "cv_alheia"}]})
+    assert foreign.status_code == 422
+    mine = client.put(path, json={"voices": voices + [{"name": "Minha", "voice": "cv_minha"}]})
+    assert mine.status_code == 200, mine.text
+    # Uma voz já gravada cujo clone sumiu não trava a edição das outras: só é apontada.
+    with db.session() as conn:
+        db.delete_cloned_voice(conn, "cv_minha")
+    kept = mine.json()["voices"]
+    kept[0] = {**kept[0], "speed": 1.0}
+    again = client.put(path, json={"voices": kept})
+    assert again.status_code == 200, again.text
+    assert again.json()["unknown_voices"] == ["minha"]
+    assert client.get(path).json()["unknown_voices"] == ["minha"]
+    # Nada foi gravado pelos pedidos recusados.
+    assert [row["id"] for row in client.get(path).json()["voices"]] == ["velho", "garoto", "minha"]
