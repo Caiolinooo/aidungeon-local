@@ -27,6 +27,9 @@
 # depois dele).
 #
 # Variáveis DEPLOY_* trocam caminhos e comandos (testes fora da VM).
+# DEPLOY_MAINTENANCE_MINUTES=N (opcional) mostra "Voltamos em ~N min" a quem
+# está jogando antes do restart e tira o aviso quando o smoke passa;
+# DEPLOY_MAINTENANCE_MESSAGE dá o motivo. Sem a variável nada é avisado.
 set -euo pipefail
 
 CHECKOUT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -127,6 +130,13 @@ requirements_sum() {
     sha256sum "$APP/backend/requirements.txt" 2>/dev/null | cut -d' ' -f1
 }
 
+# Aviso de manutenção: só com DEPLOY_MAINTENANCE_MINUTES; falhar não para o deploy.
+maintenance() {
+    [[ -n "${DEPLOY_MAINTENANCE_MINUTES:-}" ]] || return 0
+    "$PY" "$CHECKOUT/tools/maintenance_notice.py" --base "http://127.0.0.1:$PORT" \
+        --env-file "$ENV_FILE" "$@" >/dev/null || true
+}
+
 if [[ -n "$ROLLBACK" ]]; then
     [[ -f "$ROLLBACK/code.tgz" ]] || die "sem $ROLLBACK/code.tgz"
     SAFETY="$(backup)"
@@ -154,6 +164,7 @@ if ! "$PY" "$CHECKOUT/tools/smoke_check.py" --base "http://127.0.0.1:$PORT" \
     echo "aviso: o narrador já não estava ok antes do deploy; o smoke confere o resto"
 fi
 
+maintenance --minutes "${DEPLOY_MAINTENANCE_MINUTES:-5}" --message "${DEPLOY_MAINTENANCE_MESSAGE:-}"
 COMMIT="$(git -C "$CHECKOUT" rev-parse HEAD)"
 BACKUP="$(backup)"
 echo "backup em $BACKUP"
@@ -185,6 +196,8 @@ if ! smoke; then
     restore_code "$BACKUP"
     $RESTART
     smoke || true
+    maintenance --clear
     exit 1
 fi
+maintenance --clear
 echo "deploy de $COMMIT em $TARGET ok (backup: $BACKUP)"

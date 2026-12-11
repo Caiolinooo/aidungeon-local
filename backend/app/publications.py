@@ -22,6 +22,11 @@ log = logging.getLogger("app.publications")
 _MIGRATION = Path(__file__).resolve().parents[1] / "migrations" / "037_publications.sql"
 _KINDS = ("scenario", "adventure")
 _SLUG = re.compile(r"[^a-z0-9]+")
+STATUSES = ("published", "unpublished")
+VISIBILITIES = ("public", "unlisted", "private")
+RATINGS = ("livre", "12", "16", "18")
+SORTS = ("new", "likes", "plays", "updated")
+_LONG_DESCRIPTION_MAX = 8000
 
 _UPDATE_TRIGGER = """
 CREATE TRIGGER publication_versions_immutable
@@ -63,6 +68,19 @@ _COLUMN_DDL = (
         "publication_version",
         "ALTER TABLE adventures ADD COLUMN publication_version INTEGER",
     ),
+    # 055: controles do autor. A migration cria; isto cobre banco montado à mão.
+    ("publications", "status",
+     "ALTER TABLE publications ADD COLUMN status TEXT NOT NULL DEFAULT 'published'"),
+    ("publications", "visibility",
+     "ALTER TABLE publications ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public'"),
+    ("publications", "remixable",
+     "ALTER TABLE publications ADD COLUMN remixable INTEGER NOT NULL DEFAULT 1"),
+    ("publications", "content_rating",
+     "ALTER TABLE publications ADD COLUMN content_rating TEXT NOT NULL DEFAULT 'livre'"),
+    ("publications", "long_description",
+     "ALTER TABLE publications ADD COLUMN long_description TEXT NOT NULL DEFAULT ''"),
+    ("publications", "pinned",
+     "ALTER TABLE publications ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -89,7 +107,8 @@ def ensure_schema(conn) -> None:
 
 
 def publish(conn, *, actor: str, kind: str, source_id: str,
-            cover_image: str | None = None) -> dict:
+            cover_image: str | None = None, overrides: dict | None = None,
+            controls: dict | None = None) -> dict:
     ensure_schema(conn)
     kind = (kind or "").strip()
     source_id = (source_id or "").strip()
@@ -100,6 +119,7 @@ def publish(conn, *, actor: str, kind: str, source_id: str,
     source, snapshot = _load_source(conn, kind, source_id)
     if not access.can_manage(actor, source.get("owner") or ""):
         raise GameError(403, "forbidden", "only the owner or admin can publish this")
+    snapshot = _apply_overrides(snapshot, overrides)
     digest = content_hash(snapshot)
     canonical = canonical_json(snapshot)
     existing = conn.execute(
@@ -114,6 +134,7 @@ def publish(conn, *, actor: str, kind: str, source_id: str,
             (existing["id"], digest),
         ).fetchone()
         if same:
+            _apply_controls(conn, existing["id"], controls)
             return get_publication(
                 conn, existing["id"], viewer=actor,
                 version=int(same["version"]), created=False,
@@ -144,6 +165,8 @@ def publish(conn, *, actor: str, kind: str, source_id: str,
             ),
         )
         _stamp_adventure(conn, kind, source_id, existing["id"], int(version))
+        _apply_controls(conn, existing["id"], controls)
+        _announce_version(conn, existing["id"], int(version))
         log.info("publications: %s version %s of %s", actor, version, existing["id"])
         return get_publication(
             conn, existing["id"], viewer=actor, version=int(version), created=True,
@@ -170,51 +193,139 @@ def publish(conn, *, actor: str, kind: str, source_id: str,
         (publication_id, 1, canonical, digest, cover, now),
     )
     _stamp_adventure(conn, kind, source_id, publication_id, 1)
+    _apply_controls(conn, publication_id, controls)
     log.info("publications: %s published %s %s as %s", actor, kind, source_id, publication_id)
     return get_publication(conn, publication_id, viewer=actor, version=1, created=True)
 
 
 def list_publications(conn, *, q: str | None = None, tag: str | None = None,
-                      sort: str = "new", viewer: str = "", limit: int = 100) -> list[dict]:
+                      sort: str = "new", viewer: str = "", limit: int = 100,
+                      tags: str | None = None, author: str | None = None,
+                      rating: str | None = None, mods: bool = False,
+                      bookmarked: bool = False, following: bool = False,
+                      revised: bool = False, mine: bool = False) -> list[dict]:
+    """Catálogo como `viewer` o vê: o que é público no servidor e o que é dele.
+
+    `q` aceita frase exata entre aspas; as outras palavras entram todas (E).
+    """
     ensure_schema(conn)
-    if sort not in ("new", "likes"):
-        raise GameError.bad_request("invalid_sort", "sort must be new or likes")
+    if sort not in SORTS:
+        raise GameError.bad_request("invalid_sort", "sort must be new, likes, plays or updated")
+    wanted_ratings = _rating_filter(rating)
     limit = max(1, min(int(limit or 100), 200))
+    viewer = viewer or ""
     rows = conn.execute(
         "SELECT p.id, p.kind, p.source_id, p.owner, p.title, p.description, "
         "p.cover_image, p.tags, p.latest_version, p.created_at, p.updated_at, "
+        "p.status, p.visibility, p.remixable, p.content_rating, p.pinned, "
         "(SELECT COUNT(*) FROM publication_likes l WHERE l.publication_id=p.id) AS like_count, "
         "(SELECT v.content_hash FROM publication_versions v "
         "  WHERE v.publication_id=p.id AND v.version=p.latest_version) AS content_hash, "
         "EXISTS(SELECT 1 FROM publication_likes l "
         "       WHERE l.publication_id=p.id AND l.username=?) AS liked, "
+        "EXISTS(SELECT 1 FROM publication_bookmarks b "
+        "       WHERE b.publication_id=p.id AND b.username=?) AS bookmarked, "
+        "EXISTS(SELECT 1 FROM follows f WHERE f.follower=? AND f.author=p.owner) AS following, "
+        "(SELECT COUNT(*) FROM adventures a WHERE a.publication_id=p.id) AS play_count, "
+        "(SELECT COUNT(*) FROM scenarios s WHERE s.parent_publication_id=p.id) AS remix_count, "
+        f"({_RATING_SQL.format(agg='AVG(f.rating)')}) AS rating_avg, "
+        f"({_RATING_SQL.format(agg='COUNT(*)')}) AS rating_count, "
         # canonical_json não tem espaço: a chave de topo aparece assim, sem barra.
         "EXISTS(SELECT 1 FROM publication_versions v WHERE v.publication_id=p.id "
-        "       AND v.version=p.latest_version AND instr(v.snapshot, '\"world_config\":{') > 0) AS has_world "
+        "       AND v.version=p.latest_version AND instr(v.snapshot, '\"world_config\":{') > 0) AS has_world, "
+        "EXISTS(SELECT 1 FROM publication_versions v WHERE v.publication_id=p.id "
+        "       AND v.version=p.latest_version AND instr(v.snapshot, '\"mods\":[{') > 0) AS has_mods "
         "FROM publications p",
-        (viewer or "",),
+        (viewer, viewer, viewer),
     ).fetchall()
     items = [_summary(row) for row in rows]
-    if tag and tag.strip():
-        want = tag.strip()
-        items = [item for item in items if want in item["tags"]]
-    if q and q.strip():
-        needle = q.strip().casefold()
-        items = [
-            item for item in items
-            if needle in item["title"].casefold() or needle in item["description"].casefold()
-        ]
+    items = [item for item in items if _listed(item, viewer)]
+    if mine:
+        items = [item for item in items if item["owner"] == viewer]
+    if author and author.strip():
+        items = [item for item in items if item["owner"] == author.strip()]
+    wanted_tags = [text.casefold() for text in _split(tags) + _split(tag)]
+    if wanted_tags:
+        items = [item for item in items
+                 if all(want in {t.casefold() for t in item["tags"]} for want in wanted_tags)]
+    if wanted_ratings:
+        items = [item for item in items if item["content_rating"] in wanted_ratings]
+    if mods:
+        items = [item for item in items if item["has_mods"]]
+    if bookmarked:
+        items = [item for item in items if item["bookmarked"]]
+    if following:
+        items = [item for item in items if item["following"]]
+    if revised:
+        items = [item for item in items if item["latest_version"] > 1]
+    phrases, words = parse_query(q)
+    if phrases or words:
+        items = [item for item in items if _matches(item, phrases, words)]
+    stamp = lambda item: (item["updated_at"] or "", item["id"])  # noqa: E731
     if sort == "likes":
-        items.sort(key=lambda item: (item["like_count"], item["updated_at"] or "", item["id"]), reverse=True)
+        items.sort(key=lambda item: (item["like_count"], *stamp(item)), reverse=True)
+    elif sort == "plays":
+        items.sort(key=lambda item: (item["play_count"], *stamp(item)), reverse=True)
+    elif sort == "updated":
+        items.sort(key=stamp, reverse=True)
     else:
-        items.sort(key=lambda item: (item["updated_at"] or "", item["id"]), reverse=True)
+        items.sort(key=lambda item: (item["created_at"] or "", item["id"]), reverse=True)
     return items[:limit]
+
+
+def parse_query(q: str | None) -> tuple[list[str], list[str]]:
+    """`"porto velho" neblina` → (["porto velho"], ["neblina"]), tudo em casefold."""
+    text = str(q or "")
+    phrases = [" ".join(part.split()).casefold() for part in re.findall(r'"([^"]+)"', text)]
+    rest = re.sub(r'"[^"]*"?', " ", text)
+    return [part for part in phrases if part], [word.casefold() for word in rest.split()]
+
+
+def _matches(item: dict, phrases: list[str], words: list[str]) -> bool:
+    hay = " ".join(" ".join(str(part).split()) for part in (
+        item["title"], item["description"], item["owner"], " ".join(item["tags"]),
+    )).casefold()
+    return all(part in hay for part in phrases) and all(word in hay for word in words)
+
+
+def _split(value: str | None) -> list[str]:
+    return [part.strip() for part in str(value or "").split(",") if part.strip()]
+
+
+def _rating_filter(value: str | None) -> set[str]:
+    wanted = set(_split(value))
+    if wanted - set(RATINGS):
+        raise GameError.bad_request("invalid_rating", "rating must be livre, 12, 16 or 18")
+    return wanted
+
+
+def _listed(item: dict, viewer: str) -> bool:
+    """Na vitrine: publicado e público. O autor vê também os seus guardados."""
+    if item["owner"] and item["owner"] == viewer:
+        return True
+    return item["status"] == "published" and item["visibility"] == "public"
+
+
+def can_view(row, viewer: str) -> bool:
+    """Link direto: não listado abre para qualquer conta; privado e
+    despublicado só para o autor ou admin."""
+    if row["status"] == "published" and row["visibility"] in ("public", "unlisted"):
+        return True
+    return access.can_manage(viewer or "", row["owner"] or "")
+
+
+def require_visible(conn, publication_id: str, viewer: str):
+    """Linha da publicação, ou o mesmo 404 de um id que não existe."""
+    row = _require_publication(conn, publication_id)
+    if not can_view(row, viewer):
+        raise GameError.not_found(f"publication {publication_id} not found")
+    return row
 
 
 def get_publication(conn, publication_id: str, *, viewer: str = "",
                     version: int | None = None, created: bool = False) -> dict:
     ensure_schema(conn)
-    row = _require_publication(conn, publication_id)
+    row = require_visible(conn, publication_id, viewer)
     chosen = int(row["latest_version"] if version is None else version)
     if chosen < 1:
         raise GameError.bad_request("invalid_version", "version must be >= 1")
@@ -271,13 +382,51 @@ def get_publication(conn, publication_id: str, *, viewer: str = "",
         "created": bool(created),
         "snapshot": snapshot,
         "versions": versions,
+        **_controls(row),
+        "long_description": row["long_description"] or "",
+        **_engagement(conn, row, viewer or ""),
+        "has_mods": bool((snapshot.get("world_config") or {}).get("mods"))
+        if isinstance(snapshot.get("world_config"), dict) else False,
     }
+
+
+def update_publication(conn, publication_id: str, *, actor: str, changes: dict) -> dict:
+    """PATCH do autor: estado, visibilidade, remix, classificação, texto longo
+    e destaque no perfil. As versões continuam imutáveis."""
+    ensure_schema(conn)
+    row = _require_publication(conn, publication_id)
+    if not access.can_manage(actor, row["owner"] or ""):
+        if not can_view(row, actor):
+            raise GameError.not_found(f"publication {publication_id} not found")
+        raise GameError(403, "forbidden", "only the owner or admin can edit this publication")
+    _apply_controls(conn, publication_id, changes)
+    return get_publication(conn, publication_id, viewer=actor)
+
+
+def bookmark_publication(conn, publication_id: str, *, actor: str, saved: bool) -> dict:
+    ensure_schema(conn)
+    _require_actor(actor)
+    require_visible(conn, publication_id, actor)
+    if saved:
+        conn.execute(
+            "INSERT OR IGNORE INTO publication_bookmarks(publication_id, username, created_at) "
+            "VALUES(?,?,?)",
+            (publication_id, actor, db.utcnow()),
+        )
+    else:
+        conn.execute(
+            "DELETE FROM publication_bookmarks WHERE publication_id=? AND username=?",
+            (publication_id, actor),
+        )
+    return {"publication_id": publication_id, "bookmarked": bool(saved)}
 
 
 def delete_publication(conn, publication_id: str, *, actor: str) -> None:
     ensure_schema(conn)
     row = _require_publication(conn, publication_id)
     if not access.can_manage(actor, row["owner"] or ""):
+        if not can_view(row, actor):
+            raise GameError.not_found(f"publication {publication_id} not found")
         raise GameError(403, "forbidden", "only the owner or admin can delete this publication")
     conn.execute(
         "UPDATE scenarios SET parent_publication_id=NULL, parent_version=NULL "
@@ -290,6 +439,8 @@ def delete_publication(conn, publication_id: str, *, actor: str) -> None:
         (publication_id,),
     )
     conn.execute("DELETE FROM publication_likes WHERE publication_id=?", (publication_id,))
+    conn.execute("DELETE FROM publication_bookmarks WHERE publication_id=?", (publication_id,))
+    conn.execute("DELETE FROM publication_feedback WHERE publication_id=?", (publication_id,))
     conn.execute("DELETE FROM publication_version_delete_guard WHERE id=1")
     try:
         conn.execute(
@@ -304,8 +455,8 @@ def delete_publication(conn, publication_id: str, *, actor: str) -> None:
 
 def like_publication(conn, publication_id: str, *, actor: str) -> dict:
     ensure_schema(conn)
-    _require_publication(conn, publication_id)
     _require_actor(actor)
+    require_visible(conn, publication_id, actor)
     conn.execute(
         "INSERT OR IGNORE INTO publication_likes(publication_id, username, created_at) "
         "VALUES(?,?,?)",
@@ -316,8 +467,8 @@ def like_publication(conn, publication_id: str, *, actor: str) -> dict:
 
 def unlike_publication(conn, publication_id: str, *, actor: str) -> dict:
     ensure_schema(conn)
-    _require_publication(conn, publication_id)
     _require_actor(actor)
+    require_visible(conn, publication_id, actor)
     conn.execute(
         "DELETE FROM publication_likes WHERE publication_id=? AND username=?",
         (publication_id, actor),
@@ -331,6 +482,8 @@ def remix(conn, publication_id: str, *, actor: str,
     ensure_schema(conn)
     _require_actor(actor)
     detail = get_publication(conn, publication_id, viewer=actor, version=version)
+    if not detail["remixable"] and not access.can_manage(actor, detail["owner"]):
+        raise GameError(403, "remix_disabled", "o autor não liberou remix desta publicação")
     snapshot = detail["snapshot"]
     chosen = int(detail["selected_version"])
     if title is None:
@@ -369,6 +522,12 @@ def remix(conn, publication_id: str, *, actor: str,
     if isinstance(snapshot.get("world_config"), dict) and snapshot["world_config"]:
         db.set_scenario_world(conn, scenario["id"], snapshot["world_config"])
     scenario = db.get_scenario(conn, scenario["id"]) or scenario
+    if detail["owner"] and detail["owner"] != actor:
+        from app import community
+        community.notify(conn, detail["owner"], "remix", {
+            "publication_id": publication_id, "title": detail["title"],
+            "by": actor, "version": chosen,
+        })
     log.info(
         "publications: %s remixed %s v%s into scenario %s",
         actor, publication_id, chosen, scenario["id"],
@@ -613,7 +772,129 @@ def _summary(row) -> dict:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "has_world": bool(row["has_world"]) if "has_world" in row.keys() else False,
+        "has_mods": bool(row["has_mods"]),
+        **_controls(row),
+        "bookmarked": bool(row["bookmarked"]),
+        "following": bool(row["following"]),
+        "play_count": int(row["play_count"] or 0),
+        "remix_count": int(row["remix_count"] or 0),
+        "rating_avg": round(float(row["rating_avg"]), 2) if row["rating_avg"] is not None else None,
+        "rating_count": int(row["rating_count"] or 0),
     }
+
+
+# Nota de cada jogador = a mais recente dele nesta publicação.
+_RATING_SQL = (
+    "SELECT {agg} FROM publication_feedback f WHERE f.publication_id=p.id "
+    "AND f.rowid=(SELECT MAX(g.rowid) FROM publication_feedback g "
+    "WHERE g.publication_id=f.publication_id AND g.username=f.username)"
+)
+
+
+def _controls(row) -> dict:
+    return {
+        "status": row["status"] or "published",
+        "visibility": row["visibility"] or "public",
+        "remixable": bool(row["remixable"]),
+        "content_rating": row["content_rating"] or "livre",
+        "pinned": bool(row["pinned"]),
+    }
+
+
+def _engagement(conn, row, viewer: str) -> dict:
+    """Contadores e o que `viewer` já fez com a publicação (detalhe)."""
+    pid = row["id"]
+
+    def one(sql: str, *args):
+        return conn.execute(sql, args).fetchone()[0]
+
+    rating = conn.execute(
+        f"SELECT ({_RATING_SQL.format(agg='AVG(f.rating)')}) AS avg, "
+        f"({_RATING_SQL.format(agg='COUNT(*)')}) AS n FROM publications p WHERE p.id=?",
+        (pid,),
+    ).fetchone()
+    return {
+        "bookmarked": bool(one("SELECT COUNT(*) FROM publication_bookmarks "
+                               "WHERE publication_id=? AND username=?", pid, viewer)),
+        "following": bool(one("SELECT COUNT(*) FROM follows WHERE follower=? AND author=?",
+                              viewer, row["owner"] or "")),
+        "play_count": int(one("SELECT COUNT(*) FROM adventures WHERE publication_id=?", pid)),
+        "remix_count": int(one("SELECT COUNT(*) FROM scenarios WHERE parent_publication_id=?", pid)),
+        "rating_avg": round(float(rating["avg"]), 2) if rating["avg"] is not None else None,
+        "rating_count": int(rating["n"] or 0),
+        "played": bool(viewer and one("SELECT COUNT(*) FROM adventures "
+                                      "WHERE publication_id=? AND owner=?", pid, viewer)),
+        "can_edit": access.can_manage(viewer, row["owner"] or ""),
+    }
+
+
+def _apply_overrides(snapshot: dict, overrides: dict | None) -> dict:
+    """Título, descrição e tags que o autor escolheu para a vitrine entram no
+    snapshot (e no hash). Sem override o snapshot sai igual ao da origem."""
+    if not overrides:
+        return snapshot
+    out = dict(snapshot)
+    if overrides.get("title") is not None and str(overrides["title"]).strip():
+        out["title"] = " ".join(str(overrides["title"]).split())
+    if overrides.get("description") is not None:
+        out["description"] = str(overrides["description"])
+    if overrides.get("tags") is not None:
+        out["tags"] = _tags(overrides["tags"])
+    return out
+
+
+def _apply_controls(conn, publication_id: str, changes: dict | None) -> None:
+    """Valida e grava só os campos enviados. Não mexe em updated_at: essa data
+    é a da última versão e ordena as novidades."""
+    sets: list[str] = []
+    args: list = []
+    for key, value in (changes or {}).items():
+        if value is None:
+            continue
+        if key == "status":
+            if value not in STATUSES:
+                raise GameError.bad_request("invalid_status", "status must be published or unpublished")
+        elif key == "visibility":
+            if value not in VISIBILITIES:
+                raise GameError.bad_request(
+                    "invalid_visibility", "visibility must be public, unlisted or private")
+        elif key == "content_rating":
+            if value not in RATINGS:
+                raise GameError.bad_request("invalid_rating", "rating must be livre, 12, 16 or 18")
+        elif key in ("remixable", "pinned"):
+            value = int(bool(value))
+        elif key == "long_description":
+            value = str(value).strip()
+            if len(value) > _LONG_DESCRIPTION_MAX:
+                raise GameError.bad_request(
+                    "invalid_long_description",
+                    f"long_description must have at most {_LONG_DESCRIPTION_MAX} characters")
+        else:
+            continue
+        sets.append(f"{key}=?")
+        args.append(value)
+    if sets:
+        conn.execute(f"UPDATE publications SET {', '.join(sets)} WHERE id=?",
+                     (*args, publication_id))
+
+
+def _announce_version(conn, publication_id: str, version: int) -> None:
+    """Versão nova: avisa quem salvou ou joga o mundo. Guardado não avisa."""
+    row = _require_publication(conn, publication_id)
+    if row["status"] != "published" or row["visibility"] == "private":
+        return
+    from app import community
+    names = {r["username"] for r in conn.execute(
+        "SELECT username FROM publication_bookmarks WHERE publication_id=?", (publication_id,))}
+    names |= {r["owner"] for r in conn.execute(
+        "SELECT DISTINCT owner FROM adventures WHERE publication_id=? AND owner!=''",
+        (publication_id,))}
+    names.discard(row["owner"])
+    for name in sorted(names):
+        community.notify(conn, name, "new_version", {
+            "publication_id": publication_id, "title": row["title"] or "",
+            "version": int(version), "by": row["owner"] or "",
+        })
 
 
 def _require_publication(conn, publication_id: str):
