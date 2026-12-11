@@ -102,36 +102,25 @@ def test_track_file_shared_by_another_row_stays_until_the_last_row_goes(client, 
     assert not path.exists()
 
 
-def test_track_cited_by_a_publication_is_kept_until_the_publication_goes(client, tmp_path):
+def test_published_copy_survives_when_the_author_deletes_the_track(client, tmp_path):
     use_tmp_storage(tmp_path)
     scenario = _scenario(client)
     track, path = _track(client, scenario["id"])
     other, other_path = _track(client, scenario["id"], "Vento")
     world = {"rules": "d20", "music": {"default": track["id"]}}
     assert client.put(f"/api/scenarios/{scenario['id']}/world", json={"config": world}).status_code == 200
+    content = path.read_bytes()
     with db.session() as conn:
-        published = publications.publish(conn, actor="tester", kind="scenario", source_id=scenario["id"])
-    # O autor tira a faixa do mundo: a publicação ainda a cita pelo id.
+        publications.publish(conn, actor="tester", kind="scenario", source_id=scenario["id"])
+    # A publicação guarda a própria cópia da faixa (app/publication_tracks.py) e
+    # cita pelo nome: tirar a faixa do mundo leva a linha e o arquivo do autor.
     assert client.delete(f"/api/soundtrack/tracks/{track['id']}").status_code == 204
-    assert path.is_file()
-    row = _track_row(track["id"])
-    assert row is not None and row["scenario_id"] is None and row["adventure_id"] is None
+    assert _track_row(track["id"]) is None and not path.exists()
     listed = client.get(f"/api/scenarios/{scenario['id']}/soundtrack").json()["tracks"]
     assert [item["id"] for item in listed] == [other["id"]]
-    # Sem a publicação (e com o mundo já sem a citação), a próxima remoção recolhe a faixa solta.
-    assert client.put(f"/api/scenarios/{scenario['id']}/world",
-                      json={"config": {"rules": "d20"}}).status_code == 200
-    with db.session() as conn:
-        conn.execute("DROP TRIGGER IF EXISTS publication_versions_no_delete")
-        for trigger in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='publication_versions'"):
-            conn.execute(f"DROP TRIGGER {trigger['name']}")
-        conn.execute("DELETE FROM publication_versions WHERE publication_id=?", (published["id"],))
-        conn.execute("DELETE FROM publications WHERE id=?", (published["id"],))
-        conn.execute("DELETE FROM scenario_revisions")
-    assert client.delete(f"/api/soundtrack/tracks/{other['id']}").status_code == 204
-    assert not other_path.exists()
-    assert not path.exists() and _track_row(track["id"]) is None
+    assert other_path.is_file()
+    published = [item for item in path.parent.parent.joinpath("published").iterdir() if item.is_file()]
+    assert any(item.read_bytes() == content for item in published)
 
 
 def test_track_cited_by_another_scenario_or_a_package_snapshot_is_kept(client, tmp_path):
