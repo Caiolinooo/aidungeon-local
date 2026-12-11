@@ -72,18 +72,18 @@ function DiceWidget({ widget, disabled, onSend, onInsert, adventureId }) {
             <>
               <span className="text-xs text-muted">d{result.sides}</span>
               <button
-                onClick={() => onSend('do', `rolls a d${result.sides} and gets ${result.value}`)}
+                onClick={() => onSend('do', `rola um d${result.sides} e tira ${result.value}`)}
                 disabled={disabled}
                 className="min-h-11 rounded-lg bg-accent-pri px-3 py-2 text-xs font-semibold text-canvas hover:bg-accent-hov disabled:opacity-40"
               >
                 Enviar rolagem
               </button>
               <button
-                onClick={() => onInsert(`rolls a d${result.sides}: ${result.value} — `)}
+                onClick={() => onInsert(`rola um d${result.sides}: ${result.value} — `)}
                 disabled={disabled}
                 className="min-h-11 rounded-lg border border-subtle px-3 py-2 text-xs text-secondary hover:bg-surface disabled:opacity-40"
               >
-                + Input
+                + No campo
               </button>
             </>
           )}

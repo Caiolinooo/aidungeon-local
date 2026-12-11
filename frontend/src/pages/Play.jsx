@@ -1154,10 +1154,10 @@ export default function Play() {
       setUiState(r.state ?? {})
       if ((r.profile?.widgets ?? []).length > 0) {
         setPanelOpen(true)
-        toast('Game controls redesigned.', 'ok')
+        toast('Controles do jogo redesenhados.', 'ok')
       } else {
         setPanelOpen(false)
-        toast('AI kept it text-only — no extra controls needed.', 'ok')
+        toast('A IA manteve só o texto — não precisou de mais controles.', 'ok')
       }
     } catch (e) {
       toast(e.message)
@@ -1767,7 +1767,7 @@ export default function Play() {
   const retrySee = useCallback((job) => {
     const payload = job.payload || {}
     if (payload.action_seq == null) {
-      throw new Error('Este job não tem os dados necessários para uma nova tentativa.')
+      throw new Error('Esta tarefa não tem os dados necessários para uma nova tentativa.')
     }
     return requestSee({
       action_seq: payload.action_seq,
@@ -2670,7 +2670,7 @@ export default function Play() {
             ref={mapDialogRef}
             role="dialog"
             aria-modal="true"
-            aria-label="Mapa, locais e journal do mundo"
+            aria-label="Mapa, locais e diário do mundo"
             tabIndex={-1}
             className="h-full min-h-0 w-full md:w-[min(72rem,calc(100%-0.5rem))] min-w-0 max-w-full overflow-x-hidden border-l border-subtle bg-canvas shadow-2xl outline-none"
           >

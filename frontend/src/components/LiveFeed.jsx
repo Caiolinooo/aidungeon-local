@@ -47,7 +47,7 @@ function categoryOf(type) {
 
 function liveJobTypeLabel(type) {
   if (type === 'character_turnaround') return 'Referências 360°'
-  return jobTypeLabel(type) || type || 'Job'
+  return jobTypeLabel(type) || type || 'Tarefa'
 }
 
 function eventText(event) {
@@ -298,7 +298,7 @@ export default function LiveFeed({ adventureId, open: openProp, onOpenChange, an
           onClick={toggle}
           aria-label="Atividade do mundo"
           aria-expanded={open}
-          title="Livefeed de vida, narrativa e mídia"
+          title="Atividade ao vivo: vida, narrativa e mídia"
           className="relative flex h-9 w-9 items-center justify-center rounded-full border border-subtle bg-surface text-secondary transition hover:bg-elevated hover:text-primary sm:h-10 sm:w-10"
         >
           <Activity className="h-4 w-4 text-accent-pri" />
@@ -345,7 +345,7 @@ export default function LiveFeed({ adventureId, open: openProp, onOpenChange, an
               <option value="all">Todas gravidades</option><option value="info">Info</option><option value="warn">Aviso</option><option value="critical">Crítico</option>
             </select>
             <button type="button" onClick={() => setPaused((value) => !value)} aria-pressed={paused} className="ml-auto inline-flex min-h-8 items-center gap-1 rounded-md bg-elevated px-2 text-xs text-secondary">
-              {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}{paused ? `Retomar${heldEvents.length ? ` (${heldEvents.length})` : ''}` : 'Pausar feed'}
+              {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}{paused ? `Retomar${heldEvents.length ? ` (${heldEvents.length})` : ''}` : 'Pausar atividade'}
             </button>
           </div>
           <div

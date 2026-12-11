@@ -177,7 +177,7 @@ export default function FeedItem({
       )}
 
       {edited_at && (
-        <div className="mt-1 text-[10px] uppercase tracking-wide text-muted">edited</div>
+        <div className="mt-1 text-[10px] uppercase tracking-wide text-muted">editado</div>
       )}
     </div>
   )
@@ -490,12 +490,12 @@ function NarrateButton({ text, actionId, adventureId = '', onActiveChange = null
       {state === 'loading' ? (
         <>
           <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-pri" />
-          <span className="text-[10px] font-medium">TTS…</span>
+          <span className="text-[10px] font-medium">Voz…</span>
         </>
       ) : state === 'playing' ? (
         <>
           <Square className="w-3 h-3 fill-current text-warn-400" />
-          <span className="text-[10px] font-medium">Speaking</span>
+          <span className="text-[10px] font-medium">Falando</span>
         </>
       ) : (
         <Volume2 className="w-3.5 h-3.5" />
@@ -708,7 +708,7 @@ function SeeImageCard({ action, adventureId = '' }) {
               download={stillName}
               className="rounded-md border border-subtle bg-elevated px-2 py-1 text-[10px] font-medium text-secondary hover:text-primary transition"
             >
-              {sourceVideo ? 'Baixar MP4' : 'Save PNG'}
+              {sourceVideo ? 'Baixar MP4' : 'Salvar PNG'}
             </a>
           )}
         </div>

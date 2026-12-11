@@ -597,7 +597,7 @@ function JournalList({ entries }) {
         <li key={entry.id} className="rounded-lg border border-subtle bg-elevated/40 p-2">
           <div className="flex items-center justify-between gap-2">
             <strong className="text-xs text-primary">{entry.title}</strong>
-            <span className="text-[10px] uppercase tracking-wide text-muted">{entry.kind}</span>
+            <span className="text-[10px] uppercase tracking-wide text-muted">{({ travel: 'viagem', discovery: 'descoberta' })[entry.kind] || entry.kind}</span>
           </div>
           <p className="mt-1 text-xs text-secondary">{entry.text}</p>
           {entry.related?.length > 0 && (

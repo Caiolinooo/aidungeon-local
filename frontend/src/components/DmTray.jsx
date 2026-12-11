@@ -37,7 +37,7 @@ export default function DmTray({ enabled, isDm, intents, busy, onApprove, onReje
           >
             <div className="min-w-0">
               <div className="text-[10px] font-bold uppercase text-accent-pri">
-                {intent.username} · {intent.type}
+                {intent.username} · {({ do: 'ação', say: 'fala', story: 'história' })[intent.type] || intent.type}
               </div>
               <p className="break-words text-sm text-primary">{intent.text}</p>
             </div>

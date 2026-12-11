@@ -51,7 +51,7 @@ export default function PublicationModal({ adventure, onClose }) {
   return (
     <Modal title="Publicar aventura" onClose={onClose} wide minimizable={false}>
       <form onSubmit={submit} className="flex flex-col gap-3">
-        <p className="text-sm text-zinc-400">Publica um snapshot sem ações, memórias, jogadores ou retratos. Cada versão é imutável; os controles você muda quando quiser.</p>
+        <p className="text-sm text-zinc-400">Publica uma cópia sem ações, memórias, jogadores ou retratos. Cada versão é imutável; os controles você muda quando quiser.</p>
         <input aria-label="Título da publicação" required value={form.title} className={inputCls}
           onChange={(event) => setForm({ ...form, title: event.target.value })} />
         <textarea aria-label="Descrição da publicação" value={form.description} rows={3} className={inputCls}

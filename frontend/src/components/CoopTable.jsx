@@ -582,7 +582,7 @@ function GmTools({ coop, round, busy }) {
         {(round.intents || []).map((it) => (
           <div key={it.username} className="flex items-start justify-between gap-2">
             <p className="min-w-0 break-words text-sm text-primary">
-              <span className="text-[10px] font-bold uppercase text-accent-pri">{it.username} · {it.type}</span>{' '}
+              <span className="text-[10px] font-bold uppercase text-accent-pri">{it.username} · {({ do: 'ação', say: 'fala', story: 'história' })[it.type] || it.type}</span>{' '}
               {it.text}
             </p>
             <button type="button" className={btn} disabled={!open || busy} onClick={() => giveBack(it)}>Devolver</button>

@@ -311,7 +311,7 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, 
       if (!applied.committed) {
         live?.stop()
         setStreamText('')
-        setSubmitError('O stream terminou sem gravar a resposta.')
+        setSubmitError('A transmissão terminou sem gravar a resposta.')
         return
       }
       const last = applied.model.beats[applied.model.beats.length - 1]
@@ -459,7 +459,7 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, 
                 <p className="vn-note">
                   {embedded
                     ? 'Você está revendo um trecho. End leva à cena atual, onde se age; o meio do replay não envia ação.'
-                    : 'Para continuar a história, volte ao último beat e escreva a resposta. O meio do replay não envia ação.'}
+                    : 'Para continuar a história, volte ao último trecho e escreva a resposta. O meio do replay não envia ação.'}
                 </p>
               )}
               {showReply && actHere}
@@ -504,7 +504,7 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, 
               <p className="vn-hint">
                 {embedded
                   ? 'Espaço ou Enter avançam; setas, Home e End navegam. Na cena atual, Enter no campo envia. Esc volta ao jogo.'
-                  : 'Espaço ou Enter avançam; setas, Home e End navegam. No último beat, Enter ou Ctrl+Enter no campo envia. Shift+Enter quebra a linha.'}
+                  : 'Espaço ou Enter avançam; setas, Home e End navegam. No último trecho, Enter ou Ctrl+Enter no campo envia. Shift+Enter quebra a linha.'}
               </p>
             </div>
           </div>
@@ -793,7 +793,7 @@ function EndPanel({ onRestart, onLast }) {
   return (
     <div>
       <p className="vn-speaker">Fim do registro</p>
-      <p className="vn-text">Não há ações depois desta. Volte ao último beat para escrever a próxima resposta.</p>
+      <p className="vn-text">Não há ações depois desta. Volte ao último trecho para escrever a próxima resposta.</p>
       <div className="vn-nav">
         {onLast && (
           <button type="button" className="vn-btn vn-btn-primary" onClick={onLast}>

@@ -109,7 +109,7 @@ export default function GenerationPreferences({
             <div className="mb-3 flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-primary">Desta aventura</h2>
-                <p className="text-[11px] text-muted">Não altera os defaults globais.</p>
+                <p className="text-[11px] text-muted">Não altera os padrões globais.</p>
               </div>
               <button type="button" onClick={() => setOpen(false)} aria-label="Fechar preferências" className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-secondary hover:bg-elevated">
                 <X className="h-4 w-4" />

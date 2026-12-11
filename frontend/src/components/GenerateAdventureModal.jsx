@@ -538,7 +538,7 @@ export default function GenerateAdventureModal({ onClose }) {
       {!draft ? (
         <div className="flex flex-col gap-4">
           <p className="text-sm text-secondary">
-            Descreva a aventura em qualquer língua. O rascunho (título, abertura e cards)
+            Descreva a aventura em qualquer língua. O rascunho (título, abertura e fichas)
             sai nessa língua para você revisar antes de criar. O ruleset e o personagem
             abaixo entram na história e viram a ficha de quem joga.
           </p>
@@ -700,7 +700,7 @@ export default function GenerateAdventureModal({ onClose }) {
                 </select>
               </label>
               <label className="block">
-                {paramLabel('Cards da história')}
+                {paramLabel('Fichas da história')}
                 <select value={cardCount} onChange={(e) => setCardCount(e.target.value)} className={inputCls}>
                   {[3, 4, 5, 6, 7, 8].map((n) => (
                     <option key={n} value={String(n)}>{n}</option>
@@ -839,7 +839,7 @@ export default function GenerateAdventureModal({ onClose }) {
           </label>
 
           <label className="block">
-            {fieldHeader('authors_note', "Author's Note", 'Nota de tom injetada perto do fim do contexto.')}
+            {fieldHeader('authors_note', "Nota do autor", 'Nota de tom injetada perto do fim do contexto.')}
             <textarea
               value={draft.authors_note ?? ''}
               onChange={(e) => setDraft({ ...draft, authors_note: e.target.value })}
@@ -874,7 +874,7 @@ export default function GenerateAdventureModal({ onClose }) {
               value={draft.tags ?? []}
               onChange={(tags) => setDraft({ ...draft, tags })}
               disabled={busy}
-              placeholder="ex.: fantasy"
+              placeholder="ex.: fantasia"
             />
           </div>
 

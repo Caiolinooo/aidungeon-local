@@ -13,7 +13,7 @@ export default function PublicationPlayModal({ publication, onClose }) {
       title={publication.title || snapshot.title || 'Mundo publicado'}
       description={publication.description || snapshot.description || ''}
       cover={publication.cover_image}
-      note={`Versão ${publication.selected_version}. A aventura começa do snapshot publicado, sem ações ou jogadores do original.`}
+      note={`Versão ${publication.selected_version}. A aventura começa da cópia publicada, sem ações ou jogadores do original.`}
       onClose={onClose}
     />
   )
