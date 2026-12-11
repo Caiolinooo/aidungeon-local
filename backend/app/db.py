@@ -805,6 +805,8 @@ def update_adventure(conn: sqlite3.Connection, adventure_id: str, **fields: Any)
 
 def delete_adventure(conn: sqlite3.Connection, adventure_id: str) -> bool:
     """Remove a aventura e todos os dependentes (schema não tem ON DELETE CASCADE)."""
+    from app import community
+    community.freeze_play(conn, adventure_id)  # a partida do catálogo guarda os números
     for table in ("pending_intents", "jobs", "images", "memories", "npc_memories",
                   "story_cards", "actions", "adventure_shares", "turn_canon"):
         conn.execute(f"DELETE FROM {table} WHERE adventure_id=?", (adventure_id,))

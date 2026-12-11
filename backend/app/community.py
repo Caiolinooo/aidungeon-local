@@ -111,10 +111,11 @@ def _played(conn, publication_id: str, user: str) -> list[dict]:
 def add_feedback(conn, publication_id: str, *, actor: str, rating: int, comment: str = "",
                  version: int | None = None, adventure_id: str | None = None,
                  turn_seq: int | None = None) -> dict:
-    """Só avalia quem jogou: precisa de uma aventura sua criada da publicação."""
+    """Só avalia quem jogou: uma aventura sua criada da publicação, ou uma
+    partida registrada (o save pode já ter sido apagado)."""
     pub = publications.require_visible(conn, publication_id, actor)
     played = _played(conn, publication_id, actor)
-    if not played:
+    if not played and not has_played(conn, publication_id, actor):
         raise GameError(403, "not_played", "jogue este mundo antes de avaliar")
     comment = str(comment or "").strip()
     if len(comment) > _COMMENT_MAX:
@@ -158,7 +159,7 @@ def list_feedback(conn, publication_id: str, *, viewer: str) -> dict:
     return {
         "items": [_feedback_dict(row, viewer, manager) for row in rows],
         "summary": rating_summary(conn, publication_id),
-        "can_rate": bool(played),
+        "can_rate": bool(played) or has_played(conn, publication_id, viewer),
         "can_reply": manager,
         "my_adventures": played,
     }
@@ -233,20 +234,86 @@ def delete_feedback(conn, publication_id: str, feedback_id: str, *, actor: str) 
     log.info("community: %s removed feedback %s of %s", actor, feedback_id, publication_id)
 
 
+# ---------------------------------------------------------------- partidas
+# Uma linha de `publication_plays` por partida, gravada quando ela começa
+# (migration 061). O catálogo conta dali, então apagar o save, mandá-lo para a
+# lixeira ou esvaziá-la não derruba o número. Enquanto a aventura existe, os
+# turnos e o final vêm dela; quando sai de vez, ficam os últimos valores.
+_PLAYTEST = "playtest"
+_TURNS_SQL = "(SELECT COUNT(*) FROM actions x WHERE x.adventure_id=a.id AND x.type!='start')"
+
+
+def record_play(conn, adventure: dict | None) -> bool:
+    """Registra o começo de uma partida. Partida de teste nunca conta; cópia
+    e restauração de um save não são uma partida nova (quem chama é só a
+    criação a partir do catálogo)."""
+    adventure = adventure or {}
+    publication_id = adventure.get("publication_id") or ""
+    if not publication_id or (adventure.get("source") or "") == _PLAYTEST:
+        return False
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO publication_plays(publication_id, adventure_id, username, "
+        "version, started_at) VALUES(?,?,?,?,?)",
+        (publication_id, adventure["id"], adventure.get("owner") or "",
+         adventure.get("publication_version"), db.utcnow()),
+    )
+    return cur.rowcount > 0
+
+
+def freeze_play(conn, adventure_id: str) -> None:
+    """Antes de a aventura sair de vez (`db.delete_adventure`): guarda na
+    partida os turnos, a versão e se ela chegou a um final."""
+    from app.sim import ending
+
+    row = conn.execute(
+        f"SELECT a.publication_version AS version, a.sim_state, {_TURNS_SQL} AS turns "
+        "FROM adventures a JOIN publication_plays p ON p.adventure_id=a.id WHERE a.id=?",
+        (adventure_id,),
+    ).fetchone()
+    if row is None:
+        return
+    conn.execute(
+        "UPDATE publication_plays SET version=?, turns=?, completed=? WHERE adventure_id=?",
+        (row["version"], int(row["turns"] or 0),
+         int(ending.ended(db._loads(row["sim_state"], {})) is not None), adventure_id),
+    )
+
+
+def has_played(conn, publication_id: str, user: str) -> bool:
+    return bool(user) and conn.execute(
+        "SELECT 1 FROM publication_plays WHERE publication_id=? AND username=? LIMIT 1",
+        (publication_id, user)).fetchone() is not None
+
+
+def _play_rows(conn, publication_id: str) -> list[dict]:
+    """Cada partida com os números de agora (aventura viva) ou os guardados."""
+    from app.sim import ending
+
+    out = []
+    for row in conn.execute(
+            "SELECT p.username, p.version AS kept_version, p.turns AS kept_turns, "
+            "p.completed AS kept_completed, a.id AS live, a.publication_version AS version, "
+            f"a.sim_state, {_TURNS_SQL} AS turns "
+            "FROM publication_plays p LEFT JOIN adventures a ON a.id=p.adventure_id "
+            "WHERE p.publication_id=? ORDER BY p.id", (publication_id,)):
+        if row["live"]:
+            out.append({"owner": row["username"], "version": row["version"],
+                        "turns": int(row["turns"] or 0),
+                        "ended": ending.ended(db._loads(row["sim_state"], {})) is not None})
+        else:
+            out.append({"owner": row["username"], "version": row["kept_version"],
+                        "turns": int(row["kept_turns"] or 0),
+                        "ended": bool(row["kept_completed"])})
+    return out
+
+
 # ----------------------------------------------------------------- números
 def analytics(conn, publication_id: str, *, actor: str) -> dict:
     """Números do autor: partidas, turnos, finais e nota por versão."""
-    from app.sim import ending
-
     pub = publications.require_visible(conn, publication_id, actor)
     if not access.can_manage(actor, pub["owner"] or ""):
         raise GameError(403, "forbidden", "só o autor vê os números da publicação")
-    rows = conn.execute(
-        "SELECT a.id, a.owner, a.publication_version AS version, a.sim_state, "
-        "(SELECT COUNT(*) FROM actions x WHERE x.adventure_id=a.id AND x.type!='start') AS turns "
-        "FROM adventures a WHERE a.publication_id=?",
-        (publication_id,),
-    ).fetchall()
+    rows = _play_rows(conn, publication_id)
     ratings = {item["version"]: item for item in rating_summary(conn, publication_id)["versions"]}
     by_version: dict[int, dict] = {}
     players: set[str] = set()
@@ -255,7 +322,7 @@ def analytics(conn, publication_id: str, *, actor: str) -> dict:
     for row in rows:
         version = int(row["version"] or 0)
         bucket = by_version.setdefault(version, {"plays": 0, "turns": 0, "completed": 0})
-        ended = ending.ended(db._loads(row["sim_state"], {})) is not None
+        ended = row["ended"]
         bucket["plays"] += 1
         bucket["turns"] += int(row["turns"] or 0)
         bucket["completed"] += int(ended)

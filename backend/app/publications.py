@@ -230,7 +230,7 @@ def list_publications(conn, *, q: str | None = None, tag: str | None = None,
         "EXISTS(SELECT 1 FROM publication_bookmarks b "
         "       WHERE b.publication_id=p.id AND b.username=?) AS bookmarked, "
         "EXISTS(SELECT 1 FROM follows f WHERE f.follower=? AND f.author=p.owner) AS following, "
-        "(SELECT COUNT(*) FROM adventures a WHERE a.publication_id=p.id) AS play_count, "
+        "(SELECT COUNT(*) FROM publication_plays a WHERE a.publication_id=p.id) AS play_count, "
         "(SELECT COUNT(*) FROM scenarios s WHERE s.parent_publication_id=p.id) AS remix_count, "
         f"({_RATING_SQL.format(agg='AVG(f.rating)')}) AS rating_avg, "
         f"({_RATING_SQL.format(agg='COUNT(*)')}) AS rating_count, "
@@ -822,12 +822,14 @@ def _engagement(conn, row, viewer: str) -> dict:
                                "WHERE publication_id=? AND username=?", pid, viewer)),
         "following": bool(one("SELECT COUNT(*) FROM follows WHERE follower=? AND author=?",
                               viewer, row["owner"] or "")),
-        "play_count": int(one("SELECT COUNT(*) FROM adventures WHERE publication_id=?", pid)),
+        "play_count": int(one("SELECT COUNT(*) FROM publication_plays WHERE publication_id=?", pid)),
         "remix_count": int(one("SELECT COUNT(*) FROM scenarios WHERE parent_publication_id=?", pid)),
         "rating_avg": round(float(rating["avg"]), 2) if rating["avg"] is not None else None,
         "rating_count": int(rating["n"] or 0),
-        "played": bool(viewer and one("SELECT COUNT(*) FROM adventures "
-                                      "WHERE publication_id=? AND owner=?", pid, viewer)),
+        "played": bool(viewer and one("SELECT (SELECT COUNT(*) FROM adventures "
+                                      "WHERE publication_id=?1 AND owner=?2) + (SELECT COUNT(*) "
+                                      "FROM publication_plays WHERE publication_id=?1 "
+                                      "AND username=?2)", pid, viewer)),
         "can_edit": access.can_manage(viewer, row["owner"] or ""),
     }
 

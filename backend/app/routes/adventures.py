@@ -353,6 +353,8 @@ def create_adventure(body: AdventureCreate,
             db.insert_action(conn, adv["id"], 0, "start", start_text)
             if publication:
                 _copy_publication_assets(conn, adv["id"], sc)
+                from app import community
+                community.record_play(conn, adv)  # a contagem não depende do save
             else:
                 _copy_scenario_cards(conn, adv["id"], sc["story_cards"])
             _install_world(conn, adv["id"], sc.get("world_config"))
