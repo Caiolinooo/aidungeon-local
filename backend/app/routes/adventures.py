@@ -200,6 +200,9 @@ def _install_world(conn, adventure_id: str, config) -> None:
     except sim_quests.QuestError as exc:
         log.warning("adventures: mundo do cenário ignorado (%s): %s", adventure_id, exc.message)
         return
+    # Gatilho que cita um card pelo id do mundo passa a citar o card desta aventura.
+    from app.sim import world_ids
+    world_ids.bind(sim, db.list_cards(conn, adventure_id))
     db.set_sim_state(conn, adventure_id, sim)
     clean = world.validate(config)[0]
     _install_map(conn, adventure_id, clean.get("map"))
@@ -211,19 +214,21 @@ def _install_map(conn, adventure_id: str, plan: dict | None) -> None:
     """Rotas do mapa do mundo, ligando cards de local pelo título."""
     if not isinstance(plan, dict):
         return
+    from app.sim import world_ids
     from app.sim.state import fold
-    by_title = {
-        fold(card.get("title") or ""): card["id"]
-        for card in db.list_cards(conn, adventure_id) if (card.get("type") or "") == "location"
-    }
+    places = [card for card in db.list_cards(conn, adventure_id) if (card.get("type") or "") == "location"]
+    by_title = {fold(card.get("title") or ""): card["id"] for card in places}
+    # O id do card no mundo vale mais que o título: homônimos e renomes não confundem.
+    by_world = {world_ids.card_id(card): card["id"] for card in places if world_ids.card_id(card)}
     for link in plan.get("links") or []:
-        from_id, to_id = by_title.get(fold(link["from"])), by_title.get(fold(link["to"]))
+        from_id = by_world.get(link.get("from_id")) or by_title.get(fold(link["from"]))
+        to_id = by_world.get(link.get("to_id")) or by_title.get(fold(link["to"]))
         if from_id and to_id and from_id != to_id:
             world_map.ensure_link(
                 conn, adventure_id, from_id, to_id, travel_text=link.get("travel_text") or "",
                 bidirectional=not link.get("one_way"), discovered=not link.get("hidden"),
             )
-    start = by_title.get(fold(plan.get("start") or ""))
+    start = by_world.get(plan.get("start_id")) or by_title.get(fold(plan.get("start") or ""))
     if start:
         world_map.set_current_location(conn, adventure_id, start)
 
@@ -245,6 +250,9 @@ def _configure_start(conn, adventure_id: str, user: str, body: AdventureCreate) 
                 raise GameError.bad_request("premade_required", "Escolha um dos personagens do mundo.")
             else:
                 actor["background"] = body.character_background
+            # Itens do início escolhido e os que o mundo dá a todo personagem.
+            from app import start_setup
+            start_setup.apply_actor(sim, actor, pack)
             db.upsert_player_character(conn, adventure_id, user, title=name, entry=actor["background"],
                                        sheet=json.dumps({"stats": actor["abilities"]}))
     except quests.QuestError as exc:
@@ -301,6 +309,9 @@ def create_adventure(body: AdventureCreate,
             else:
                 _copy_scenario_cards(conn, adv["id"], sc["story_cards"])
             _install_world(conn, adv["id"], sc.get("world_config"))
+            # Local, missões, modo e itens que o início escolhido traz.
+            from app import start_setup
+            start_setup.apply_world(conn, adv["id"], sc, body.start_id)
         else:
             adv = db.insert_adventure(
                 conn, owner=info.user,

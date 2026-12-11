@@ -937,6 +937,12 @@ def enabled_replacements(conn: sqlite3.Connection, adventure_id: str) -> dict[st
         for term, options in block.items():
             if isinstance(term, str) and term and isinstance(options, list):
                 table.setdefault(term, [str(option) for option in options])
+    # Trocas que o próprio mundo traz (filtro de nomes importado); o mod ligado vence.
+    from app.sim import state as sim_state, world as sim_world
+    block = sim_world.section(sim_state.load(db.get_adventure(conn, adventure_id) or {}), "replacements")
+    for term, options in block.items() if isinstance(block, dict) else []:
+        if isinstance(term, str) and term and isinstance(options, list):
+            table.setdefault(term, [str(option) for option in options])
     if not table:
         return table
     # Nome que já é de um card da aventura fica: trocá-lo renomearia alguém

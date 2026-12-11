@@ -10,14 +10,17 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app import access, auth, db, voyage_creator
+from app import access, auth, db, scenario_store, voyage_creator
 from app.deps import get_http_transport
 from app.errors import GameError
+from app.routes import scenario_drafts
 from app.schemas import ScenarioCreate, ScenarioUpdate
 
 log = logging.getLogger("app.scenarios")
 
 router = APIRouter()
+# Exportar, revisões e lixeira: antes das rotas /{scenario_id} para /trash não virar id.
+router.include_router(scenario_drafts.router)
 
 
 class WorldBody(BaseModel):
@@ -57,30 +60,56 @@ def _managed(conn, scenario_id: str, user: str) -> dict:
     return scenario
 
 
+def _world_view(conn, scenario: dict, response: Response) -> dict:
+    """O mundo como está gravado, com o ETag que o próximo PUT deve mandar."""
+    from app.sim import world, world_ids
+    config = scenario.get("world_config") or {}
+    tag = world_ids.etag(config)
+    response.headers["ETag"] = f'"{tag}"'
+    response.headers["Cache-Control"] = "no-store"
+    version = config.get("format_version") if type(config.get("format_version")) is int else 1
+    return {"config": config, "etag": tag, "format_version": version if config else world_ids.FORMAT_VERSION,
+            "current_format": world_ids.FORMAT_VERSION,
+            # O que muda quando este mundo for salvo de novo (formato antigo).
+            "migration": world.migrate(config)[1],
+            "source": scenario_store.source_info(conn, scenario["id"])}
+
+
 @router.get("/{scenario_id}/world")
-def get_world(scenario_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+def get_world(scenario_id: str, response: Response,
+              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
         scenario = _managed(conn, scenario_id, info.user)
-    return {"config": scenario.get("world_config") or {}}
+        return _world_view(conn, scenario, response)
 
 
 @router.put("/{scenario_id}/world")
-def put_world(scenario_id: str, body: WorldBody,
+def put_world(scenario_id: str, body: WorldBody, response: Response,
+              if_match: str | None = Header(None, alias="If-Match"),
               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     import json
-    from app.sim import world
+    from app.sim import world, world_ids
     if len(json.dumps(body.config, ensure_ascii=False)) > world.MAX_CHARS:
         raise GameError(422, "world_too_large", "o JSON do mundo passou do limite")
     _clean, errors, warnings = world.validate(body.config)
     if errors:
         raise GameError(422, "invalid_world", "; ".join(errors[:8]))
     with db.session() as conn:
-        _managed(conn, scenario_id, info.user)
-        # Guarda o que o autor escreveu (já validado): o conteúdo é instalado
-        # pelos mesmos normalizadores quando a aventura nasce.
-        scenario = db.set_scenario_world(conn, scenario_id, body.config)
+        conn.execute("BEGIN IMMEDIATE")
+        before = _managed(conn, scenario_id, info.user)
+        current = before.get("world_config") or {}
+        if if_match is not None and if_match.strip().removeprefix("W/").strip('"') not in ("*", world_ids.etag(current)):
+            raise GameError(412, "world_conflict",
+                            "Alguém salvou este mundo antes de você. Recarregue para ver a versão atual.")
+        # Guarda o que o autor escreveu (já validado), no formato atual, com id
+        # em cada linha e as referências acertadas: o conteúdo é instalado pelos
+        # mesmos normalizadores quando a aventura nasce.
+        config = world_ids.prepare_save(body.config, before["story_cards"], current, before["story_cards"])
+        scenario = db.set_scenario_world(conn, scenario_id, config)
+        scenario_store.record(conn, scenario_id, info.user)
+        view = _world_view(conn, scenario, response)
     log.info("scenarios: %s gravou o mundo do cenário %s", info.user, scenario_id)
-    return {"config": scenario.get("world_config") or {}, "warnings": warnings}
+    return {**view, "warnings": warnings}
 
 
 class Premise(BaseModel):
@@ -115,9 +144,11 @@ def generate_world(body: Premise, info: auth.AuthInfo = Depends(auth.require_aut
 def create_scenario(body: ScenarioCreate,
                     info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     log.info("scenarios: %s criou o cenário %r", info.user, body.title)
+    cards = [c.model_dump(exclude_none=True) for c in body.story_cards]
+    scenario_drafts.stamp_cards(cards)
     try:
         with db.session() as conn:
-            return _public(db.insert_scenario(
+            return _public(scenario_drafts.saved(conn, None, db.insert_scenario(
                 conn,
                 title=body.title,
                 description=body.description,
@@ -128,10 +159,10 @@ def create_scenario(body: ScenarioCreate,
                 story_starts=[s.model_dump() for s in body.story_starts],
                 image_style=body.image_style,
                 tags=body.tags,
-                story_cards=[c.model_dump(exclude_none=True) for c in body.story_cards],
+                story_cards=cards,
                 third_person=body.third_person,
                 owner=info.user,
-            ))
+            ), info.user))
     except ValueError as exc:
         raise GameError.bad_request("invalid_story_start", str(exc)) from exc
 
@@ -161,6 +192,7 @@ def patch_scenario(scenario_id: str, body: ScenarioUpdate,
             c.model_dump(exclude_none=True) if hasattr(c, "model_dump") else c
             for c in body.story_cards
         ]
+        scenario_drafts.stamp_cards(fields["story_cards"])
     if "story_starts" in fields and body.story_starts is not None:
         fields["story_starts"] = [s.model_dump() for s in body.story_starts]
     try:
@@ -170,7 +202,8 @@ def patch_scenario(scenario_id: str, body: ScenarioUpdate,
                 raise GameError.not_found(f"scenario {scenario_id} not found")
             if not access.can_manage(info.user, scenario["owner"]):
                 raise GameError(403, "forbidden", "only the owner or admin can change this scenario")
-            return _public(db.update_scenario(conn, scenario_id, **fields))
+            updated = db.update_scenario(conn, scenario_id, **fields)
+            return _public(scenario_drafts.saved(conn, scenario, updated, info.user))
     except ValueError as exc:
         raise GameError.bad_request("invalid_story_start", str(exc)) from exc
 
@@ -184,8 +217,10 @@ def delete_scenario(scenario_id: str,
             raise GameError.not_found(f"scenario {scenario_id} not found")
         if not access.can_manage(info.user, scenario["owner"]):
             raise GameError(403, "forbidden", "only the owner or admin can delete this scenario")
-        db.delete_scenario(conn, scenario_id)
-    return {"deleted": True, "id": scenario_id}
+        # Vai para a lixeira: dá para restaurar por 30 dias (scenario_drafts).
+        scenario_store.trash(conn, scenario_id)
+        scenario_store.purge_trash(conn)
+    return {"deleted": True, "id": scenario_id, "trash_days": scenario_store.TRASH_DAYS}
 
 
 
@@ -220,15 +255,25 @@ def _creator_id(value: str) -> str:
     return value
 
 
+@router.post("/creator/voyage/worlds/{short_id}/import/preview")
+def preview_creator_world(short_id: str, key: str | None = Header(None, alias="X-Voyage-Key"),
+                          info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """A mesma prévia do arquivo local, para um rascunho lido pela Creator API."""
+    from app import voyage_file
+    document = voyage_creator.fetch("/" + _creator_id(short_id), _creator_key(info.user, key))
+    with db.session() as conn:
+        return voyage_file.public(voyage_file.build(conn, info.user, document))
+
+
 @router.post("/creator/voyage/worlds/{short_id}/import", status_code=201)
 def import_creator_world(short_id: str, key: str | None = Header(None, alias="X-Voyage-Key"),
                          info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    # Mesmo caminho do arquivo local: corta o que passa do limite, guarda o
+    # documento de origem e devolve o relatório.
+    from app import voyage_file
     document = voyage_creator.fetch("/" + _creator_id(short_id), _creator_key(info.user, key))
-    fields, config, skipped = voyage_creator.adapt(document)
     with db.session() as conn:
-        scenario = db.insert_scenario(conn, owner=info.user, **fields)
-        db.set_scenario_world(conn, scenario["id"], config)
-    return {"id": scenario["id"], "skipped": skipped}
+        return voyage_file.create(conn, info.user, document)
 
 
 class WorldFileBody(BaseModel):
