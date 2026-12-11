@@ -901,7 +901,8 @@ export function CoopPanel({ coop, busy = false, onResolve, onNewCharacter }) {
         )}
 
         {view.policy_text && <p className="text-[11px] text-muted">{view.policy_text}</p>}
-        {view.gm_timeout_text && <p className="text-[11px] text-muted">{view.gm_timeout_text}</p>}
+        {/* O dono já lê a regra no seletor; para os jogadores ela vem escrita. */}
+        {view.gm_timeout_text && !owner && <p className="text-[11px] text-muted">{view.gm_timeout_text}</p>}
         {showInvites && owner && <Invites coop={coop} />}
         <Fallen coop={coop} view={view} busy={busy} onNewCharacter={onNewCharacter} />
 
