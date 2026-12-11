@@ -9,6 +9,7 @@ import VoiceCloneModal from '../VoiceCloneModal.jsx'
 import { useConfirm } from '../../confirm.jsx'
 import { CORE_STATS, roll4d6DropLowest } from '../../utils.js'
 import { formatDelta, targetLabel } from '../adjudicationView.js'
+import { castCardAction, silentReason } from '../sceneTalk.js'
 import { bondGlance, lifeGlance, STANCE_LABEL } from './npcBondView.js'
 import { RELATION_LEAD, npcEvents, relationWords } from './worldLifeView.js'
 import { feelingsGlance } from '../sceneEnvView.js'
@@ -34,7 +35,8 @@ function isActiveJob(job) {
 
 // Miniatura do retrato. <img> não envia o header Bearer, então a imagem é
 // baixada via fetch autenticado (api.fetchImageBlob) e exibida como blob URL.
-function PortraitThumb({ card, activeJob }) {
+// `blocked`: 'morto' ou 'sumido' — vai no rótulo do retrato.
+function PortraitThumb({ card, activeJob, blocked = '' }) {
   const [url, setUrl] = useState(null)
 
   useEffect(() => {
@@ -60,11 +62,20 @@ function PortraitThumb({ card, activeJob }) {
   return (
     <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-subtle bg-surface sm:h-24 sm:w-24">
       {url ? (
-        <img src={url} alt={card.title || 'NPC portrait'} className="h-full w-full object-cover" />
+        <img
+          src={url}
+          alt={`${card.title || 'Retrato do NPC'}${blocked ? ` (${blocked})` : ''}`}
+          className={`h-full w-full object-cover ${blocked ? 'grayscale' : ''}`}
+        />
       ) : (
         <div className="flex h-full w-full items-center justify-center text-2xl font-semibold text-muted">
           {initials(card.title)}
         </div>
+      )}
+      {blocked && (
+        <span className="absolute inset-x-0 bottom-0 bg-black/75 px-1 py-0.5 text-center text-[10px] font-semibold uppercase tracking-wide text-danger-200">
+          {blocked}
+        </span>
       )}
       {activeJob && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-elevated/60">
@@ -639,6 +650,9 @@ function NpcRow({
     })
   }, [card])
 
+  // Morto ou sumido: o servidor recusa a conversa (409); a ficha diz o motivo.
+  const talkBlock = castCardAction(card) === 'talk' ? '' : silentReason(card)
+
   const dirty =
     form.title !== (card.title ?? '') ||
     form.entry !== (card.entry ?? '') ||
@@ -652,7 +666,7 @@ function NpcRow({
   return (
     <li className="min-w-0 rounded-lg border border-subtle bg-surface/50 p-2.5 sm:p-3">
       <div className="flex min-w-0 gap-2 sm:gap-3">
-        <PortraitThumb card={card} activeJob={jobActive ? job : null} />
+        <PortraitThumb card={card} activeJob={jobActive ? job : null} blocked={talkBlock} />
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <input
             value={form.title}
@@ -778,7 +792,13 @@ function NpcRow({
         pageUrl={likenessInfo?.page_url || ''}
         license={likenessInfo?.license || ''}
       />
-      {!card.player_username && <NpcConversation key={card.id} adventureId={adventureId} card={card} />}
+      {!card.player_username && (talkBlock ? (
+        <p className="mt-2 rounded-lg border border-subtle bg-elevated/40 px-3 py-2 text-xs text-muted" role="note">
+          Não pode conversar: {talkBlock}.
+        </p>
+      ) : (
+        <NpcConversation key={card.id} adventureId={adventureId} card={card} />
+      ))}
       <TurnaroundPreview turnaround={turnaround} title={card.title} />
       <div className="mt-2 flex w-full min-w-0 flex-wrap items-center gap-1">
         <input

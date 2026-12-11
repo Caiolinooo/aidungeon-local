@@ -27,6 +27,12 @@ export function castCardAction(card, playerCardId = '') {
   return 'talk'
 }
 
+// Por que não dá para conversar com este NPC: 'morto', 'sumido' ou '' (pode).
+const SILENT_REASON = { dead: 'morto', missing: 'sumido' }
+export function silentReason(card) {
+  return SILENT_REASON[sheetStatus(card)] || ''
+}
+
 // Rótulo acessível do cartão: diz o que o clique faz.
 export function castCardLabel(card, action) {
   const name = String(card?.title || 'Sem título').split(',')[0].trim() || 'Sem título'
