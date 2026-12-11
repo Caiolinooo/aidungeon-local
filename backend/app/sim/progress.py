@@ -6,6 +6,10 @@ dar vida, pontos de atributo, escolha de traço, recurso máximo e título.
 
 O mundo ajusta em `level_progression` (ver DEFAULTS). A curva é a tabela
 `xp_levels` do pack quando ele tem uma e o mundo não define `first_level_xp`.
+
+Título: cada nível de `titles` libera um. Enquanto o jogador não escolhe, vale o
+mais alto liberado; depois de escolher (`choose_title`), a escolha fica e um
+título novo só é avisado.
 """
 
 from __future__ import annotations
@@ -145,11 +149,47 @@ def _rewards(sim: dict, actor: dict, pack: dict | None, cfg: dict, out) -> list[
         notes.append("Um novo traço pode ser escolhido.")
     title = title_for(cfg, level)
     if title and title != title_for(cfg, level - 1):
-        actor["title"] = title
-        notes.append(f"Novo título: {title}.")
+        if actor.get("title_chosen"):
+            notes.append(f"Novo título disponível: {title}.")
+        else:
+            actor["title"] = title
+            notes.append(f"Novo título: {title}.")
     from app.sim import gear
     gear.on_level(sim, actor)
     return notes
+
+
+def unlocked_titles(cfg: dict, level: int) -> list[str]:
+    """Títulos já liberados, do mais antigo ao mais novo, sem repetir."""
+    out: list[str] = []
+    for row in cfg.get("titles") or []:
+        if row["level"] <= level and row["title"] not in out:
+            out.append(row["title"])
+    return out
+
+
+def choose_title(sim: dict, actor: dict, title: str) -> str:
+    """O jogador escolhe um título entre os liberados. Vazio volta ao automático."""
+    from app.sim.quests import QuestError
+    cfg = settings(sim)
+    level = int(actor.get("level") or 1)
+    wanted = " ".join(str(title or "").split())
+    if not wanted:
+        actor.pop("title_chosen", None)
+        actor["title"] = title_for(cfg, level)
+        return "Título automático."
+    hit = next((row for row in unlocked_titles(cfg, level) if row.casefold() == wanted.casefold()), None)
+    if hit is None:
+        raise QuestError("title_locked", f"título ainda não liberado: {wanted[:60]}")
+    actor["title"] = hit
+    actor["title_chosen"] = True
+    return f"Título: {hit}."
+
+
+def attribute_cap(sim: dict, pack: dict | None) -> int:
+    cfg = settings(sim)
+    d100 = (pack or {}).get("resolution") == "d100"
+    return cfg["max_attribute_d100"] if d100 else cfg["max_attribute_d20"]
 
 
 def spend_attribute(sim: dict, actor: dict, pack: dict | None, ability: str) -> str:
@@ -194,6 +234,12 @@ def view(sim: dict, actor: dict | None, pack: dict | None) -> dict | None:
         "max_level": top,
         "title": actor.get("title") or title_for(cfg, level),
         "points": points(dict(actor)),
+        # Cartão de evolução: títulos liberados, se a escolha é do jogador e os limites.
+        "titles": unlocked_titles(cfg, level),
+        "title_chosen": bool(actor.get("title_chosen")),
+        "attribute_cap": attribute_cap(sim, pack),
+        "attribute_step": int((pack or {}).get("ability_scale") or 5)
+        if (pack or {}).get("resolution") == "d100" else 1,
     }
 
 
@@ -220,21 +266,22 @@ def on_quests(sim: dict, before: dict, pack: dict | None) -> list[str]:
         for row in (before or {}).get("quests") or [] if isinstance(row, dict)
     }
     actors = [a for a in (sim.get("actors") or {}).values() if isinstance(a, dict)]
-    if not actors:
-        return []
     cfg = settings(sim)
     notes: list[str] = []
-    for quest in quests.quests_of(sim):
+    for quest in quests.quests_of(sim) if actors else ():
         if not isinstance(quest, dict) or quest.get("status") != "completed":
             continue
-        if old.get(quest.get("id")) == "completed":
+        if old.get(quest.get("id")) == "completed" or quest.get("personal"):
+            # Objetivo pessoal é anotação do jogador: não paga XP nem recompensa.
             continue
-        amount = quest.get("xp") if isinstance(quest.get("xp"), int) else cfg["quest_xp"]
-        if amount <= 0:
-            continue
-        notes.append(f"Missão concluída: {quest.get('title')} (+{amount} XP).")
-        for actor in actors:
-            notes.extend(gain(sim, actor, pack, amount))
+        amount = quests.reward_xp(quest, cfg["quest_xp"])
+        if amount > 0:
+            notes.append(f"Missão concluída: {quest.get('title')} (+{amount} XP).")
+            for actor in actors:
+                notes.extend(gain(sim, actor, pack, amount))
+        notes.extend(quests.grant_reward(sim, quest, actors, pack))
+    # Encadeamento: missão que esperava outra fica disponível quando a outra conclui.
+    notes.extend(quests.unlock_chained(sim))
     return notes
 
 

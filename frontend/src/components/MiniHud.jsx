@@ -99,7 +99,7 @@ function Bar({ pct, className }) {
   )
 }
 
-function Shortcut({ icon: Icon, label, title, onClick, pressed }) {
+function Shortcut({ icon: Icon, label, title, onClick, pressed, badge }) {
   if (!onClick) return null
   return (
     <button
@@ -108,10 +108,15 @@ function Shortcut({ icon: Icon, label, title, onClick, pressed }) {
       title={title}
       aria-label={title}
       aria-pressed={pressed}
-      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-subtle bg-elevated px-2 text-xs font-semibold text-primary shadow-sm transition hover:border-accent-pri/60 hover:bg-surface sm:min-h-8 sm:min-w-0 sm:px-3"
+      className="relative inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-subtle bg-elevated px-2 text-xs font-semibold text-primary shadow-sm transition hover:border-accent-pri/60 hover:bg-surface sm:min-h-8 sm:min-w-0 sm:px-3"
     >
       <Icon className="h-4 w-4 text-accent-pri" aria-hidden="true" />
       <span className="hidden sm:inline">{label}</span>
+      {badge > 0 && (
+        <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-pri px-1 text-[10px] font-bold leading-none text-canvas" aria-hidden="true">
+          {badge}
+        </span>
+      )}
     </button>
   )
 }
@@ -129,6 +134,7 @@ export default function MiniHud({
   novelOpen,
   onOpenChat,
   chatUnread = 0,
+  characterBadge = 0,
 }) {
   const engine = presentHud(rawHud)
   const place = scene?.location || engine?.here || ''
@@ -170,7 +176,13 @@ export default function MiniHud({
       <div className="mx-auto flex w-full min-w-0 max-w-[1680px] flex-wrap items-center gap-x-4 gap-y-1 sm:flex-nowrap">
         {hasShortcuts && (
           <div className="flex shrink-0 items-center gap-1.5">
-            <Shortcut icon={UserRound} label="Personagem" title="Personagem: ficha, atributos e inventário" onClick={onOpenCharacter} />
+            <Shortcut
+              icon={UserRound}
+              label="Personagem"
+              title={characterBadge > 0 ? `Personagem: ${characterBadge} ponto(s) para gastar` : 'Personagem: ficha, atributos e inventário'}
+              onClick={onOpenCharacter}
+              badge={characterBadge}
+            />
             <Shortcut icon={ScrollText} label="Diário" title="Diário: missões e regras" onClick={onOpenJournal} />
             <Shortcut icon={MapIcon} label="Mapa" title="Mapa e locais do mundo" onClick={onOpenMap} />
             <Shortcut
@@ -232,7 +244,7 @@ export default function MiniHud({
             {engine?.hp && (
               <span
                 title={engine.hp.max != null ? `Pontos de vida: ${engine.hp.value}/${engine.hp.max}` : `Pontos de vida: ${engine.hp.value}`}
-                className={`${ITEM} ${engine.hp.down || engine.hp.low ? 'text-danger-300' : 'text-secondary'}`}
+                className={`${ITEM} ${engine.hp.stateLabel || engine.hp.low ? 'text-danger-300' : 'text-secondary'}`}
               >
                 <Heart className="h-3.5 w-3.5 text-danger-400" aria-hidden="true" />
                 <Bar pct={engine.hp.pct} className={engine.hp.low ? 'bg-danger-500' : 'bg-danger-400'} />
@@ -240,7 +252,7 @@ export default function MiniHud({
                   <span className="font-semibold tabular-nums text-primary">{engine.hp.value}</span>
                   {engine.hp.max != null && <span className="text-muted">/{engine.hp.max}</span>}
                 </span>
-                {engine.hp.down && <span className="font-semibold">Caído</span>}
+                {engine.hp.stateLabel && <span className="font-semibold" title={engine.hp.stateHint}>{engine.hp.stateLabel}</span>}
               </span>
             )}
 

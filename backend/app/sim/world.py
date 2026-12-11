@@ -25,6 +25,7 @@ Formato do JSON (todas as chaves opcionais):
     power_learning      {enabled, interval, max}: poderes aprendidos (learning.py)
     npc_types, regions  tipos de criatura e nível de NPC por região (creatures.py)
     realms              reinos conhecidos ou fechados (realms.py)
+    combat              {xp_by_type, heal_mult, npc_daily_heal}: ajuste do combate (combat.py)
     attribute_names     {chave: nome | {name, short}} renomeia os atributos
     ask_narrator_prompt instrução do mundo para o "perguntar ao narrador" (fora da ficção)
     start_view          "cena": a aventura nova abre na visão cinematográfica ("historia": no feed)
@@ -85,6 +86,8 @@ _TABLE_KEYS = (
     "climate", "survival", "life", "scarcity",
     # Tela de jogo: instrução do "perguntar ao narrador" e a visão em que a aventura abre.
     "ask_narrator_prompt", "start_view",
+    # Ajuste do combate pelo autor: XP por porte ou tipo, cura (combat.normalize_settings).
+    "combat",
 )
 # Seções de personagem e viagem: (forma, normalizador de cada linha, limite).
 _LIST_SECTIONS = {
@@ -542,6 +545,12 @@ def _check_sections(config: dict, clean: dict, errors: list[str]) -> None:
             clean[key] = value
         else:
             errors.append(f"{key}: use {', '.join(allowed)}")
+    if "combat" in config:
+        from app.sim import combat
+        try:
+            clean["combat"] = combat.normalize_settings(config["combat"])
+        except quests.QuestError as exc:
+            errors.append(exc.message)
     death = config.get("death")
     if isinstance(death, dict) and "permadeath" in death and not isinstance(death["permadeath"], bool):
         errors.append("death.permadeath: true ou false")

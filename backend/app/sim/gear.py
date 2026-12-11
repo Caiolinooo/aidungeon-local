@@ -7,9 +7,15 @@ Os bônus de equipamento e de traços ficam somados em `actor["mods"]`, que
 
 Recursos do mundo (`resources`) moram em `actor["resources"]`, junto de ouro e
 sanidade, que é onde os gatilhos já sabem ler.
+
+`item_settings` do mundo: `slots` (espaços de equipamento), `sell_ratio`,
+`sell_cap` e `categories` ([{name, color}]: as categorias que o autor quer no
+filtro do inventário, cada uma com uma cor `#rrggbb`).
 """
 
 from __future__ import annotations
+
+import re
 
 from app.sim import world
 from app.sim.state import fold
@@ -128,6 +134,28 @@ def slots(sim: dict | None) -> list[dict]:
         if out:
             return out
     return [dict(row) for row in DEFAULT_SLOTS]
+
+
+_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
+def categories(sim: dict | None) -> list[dict]:
+    """Categorias de item do autor: [{name, color}]. Cor fora de `#rgb`/`#rrggbb` vira ""."""
+    custom = world.section(sim, "item_settings")
+    rows = custom.get("categories") if isinstance(custom, dict) else None
+    out, seen = [], set()
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, str):
+            row = {"name": row}
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+            continue
+        name = " ".join(row["name"].split())[:40]
+        if not name or fold(name) in seen:
+            continue
+        seen.add(fold(name))
+        color = row.get("color") if isinstance(row.get("color"), str) else ""
+        out.append({"name": name, "color": color.strip() if _COLOR.match(color.strip()) else ""})
+    return out[:24]
 
 
 def _slot_for(sim: dict | None, item: dict) -> str:
@@ -361,6 +389,9 @@ def adjust(sim: dict, actor: dict, name: str, delta: int) -> str:
         before = actor["hp"]
         top = actor.get("hp_max") if isinstance(actor.get("hp_max"), int) else max(before, before + delta)
         actor["hp"] = max(0, min(top, before + delta))
+        if delta > 0:
+            from app.sim import vitality
+            vitality.healed(actor)
         return f"Vida {before}→{actor['hp']}."
     spec = next((row for row in resource_defs(sim) if fold(row["name"]) == fold(name)), None)
     if spec is None:
@@ -383,7 +414,8 @@ def public_resources(sim: dict | None, actor: dict | None) -> list[dict]:
     bucket = actor.get("resources") if isinstance(actor.get("resources"), dict) else {}
     return [
         {"name": spec["name"], "value": int(bucket.get(spec["name"]) or 0),
-         "max": resource_max(sim, actor, spec), "color": spec["color"]}
+         "max": resource_max(sim, actor, spec), "color": spec["color"],
+         "usage": spec["usage"], "recharge": spec["recharge"]}
         for spec in resource_defs(sim)
     ]
 
@@ -401,12 +433,16 @@ def narrator_block(sim: dict | None) -> str:
 def public_items(sim: dict | None, actor: dict | None, pack: dict | None) -> list[dict]:
     """Inventário com o que o catálogo sabe de cada item."""
     out = []
+    colors = {fold(row["name"]): row["color"] for row in categories(sim)}
     for row in _inventory(actor or {}):
         if not isinstance(row, dict) or not row.get("name"):
             continue
         item = lookup(sim, pack, row["name"]) or {}
         slot = _slot_for(sim, item) if item else ""
+        category = " ".join(str(item.get("category") or "").split())[:40]
         out.append({
+            "category": category,
+            "category_color": colors.get(fold(category), "") if category else "",
             "name": row["name"],
             "qty": int(row.get("qty") or 1),
             "equipped": row.get("equipped") or "",

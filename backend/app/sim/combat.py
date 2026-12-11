@@ -199,3 +199,110 @@ def foe_label(foe: dict) -> str:
     if foe.get("fled"):
         return f"{name} (fugiu)"
     return f"{name} {bits}"
+
+
+# --- ajuste do autor (seção `combat` do mundo) ------------------------------
+
+# Padrões: o que o motor fazia antes de a seção existir. XP vem da tabela de
+# porte do pacote, a cura vale o que o dado dá e inimigo não se recupera sozinho.
+DEFAULTS = {"xp_by_type": {}, "heal_mult": 1.0, "npc_daily_heal": 0.0}
+
+
+def _number(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def normalize_settings(raw) -> dict:
+    """Seção `combat` limpa. Levanta QuestError com o campo que está errado.
+
+        xp_by_type      {porte ou tipo de criatura: XP de uma morte (0 a 100000)}.
+                        Porte: weak, normal, tough, boss. O tipo vale mais que o porte.
+        heal_mult       multiplicador de toda cura do jogador (0 a 5; padrão 1).
+        npc_daily_heal  fração da vida máxima que inimigo fora de luta e companheiro
+                        recuperam por dia do mundo (0 a 1; padrão 0).
+    """
+    from app.sim.quests import QuestError
+    from app.sim.state import fold
+    if not isinstance(raw, dict):
+        raise QuestError("invalid_world", "combat: precisa ser objeto")
+    out = {"xp_by_type": {}, "heal_mult": DEFAULTS["heal_mult"], "npc_daily_heal": DEFAULTS["npc_daily_heal"]}
+    table = raw.get("xp_by_type", {})
+    if not isinstance(table, dict) or len(table) > 60:
+        raise QuestError("invalid_world", "combat.xp_by_type: objeto {porte ou tipo: XP}")
+    for key, value in table.items():
+        amount = _number(value)
+        name = fold(" ".join(str(key).split()))[:60]
+        if not name or amount is None or not 0 <= amount <= 100000:
+            raise QuestError("invalid_world", f"combat.xp_by_type.{key}: XP entre 0 e 100000")
+        out["xp_by_type"][name] = int(amount)
+    for key, top in (("heal_mult", 5.0), ("npc_daily_heal", 1.0)):
+        if key not in raw:
+            continue
+        value = _number(raw[key])
+        if value is None or not 0 <= value <= top:
+            raise QuestError("invalid_world", f"combat.{key}: número entre 0 e {top:g}")
+        out[key] = value
+    return out
+
+
+def settings(sim: dict | None) -> dict:
+    from app.sim import world
+    from app.sim.quests import QuestError
+    raw = world.section(sim, "combat")
+    if not isinstance(raw, dict):
+        return {"xp_by_type": {}, "heal_mult": DEFAULTS["heal_mult"], "npc_daily_heal": DEFAULTS["npc_daily_heal"]}
+    try:
+        return normalize_settings(raw)
+    except QuestError:
+        return {"xp_by_type": {}, "heal_mult": DEFAULTS["heal_mult"], "npc_daily_heal": DEFAULTS["npc_daily_heal"]}
+
+
+def foe_xp(sim: dict | None, band: str, default: int, type_name: str = "", level: int = 1) -> int:
+    """XP de matar o inimigo. Sem `type_name`: o do porte (mundo ou pacote). Com ele:
+    o do tipo de criatura, já com o nível; sem entrada para o tipo, fica `default`."""
+    from app.sim.state import fold
+    table = settings(sim)["xp_by_type"]
+    if type_name:
+        own = table.get(fold(type_name))
+        if own is None:
+            return int(default)
+        return round(own * (1 + 0.2 * (max(1, int(level or 1)) - 1)))
+    return int(table.get(fold(band or ""), default))
+
+
+def healing(sim: dict | None, amount: int) -> int:
+    """Cura depois do `heal_mult` do mundo. Cura que existia não vira zero por arredondamento."""
+    amount = int(amount or 0)
+    mult = settings(sim)["heal_mult"]
+    if amount <= 0 or mult == 1.0:
+        return max(0, amount)
+    return max(1, round(amount * mult)) if mult > 0 else 0
+
+
+def daily_heal(sim: dict) -> None:
+    """Uma vez por dia do mundo: inimigo vivo fora de luta e companheiro recuperam
+    `npc_daily_heal` da vida máxima. Sem relógio do mundo ou com 0, não faz nada."""
+    life = sim.get("life") if isinstance(sim.get("life"), dict) else None
+    day = life.get("day") if life else None
+    rate = settings(sim)["npc_daily_heal"]
+    if rate <= 0 or not isinstance(day, int) or isinstance(day, bool):
+        return
+    last = sim.get("npc_heal_day")
+    sim["npc_heal_day"] = day
+    if not isinstance(last, int) or isinstance(last, bool) or day <= last:
+        return
+    share = rate * (day - last)
+    foes = sim.get("foes") if isinstance(sim.get("foes"), dict) else {}
+    party = sim.get("party") if isinstance(sim.get("party"), dict) else {}
+    rows = [foe for foe in foes.values() if isinstance(foe, dict) and not foe.get("dead")
+            and not is_active(sim, foe)]
+    rows += [row for row in party.values() if isinstance(row, dict)]
+    for row in rows:
+        top, hp = row.get("hp_max"), row.get("hp")
+        if not isinstance(top, int) or not isinstance(hp, int) or hp >= top:
+            continue
+        row["hp"] = min(top, hp + max(1, round(top * share)))
+        if row["hp"] > 0 and "down" in row:
+            row["down"] = False

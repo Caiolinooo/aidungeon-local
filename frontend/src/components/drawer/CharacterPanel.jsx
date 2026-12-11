@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import {
-  addCompanion, choosePremade, chooseTrait, dropTrait, forgetPower, removeCompanion, setEnding, spendAttribute,
+  addCompanion, choosePremade, chooseTrait, dropTrait, forgetPower, getAchievements, removeCompanion, setEnding,
+  spendAttribute,
 } from '../../api/character.js'
+import SearchBox from './SearchBox.jsx'
+import { matchesQuery, needsSearch } from './listSearch.js'
+import { achievementBadges } from './simTabView.js'
+import { LEVEL_UP_EVENT, traitLocks } from '../levelUpView.js'
 
 const INPUT = 'rounded-lg border border-subtle bg-surface px-2 py-1 text-xs outline-none focus:border-accent-pri'
 const BUTTON = 'rounded-lg bg-accent-pri px-2 py-0.5 text-[11px] font-semibold text-canvas disabled:opacity-40'
@@ -55,6 +60,7 @@ function Progress({ adventureId, view, actor, busy, onRun }) {
   if (!progress) return null
   const points = progress.points || {}
   const abilities = Object.keys(actor?.abilities || {})
+  const canEvolve = points.attribute > 0 || points.trait > 0 || (progress.titles || []).length > 1
   return (
     <div className="flex flex-col gap-1">
       <div className="flex justify-between text-[11px]">
@@ -66,6 +72,12 @@ function Progress({ adventureId, view, actor, busy, onRun }) {
         </span>
       </div>
       {progress.next_xp != null && <Bar value={progress.xp} max={progress.next_xp} />}
+      {canEvolve && (
+        <button type="button" className={`${BUTTON} self-start`}
+          onClick={() => window.dispatchEvent(new Event(LEVEL_UP_EVENT))}>
+          {points.attribute > 0 || points.trait > 0 ? 'Evoluir' : 'Trocar título'}
+        </button>
+      )}
       {points.attribute > 0 && (
         <div className="flex flex-col gap-1">
           <span className="text-[11px] text-info">{points.attribute} ponto(s) de atributo para gastar</span>
@@ -96,31 +108,40 @@ function Resources({ view }) {
         <div key={row.name}>
           <div className="flex justify-between text-[11px] text-muted">
             <span>{row.name}</span>
-            <span>{row.value}/{row.max}</span>
+            <span>
+              {row.value}/{row.max}
+              {row.recharge > 0 && ` · +${row.recharge} por turno`}
+            </span>
           </div>
           <Bar value={row.value} max={row.max} color={row.color || undefined} />
+          {row.usage && <p className="mt-0.5 text-[11px] text-muted">{row.usage}</p>}
         </div>
       ))}
     </div>
   )
 }
 
-function Traits({ adventureId, view, busy, onRun }) {
+function Traits({ adventureId, view, busy, onRun, query = '' }) {
   const data = view?.traits
   const [picks, setPicks] = useState({})
   if (!data || !(data.catalog || []).length) return null
   const chosen = new Set((data.chosen || []).map((name) => name.toLowerCase()))
   const pointsLeft = data.points?.trait || 0
-  const catalog = data.catalog || []
+  const found = (row) => matchesQuery(query, row.name, row.description, row.powers)
+  const catalog = (data.catalog || []).filter(found)
+  const locks = traitLocks(view)
   return (
     <div className="flex flex-col gap-2">
       <div className="text-[11px] text-muted">Traços</div>
       {(data.categories || []).map((category) => {
         const mine = catalog.filter((row) => row.category === category.id && chosen.has(row.name.toLowerCase()))
         const open = catalog.filter((row) => row.category === category.id && !chosen.has(row.name.toLowerCase()))
-        const canPick = open.length > 0 && (mine.length < (category.start || 0) || pointsLeft > 0)
+        // A escolha grátis conta os traços que o personagem tem, não só os que a busca mostra.
+        const taken = (data.catalog || []).filter((row) => row.category === category.id && chosen.has(row.name.toLowerCase())).length
+        const canPick = open.length > 0 && (taken < (category.start || 0) || pointsLeft > 0)
         const pick = picks[category.id] || ''
         const detail = open.find((row) => row.name === pick)
+        if (query.trim() && mine.length === 0 && !canPick) return null
         return (
           <div key={category.id} className="flex flex-col gap-1">
             <div className="text-[11px] font-semibold">{category.name}</div>
@@ -145,10 +166,12 @@ function Traits({ adventureId, view, busy, onRun }) {
                     onChange={(e) => setPicks({ ...picks, [category.id]: e.target.value })}>
                     <option value="">Escolher {category.name.toLowerCase()}…</option>
                     {open.map((row) => (
-                      <option key={row.name} value={row.name}>{row.name}</option>
+                      <option key={row.name} value={row.name} disabled={Boolean(locks[row.name])}>
+                        {row.name}{locks[row.name] ? ` (${locks[row.name]})` : ''}
+                      </option>
                     ))}
                   </select>
-                  <button type="button" disabled={busy || !pick} className={BUTTON}
+                  <button type="button" disabled={busy || !pick || Boolean(locks[pick])} className={BUTTON}
                     onClick={() => onRun(() => chooseTrait(adventureId, pick))}>
                     Escolher
                   </button>
@@ -209,8 +232,9 @@ function Premade({ adventureId, view, busy, onRun }) {
   )
 }
 
-function Powers({ adventureId, view, busy, onRun }) {
-  const rows = view?.traits?.powers || []
+function Powers({ adventureId, view, busy, onRun, query = '' }) {
+  const rows = (view?.traits?.powers || [])
+    .filter((power) => matchesQuery(query, power.name, power.description, power.damage_type))
   if (!rows.length) return null
   return (
     <div className="flex flex-col gap-1">
@@ -310,6 +334,38 @@ function Party({ adventureId, view, busy, onRun }) {
   )
 }
 
+// Conquistas do jogador (valem para todas as aventuras): uma linha de selos.
+function Achievements() {
+  const [data, setData] = useState(null)
+  useEffect(() => {
+    let alive = true
+    getAchievements().then((next) => { if (alive) setData(next) }).catch(() => {})
+    return () => { alive = false }
+  }, [])
+  const badges = achievementBadges(data)
+  if (badges.length === 0) return null
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="text-[11px] text-muted">
+        Conquistas {badges.filter((row) => row.unlocked).length}/{badges.length}
+      </div>
+      <ul className="flex flex-wrap gap-1">
+        {badges.map((row) => (
+          <li
+            key={row.id}
+            title={row.hint}
+            className={`rounded-full border px-2 py-0.5 text-[11px] ${
+              row.unlocked ? 'border-accent-pri/60 bg-accent-pri/10 text-primary' : 'border-subtle text-muted'
+            }`}
+          >
+            {row.unlocked ? '★ ' : ''}{row.title}{row.progress ? ` ${row.progress}` : ''}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function EndControls({ adventureId, view, busy, onRun }) {
   const [result, setResult] = useState('win')
   if (!view?.owner || view?.ended) return null
@@ -333,6 +389,7 @@ function EndControls({ adventureId, view, busy, onRun }) {
 }
 
 export default function CharacterPanel({ adventureId, view, busy, onRun }) {
+  const [query, setQuery] = useState('')
   const actor = view?.actor
   if (!actor) {
     // Sem personagem ainda (nenhum turno): só a escolha de um pronto, se o mundo tiver.
@@ -348,9 +405,13 @@ export default function CharacterPanel({ adventureId, view, busy, onRun }) {
       <Premade adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
       <Progress adventureId={adventureId} view={view} actor={actor} busy={busy} onRun={onRun} />
       <Resources view={view} />
-      <Traits adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
-      <Powers adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
+      {needsSearch((view?.traits?.catalog || []).length + (view?.traits?.powers || []).length, query) && (
+        <SearchBox value={query} onChange={setQuery} placeholder="Buscar traços e poderes…" />
+      )}
+      <Traits adventureId={adventureId} view={view} busy={busy} onRun={onRun} query={query} />
+      <Powers adventureId={adventureId} view={view} busy={busy} onRun={onRun} query={query} />
       <Party adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
+      <Achievements />
       <EndControls adventureId={adventureId} view={view} busy={busy} onRun={onRun} />
     </section>
   )

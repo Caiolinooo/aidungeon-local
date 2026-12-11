@@ -19,7 +19,7 @@ from app.schemas import (
 )
 from app.sim import (
     clock as sim_clock, dice, ending, environment, gear, intent, life, nature, news, packs, progress, quests,
-    rng as sim_rng, rules, runtime, society, state, story, survival, traits, triggers, world,
+    rng as sim_rng, rules, runtime, society, state, story, survival, traits, triggers, vitality, world,
 )
 
 router = APIRouter()
@@ -86,6 +86,20 @@ class PartyBody(BaseModel):
 
 class NameBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+
+
+class TitleBody(BaseModel):
+    """Título escolhido entre os liberados; vazio volta ao automático."""
+    title: str = Field(default="", max_length=60)
+
+
+class GoalBody(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=2000)
+
+
+class GoalDoneBody(BaseModel):
+    done: bool = True
 
 
 class OptionsBody(BaseModel):
@@ -302,7 +316,7 @@ def _quest_lists(adventure: dict, sim: dict, user: str) -> dict:
     else:
         world_view = {**story.public(sim), "flags": {}}
     return {
-        "quests": quests.public_quests(sim, owner=owner),
+        "quests": quests.public_quests(sim, owner=owner, user=user),
         "triggers": quests.public_triggers(sim, owner=owner),
         **world_view,
     }
@@ -352,6 +366,10 @@ def _full_view(adventure: dict, sim: dict, user: str, actor, foes: list, shops, 
         "factions": _factions_view(sim),
         "skills": society.public_skills(actor if isinstance(actor, dict) else None, sim),
         **_character_view(sim, actor if isinstance(actor, dict) else None),
+        # Estado perto da morte do próprio personagem e aliados que precisam de socorro.
+        "vital": vitality.public(actor if isinstance(actor, dict) else None),
+        "allies_down": vitality.allies(sim, state.actor_key(user)),
+        "item_categories": gear.categories(sim),
     }
 
 
@@ -474,6 +492,14 @@ def post_attribute(adventure_id: str, body: NameBody,
                    info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     return _mutate_actor(adventure_id, info.user,
                          lambda sim, actor, pack: progress.spend_attribute(sim, actor, pack, body.name))
+
+
+@router.post("/{adventure_id}/sim/actor/title")
+def post_title(adventure_id: str, body: TitleBody,
+               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """O jogador escolhe o título do próprio personagem entre os que o nível liberou."""
+    return _mutate_actor(adventure_id, info.user,
+                         lambda sim, actor, pack: progress.choose_title(sim, actor, body.title))
 
 
 @router.post("/{adventure_id}/sim/actor/equip")
@@ -627,6 +653,7 @@ def _hud_view(sim: dict, user: str, *, adventure: dict | None = None, card: dict
             "hp_max": actor.get("hp_max"),
             "down": bool(actor.get("down")),
             "dead": bool(actor.get("dead")),
+            **vitality.public(actor),
             "level": prog.get("level"),
             "xp": prog.get("xp"),
             "next_xp": prog.get("next_xp"),
@@ -660,7 +687,7 @@ def _hud_view(sim: dict, user: str, *, adventure: dict | None = None, card: dict
         "quests_open": len(open_rows),
         "party": [
             {"key": row.get("key"), "name": row.get("name") or "",
-             "hp": row.get("hp"), "hp_max": row.get("hp_max")}
+             "hp": row.get("hp"), "hp_max": row.get("hp_max"), **vitality.public(row)}
             for row in party_mod.public(sim)
         ],
         "foes": [
@@ -976,6 +1003,7 @@ def put_actor(adventure_id: str, body: ActorBody,
             if isinstance(cap, int):
                 hp = min(hp, cap)
             actor["hp"] = hp
+            vitality.sync(actor)
         if body.gold is not None:
             resources = actor.setdefault("resources", {"gold": 0, "san": None})
             resources["gold"] = max(0, min(1000000, int(body.gold)))
@@ -1045,7 +1073,8 @@ class ActionBody(BaseModel):
     heal: bool = False
 
 
-_ACTION_KINDS = ("attack", "skill", "save", "use_item", "buy", "sell", "take", "rest", "accept_quest", "deliver")
+_ACTION_KINDS = ("attack", "skill", "save", "use_item", "buy", "sell", "take", "rest", "accept_quest", "deliver",
+                 "stabilize")
 
 
 @router.post("/{adventure_id}/sim/action")
@@ -1068,6 +1097,9 @@ def post_action(adventure_id: str, body: ActionBody,
         "minutes": minutes, "activity": activity, "shock": "none", "heal": body.heal,
     })
     raw["quest_id"] = body.quest_id
+    if body.kind == "stabilize":
+        # Socorro a outro jogador: fora da lista de intenções do classificador.
+        raw["kind"] = "stabilize"
     with game_engine.appending(adventure_id) as conn:
         adventure = _visible_adventure(conn, adventure_id, info.user)
         sim = state.load(adventure)
@@ -1090,9 +1122,10 @@ def post_action(adventure_id: str, body: ActionBody,
         resolution = rules.resolve(sim, pack, raw, key, cards, penalty, rng)
         if resolution.refusal:
             raise GameError(409, "rules_refused", resolution.refusal)
-        if actor.get("down") and not was_down:
-            # Caiu a 0 PV: a natureza decide antes do mundo, como no turno.
-            life.settle_player_death(conn, adventure_id, sim, actor, scene["card"], scene["nature"], "queda")
+        if vitality.death_due(actor, was_down, resolution):
+            # Caiu a 0 PV sem contagem, ou a contagem acabou: a natureza decide antes do mundo.
+            cause = f"queda: {resolution.player_hit_by}" if resolution.player_hit_by else "queda"
+            life.settle_player_death(conn, adventure_id, sim, actor, scene["card"], scene["nature"], cause)
         progress.on_quests(sim, quests_before, pack)
         triggers.refresh(conn, adventure_id, sim, user=info.user, cards=cards)
         time_info = None
@@ -1131,6 +1164,7 @@ def _raise_quest(exc: quests.QuestError) -> None:
         "trait_locked": 409, "trait_excluded": 409, "attribute_cap": 409, "not_equippable": 409,
         "party_not_found": 404, "party_full": 409, "invalid_end": 422,
         "premade_not_found": 404, "premade_locked": 409, "premade_required": 409,
+        "title_locked": 409, "goal_limit": 409,
         "power_not_found": 404, "area_not_found": 404, "realm_not_found": 404,
     }.get(exc.code, 422)
     raise GameError(status, exc.code, exc.message) from exc
@@ -1195,6 +1229,44 @@ def post_quest_transition(adventure_id: str, quest_id: str, body: QuestTransitio
 def delete_quest(adventure_id: str, quest_id: str,
                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     return _mutate_quests(adventure_id, info.user, lambda sim: quests.delete(sim, quest_id))
+
+
+def _mutate_goal(adventure_id: str, user: str, fn) -> dict:
+    """Objetivo pessoal: qualquer participante mexe nos próprios (`quests.find_goal` confere o dono)."""
+    from app import game_engine
+    with game_engine.appending(adventure_id) as conn:
+        adventure = _visible_adventure(conn, adventure_id, user)
+        sim = state.load(adventure)
+        try:
+            fn(sim)
+        except quests.QuestError as exc:
+            _raise_quest(exc)
+        db.set_sim_state(conn, adventure_id, sim)
+        saved = db.get_adventure(conn, adventure_id) or adventure
+        payload = _view(saved, user, conn)
+    _publish(adventure_id)
+    return payload
+
+
+@router.post("/{adventure_id}/sim/goals")
+def post_goal(adventure_id: str, body: GoalBody,
+              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_goal(adventure_id, info.user,
+                        lambda sim: quests.add_goal(sim, info.user, body.model_dump()))
+
+
+@router.post("/{adventure_id}/sim/goals/{goal_id}/done")
+def post_goal_done(adventure_id: str, goal_id: str, body: GoalDoneBody,
+                   info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_goal(adventure_id, info.user,
+                        lambda sim: quests.finish_goal(sim, info.user, goal_id, body.done))
+
+
+@router.delete("/{adventure_id}/sim/goals/{goal_id}")
+def delete_goal(adventure_id: str, goal_id: str,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    return _mutate_goal(adventure_id, info.user,
+                        lambda sim: quests.delete_goal(sim, info.user, goal_id))
 
 
 @router.post("/{adventure_id}/sim/triggers")

@@ -1,4 +1,18 @@
-"""Missões locais em `sim_state`. Sem LLM. Transições explícitas e idempotentes."""
+"""Missões locais em `sim_state`. Sem LLM. Transições explícitas e idempotentes.
+
+Campos de uma missão além de título, descrição, estágios e progresso:
+
+    requires     [id de missão]: enquanto alguma não estiver concluída, a missão
+                 fica planejada; quando todas concluem, fica disponível sozinha
+                 (`unlock_chained`, chamado por `progress.on_quests`).
+    xp           XP ao concluir; sem o campo vale `level_progression.quest_xp`.
+    reward       {gold, items: [{name, qty}]}: pago a cada personagem ao concluir.
+    delivery     {npc, item, gold}: missão de entrega (o ouro é pago na entrega).
+    personal     objetivo pessoal de um jogador (`owner_user`): só ele e o dono da
+                 aventura veem; não paga XP nem recompensa e não entra em gatilho.
+
+Os fatos e efeitos de gatilho estão na tabela do docstring de `triggers.py`.
+"""
 
 from __future__ import annotations
 
@@ -21,12 +35,16 @@ FACTS = (
     "hp", "gold", "san", "resource", "item", "location", "relation",
     "outcome", "turn", "flag", "quest", "event", "arc", "faction", "stage",
     "level", "party", "ended", "semantic",
+    "npc_state", "foe_type", "in_combat", "skill", "attribute", "xp",
 )
 OPS = ("eq", "ne", "lt", "lte", "gt", "gte")
 EFFECT_TYPES = (
     "quest", "story", "flag", "event_start", "quest_add", "arc_reveal", "arc_status", "faction",
     "xp", "item", "resource", "party_add", "party_remove", "end_game", "realm_reveal",
+    "attribute", "skill", "location_move",
 )
+MAX_GOALS = 12
+NPC_STATES = ("alive", "dead", "missing", "down")
 # Fatos cujo valor é texto (status, faixa de desfecho) e não número.
 _TEXT_FACTS = ("outcome", "quest", "event", "arc")
 # Instrução de história de um gatilho. Mods trazidos do Voyage passam de 600.
@@ -244,6 +262,49 @@ def _normalize_clause(raw: dict) -> dict:
         clause["value"] = _text(stage, 40, "estágio")
         clause.setdefault("op", "gte")
         return clause
+    if fact == "npc_state":
+        # NPC pelo card ou pelo nome; `value` é o estado da ficha (padrão: dead).
+        card_id = raw.get("card_id") if isinstance(raw.get("card_id"), str) else ""
+        name = _text(raw.get("name") or "", 80, "personagem")
+        if not card_id.strip() and not name:
+            raise QuestError("invalid_trigger", "npc_state precisa de card_id ou name")
+        wanted = raw.get("value") or "dead"
+        if wanted not in NPC_STATES:
+            raise QuestError("invalid_trigger", f"estado de NPC: use {', '.join(NPC_STATES)}")
+        if clause.get("op") not in (None, "eq", "ne"):
+            raise QuestError("invalid_trigger", "estado só compara com eq ou ne")
+        if card_id.strip():
+            clause["card_id"] = card_id.strip()[:80]
+        if name:
+            clause["name"] = name
+        clause["value"] = wanted
+        clause.setdefault("op", "eq")
+        return clause
+    if fact == "foe_type":
+        # Há um inimigo desse tipo de criatura em luta (`state: engaged`) ou já derrotado.
+        kind = _text(raw.get("value") or raw.get("name") or "", 60, "tipo de criatura")
+        where = raw.get("state") or "engaged"
+        if not kind or where not in ("engaged", "defeated"):
+            raise QuestError("invalid_trigger", "foe_type precisa do tipo e de state engaged ou defeated")
+        return {"fact": fact, "value": kind, "state": where}
+    if fact == "in_combat":
+        return {"fact": fact, "value": raw.get("value") is not False}
+    if fact in ("skill", "attribute"):
+        name = _text(raw.get("name") or "", 40, "nome")
+        amount = _optional_int(raw.get("value"))
+        if not name or amount is None:
+            raise QuestError("invalid_trigger", f"{fact} precisa de name e value")
+        clause["name"] = name
+        clause["value"] = amount
+        clause.setdefault("op", "gte")
+        return clause
+    if fact == "xp":
+        amount = _optional_int(raw.get("value"))
+        if amount is None:
+            raise QuestError("invalid_trigger", "gatilho sem valor")
+        clause["value"] = amount
+        clause.setdefault("op", "gte")
+        return clause
     value = _optional_int(raw.get("value"))
     if fact == "faction":
         faction_id = raw.get("faction_id") if isinstance(raw.get("faction_id"), str) else ""
@@ -443,6 +504,28 @@ def _world_effect(kind: str, raw: dict) -> dict:
         if kind == "party_add" and raw.get("band") in ("weak", "normal", "tough"):
             effect["band"] = raw["band"]
         return effect
+    if kind in ("attribute", "skill"):
+        # Soma `delta` ao atributo ou à perícia de quem disparou o gatilho.
+        name = _text(raw.get("name") or "", 40, "nome")
+        delta = _optional_int(raw.get("delta"))
+        if not name or not delta:
+            raise QuestError("invalid_trigger", f"{kind} precisa de name e delta diferente de 0")
+        return {"type": kind, "name": name, "delta": max(-100, min(100, delta))}
+    if kind == "location_move":
+        # Leva o grupo para um card de local, pelo id ou pelo título.
+        card_id = raw.get("card_id") if isinstance(raw.get("card_id"), str) else ""
+        title = _text(raw.get("title") or "", 120, "local")
+        if not card_id.strip() and not title:
+            raise QuestError("invalid_trigger", "location_move precisa de card_id ou title")
+        effect = {"type": kind}
+        if card_id.strip():
+            effect["card_id"] = card_id.strip()[:80]
+        if title:
+            effect["title"] = title
+        text = _text(raw.get("text") or "", 300, "texto")
+        if text:
+            effect["text"] = text
+        return effect
     if kind == "realm_reveal":
         name = _text(raw.get("name") or "", 80, "reino")
         if not name:
@@ -572,6 +655,21 @@ def create(sim: dict, payload: dict) -> dict:
     xp = _optional_int((payload or {}).get("xp"))
     if xp is not None:
         quest["xp"] = max(0, min(100000, xp))
+    reward = _normalize_reward((payload or {}).get("reward"))
+    if reward:
+        quest["reward"] = reward
+    requires = _normalize_requires((payload or {}).get("requires"), quest_id)
+    if requires:
+        quest["requires"] = requires
+        # Ainda falta concluir alguma: não nasce disponível nem aceita.
+        if status in ("available", "accepted") and missing_requirements(sim, quest):
+            quest["status"] = "planned"
+    if (payload or {}).get("personal") is True:
+        owner_user = _text((payload or {}).get("owner_user") or "", 80, "jogador")
+        if not owner_user:
+            raise QuestError("invalid_quest", "objetivo pessoal sem jogador")
+        quest["personal"] = True
+        quest["owner_user"] = owner_user
     trigger_rows = (payload or {}).get("triggers") or []
     normalized_triggers: list[dict] = []
     if trigger_rows:
@@ -584,6 +682,157 @@ def create(sim: dict, payload: dict) -> dict:
     if normalized_triggers:
         triggers_of(sim).extend(normalized_triggers)
     return quest
+
+
+def _normalize_reward(raw) -> dict:
+    """{gold, items: [{name, qty}]} limpo; {} quando não há recompensa."""
+    if raw is None or raw == {}:
+        return {}
+    if not isinstance(raw, dict):
+        raise QuestError("invalid_quest", "recompensa inválida")
+    out: dict = {}
+    gold = raw.get("gold", 0)
+    if type(gold) is not int or not 0 <= gold <= 100000:
+        raise QuestError("invalid_quest", "recompensa: ouro entre 0 e 100000")
+    if gold:
+        out["gold"] = gold
+    rows = raw.get("items") or []
+    if not isinstance(rows, list) or len(rows) > 8:
+        raise QuestError("invalid_quest", "recompensa: até 8 itens")
+    items = []
+    for row in rows:
+        if isinstance(row, str):
+            row = {"name": row}
+        if not isinstance(row, dict):
+            raise QuestError("invalid_quest", "recompensa: item inválido")
+        name = _text(row.get("name") or "", 80, "item")
+        qty = row.get("qty", 1)
+        if not name or type(qty) is not int or not 1 <= qty <= 99:
+            raise QuestError("invalid_quest", "recompensa: item precisa de nome e qty de 1 a 99")
+        items.append({"name": name, "qty": qty})
+    if items:
+        out["items"] = items
+    return out
+
+
+def _normalize_requires(raw, own_id: str) -> list[str]:
+    if raw is None or raw == []:
+        return []
+    if not isinstance(raw, list) or len(raw) > 8:
+        raise QuestError("invalid_quest", "requires: lista de até 8 ids de missão")
+    out: list[str] = []
+    for value in raw:
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > 80:
+            raise QuestError("invalid_quest", "requires: id de missão inválido")
+        ident = value.strip()
+        if ident == own_id:
+            raise QuestError("invalid_quest", "uma missão não pode exigir ela mesma")
+        if ident not in out:
+            out.append(ident)
+    return out
+
+
+def missing_requirements(sim: dict, quest: dict) -> list[str]:
+    """Ids de `requires` que ainda não estão concluídos (id desconhecido conta como falta)."""
+    wanted = quest.get("requires") if isinstance(quest.get("requires"), list) else []
+    if not wanted:
+        return []
+    done = {row.get("id") for row in quests_of(sim)
+            if isinstance(row, dict) and row.get("status") == "completed"}
+    return [ident for ident in wanted if ident not in done]
+
+
+def unlock_chained(sim: dict) -> list[str]:
+    """Missão oculta ou planejada com `requires` todo concluído fica disponível.
+
+    Devolve as notas ao jogador. Rodar de novo não muda nada.
+    """
+    notes: list[str] = []
+    for quest in quests_of(sim):
+        if not isinstance(quest, dict) or not quest.get("requires"):
+            continue
+        if quest.get("status") not in ("hidden", "planned") or quest.get("chain_done"):
+            continue
+        if missing_requirements(sim, quest):
+            continue
+        quest["status"] = "available"
+        # Só uma vez: se o dono esconder de novo, a cadeia não reabre sozinha.
+        quest["chain_done"] = True
+        notes.append(f"Nova missão disponível: {quest.get('title')}.")
+    return notes
+
+
+def reward_xp(quest: dict, default: int) -> int:
+    """XP que a missão paga ao concluir (objetivo pessoal não paga)."""
+    if quest.get("personal"):
+        return 0
+    return int(quest["xp"]) if isinstance(quest.get("xp"), int) else int(default)
+
+
+def grant_reward(sim: dict, quest: dict, actors: list[dict], pack: dict | None) -> list[str]:
+    """Paga ouro e itens de `reward` a cada personagem. Uma vez por missão."""
+    reward = quest.get("reward") if isinstance(quest.get("reward"), dict) else {}
+    if not reward or quest.get("reward_paid") or quest.get("personal"):
+        return []
+    from app.sim import gear, rules
+    quest["reward_paid"] = True
+    bits = []
+    gold = int(reward.get("gold") or 0)
+    items = [row for row in reward.get("items") or [] if isinstance(row, dict) and row.get("name")]
+    for actor in actors:
+        if gold:
+            resources = actor.setdefault("resources", {"gold": 0, "san": None})
+            resources["gold"] = int(resources.get("gold") or 0) + gold
+        for row in items:
+            rules._add_item(actor, row["name"], int(row.get("qty") or 1))
+        if items:
+            gear.refresh(sim, actor, pack)
+    if gold:
+        bits.append(f"{gold} de ouro")
+    bits.extend(row["name"] + (f" ×{row['qty']}" if int(row.get("qty") or 1) > 1 else "") for row in items)
+    return [f"Recompensa de {quest.get('title')}: {', '.join(bits)}."] if bits and actors else []
+
+
+# --- objetivos pessoais ------------------------------------------------------
+
+def add_goal(sim: dict, user: str, payload: dict) -> dict:
+    """Objetivo pessoal de `user`: nasce aceito, sem gatilho, XP nem recompensa."""
+    mine = [row for row in quests_of(sim) if isinstance(row, dict) and row.get("personal")
+            and row.get("owner_user") == user and row.get("status") == "accepted"]
+    if len(mine) >= MAX_GOALS:
+        raise QuestError("goal_limit", f"no máximo {MAX_GOALS} objetivos pessoais abertos")
+    return create(sim, {
+        "title": (payload or {}).get("title") or "",
+        "description": (payload or {}).get("description") or "",
+        "status": "accepted",
+        "xp": 0,
+        "personal": True,
+        "owner_user": user,
+    })
+
+
+def find_goal(sim: dict, user: str, quest_id: str) -> dict:
+    """O objetivo pessoal de `user`. De outro jogador, ou missão comum: não encontrado."""
+    quest = find_quest(sim, quest_id)
+    if not quest.get("personal") or quest.get("owner_user") != user:
+        raise QuestError("quest_not_found", "quest not found")
+    return quest
+
+
+def finish_goal(sim: dict, user: str, quest_id: str, done: bool = True) -> dict:
+    quest = find_goal(sim, user, quest_id)
+    if done:
+        transition_status(quest, "completed")
+    elif quest.get("status") == "completed":
+        # Marcou sem querer: volta a aberto.
+        quest["status"] = "accepted"
+        _progress(quest)["value"] = 0
+    return quest
+
+
+def delete_goal(sim: dict, user: str, quest_id: str) -> None:
+    find_goal(sim, user, quest_id)
+    delete(sim, quest_id)
 
 
 def update(sim: dict, quest_id: str, payload: dict) -> dict:
@@ -687,7 +936,24 @@ def delete_trigger(sim: dict, trigger_id: str) -> None:
     sim["triggers"] = kept
 
 
-def public_quest(quest: dict) -> dict:
+def _default_xp(sim: dict | None) -> int:
+    from app.sim import progress
+    return int(progress.settings(sim)["quest_xp"]) if sim is not None else 0
+
+
+def public_reward(quest: dict, default_xp: int = 0) -> dict:
+    """O que a missão paga: {xp, gold, items}. O ouro de uma entrega entra em `gold`."""
+    reward = quest.get("reward") if isinstance(quest.get("reward"), dict) else {}
+    delivery = quest.get("delivery") if isinstance(quest.get("delivery"), dict) else {}
+    return {
+        "xp": reward_xp(quest, default_xp),
+        "gold": int(reward.get("gold") or 0) + int(delivery.get("gold") or 0),
+        "items": [{"name": row["name"], "qty": int(row.get("qty") or 1)}
+                  for row in reward.get("items") or [] if isinstance(row, dict) and row.get("name")],
+    }
+
+
+def public_quest(quest: dict, sim: dict | None = None, *, owner: bool = False) -> dict:
     progress = _progress(quest)
     stages = []
     for stage in quest.get("stages") or []:
@@ -708,10 +974,29 @@ def public_quest(quest: dict) -> dict:
         "progress": {"value": progress["value"], "target": progress["target"]},
         "arc_id": quest.get("arc_id") or "",
         **({"delivery": quest["delivery"]} if quest.get("delivery") else {}),
+        "xp": reward_xp(quest, _default_xp(sim)),
+        "reward": public_reward(quest, _default_xp(sim)),
+        **({"requires": _public_requires(sim, quest, owner)} if quest.get("requires") else {}),
+        **({"personal": True, "owner_user": quest.get("owner_user") or ""} if quest.get("personal") else {}),
     }
 
 
-def public_quests(sim: dict, *, owner: bool = False) -> list[dict]:
+def _public_requires(sim: dict | None, quest: dict, owner: bool = False) -> list[dict]:
+    """[{id, title, done}] das missões exigidas. Quem não pode ver a exigida recebe título vazio."""
+    known = {row.get("id"): row for row in (quests_of(sim) if sim is not None else [])
+             if isinstance(row, dict)}
+    out = []
+    for ident in quest.get("requires") or []:
+        row = known.get(ident) or {}
+        shown = owner or (row.get("status") in _PLAYER_STATUSES and not row.get("personal"))
+        out.append({"id": ident, "title": (row.get("title") or "") if shown else "",
+                    "done": row.get("status") == "completed"})
+    return out
+
+
+def public_quests(sim: dict, *, owner: bool = False, user: str | None = None) -> list[dict]:
+    """Missões que `user` pode ver. Objetivo pessoal: só o jogador dele e o dono
+    da aventura; sem `user` (estado público genérico) nenhum objetivo pessoal sai."""
     visible = []
     for quest in quests_of(sim):
         if not isinstance(quest, dict) or not quest.get("id"):
@@ -719,7 +1004,13 @@ def public_quests(sim: dict, *, owner: bool = False) -> list[dict]:
         status = quest.get("status") if quest.get("status") in STATUSES else "planned"
         if not owner and status not in _PLAYER_STATUSES:
             continue
-        visible.append(public_quest(quest))
+        if quest.get("personal") and not owner and (not user or quest.get("owner_user") != user):
+            continue
+        row = public_quest(quest, sim, owner=owner)
+        if quest.get("personal"):
+            # `mine`: quem pode concluir e apagar (o dono da aventura só vê o dos outros).
+            row["mine"] = bool(user) and quest.get("owner_user") == user
+        visible.append(row)
     return visible
 
 

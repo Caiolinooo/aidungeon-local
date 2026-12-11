@@ -94,8 +94,8 @@ def _actor_line(actor: dict, currency: str, sim: dict | None = None, pack: dict 
     traits_line = traits.narrator_line(sim, actor, pack)
     if traits_line:
         line += " " + traits_line
-    if actor.get("down"):
-        line += " Condição: caído."
+    from app.sim import vitality
+    line += vitality.narrator_condition(actor)
     san = resources.get("san")
     if san is not None:
         line += f" SAN {int(san)}."

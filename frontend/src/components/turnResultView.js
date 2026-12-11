@@ -5,6 +5,7 @@
 
 import { bodyGlance, clockLabel } from './lifeView.js'
 import { environmentLabel } from './sceneEnvView.js'
+import { vitalView } from './vitalView.js'
 
 export const TIERS = [
   'impossible',
@@ -43,6 +44,8 @@ export const EFFECT_ICONS = {
   arc_revealed: 'Eye',
   event_started: 'Zap',
   down: 'HeartCrack',
+  near_death: 'HeartCrack',
+  stabilized: 'HeartPulse',
   ended: 'Trophy',
   // Mundo vivo: corpo, volta da morte, imortalidade e morte.
   need: 'HeartPulse',
@@ -313,6 +316,9 @@ export function presentHud(hud) {
     if (hp != null) {
       const pct = ratio(hp, hpMax)
       out.hp = { value: hp, max: hpMax, pct, low: pct != null && pct <= 0.25, down: Boolean(actor.down) }
+      const vital = vitalView(actor)
+      out.hp.stateLabel = vital?.label || ''
+      out.hp.stateHint = vital?.hint || ''
     }
     const level = int(actor.level)
     if (level != null) {

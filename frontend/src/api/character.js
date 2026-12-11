@@ -5,6 +5,10 @@ const base = (id) => `/adventures/${id}/sim`
 export const spendAttribute = (id, name) =>
   request(`${base(id)}/actor/attribute`, { method: 'POST', body: { name } })
 
+// Título entre os liberados; vazio volta ao automático.
+export const chooseTitle = (id, title) =>
+  request(`${base(id)}/actor/title`, { method: 'POST', body: { title } })
+
 export const equipItem = (id, name) =>
   request(`${base(id)}/actor/equip`, { method: 'POST', body: { name } })
 
@@ -34,3 +38,6 @@ export const forgetPower = (id, name) =>
 
 export const setArea = (id, name) =>
   request(`/adventures/${id}/map/area`, { method: 'POST', body: { name } })
+
+// Conquistas do jogador logado (todas as aventuras).
+export const getAchievements = () => request('/users/me/achievements')

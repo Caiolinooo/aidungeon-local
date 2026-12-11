@@ -59,3 +59,24 @@ export function npcLifeLine(npc) {
   }
   return line
 }
+
+// Conquistas na ficha: uma linha compacta de selos. `hint` é o texto do title.
+export function achievementBadges(payload) {
+  const rows = Array.isArray(payload?.achievements) ? payload.achievements : []
+  return rows
+    .filter((row) => row && typeof row.id === 'string' && typeof row.title === 'string' && row.title)
+    .map((row) => {
+      const value = Number(row.progress?.value)
+      const target = Number(row.progress?.target)
+      const counted = Number.isFinite(value) && Number.isFinite(target) && target > 1
+      const unlocked = row.unlocked === true
+      return {
+        id: row.id,
+        title: row.title,
+        unlocked,
+        progress: !unlocked && counted ? `${Math.max(0, value)}/${target}` : '',
+        hint: [row.description || '', unlocked ? 'Conquistada.' : (counted ? `${Math.max(0, value)} de ${target}.` : 'Ainda não.')]
+          .filter(Boolean).join(' '),
+      }
+    })
+}

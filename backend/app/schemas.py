@@ -653,6 +653,7 @@ class QuestTriggerClause(BaseModel):
     fact: Literal[
         "hp", "gold", "san", "resource", "item", "location", "relation",
         "outcome", "turn", "flag", "quest", "event", "arc", "faction", "stage",
+        "npc_state", "foe_type", "in_combat", "skill", "attribute", "xp",
     ]
     op: Literal["eq", "ne", "lt", "lte", "gt", "gte"] | None = None
     value: int | str | bool | None = None
@@ -673,6 +674,7 @@ class QuestTriggerEffect(BaseModel):
     model_config = ConfigDict(extra="allow")
     type: Literal[
         "quest", "story", "flag", "event_start", "quest_add", "arc_reveal", "arc_status", "faction",
+        "attribute", "skill", "location_move",
     ] = "quest"
     quest_id: str = ""
     # Status de missão ou de arco, conforme o tipo; quests.normalize_effect valida.
@@ -708,6 +710,9 @@ class QuestCreate(BaseModel):
     triggers: list[QuestTriggerIn] = Field(default_factory=list, max_length=12)
     arc_id: str = Field(default="", max_length=80)
     xp: int | None = Field(default=None, ge=0, le=100000)
+    # Encadeamento e recompensa (quests.py): ids exigidos e {gold, items: [{name, qty}]}.
+    requires: list[str] = Field(default_factory=list, max_length=8)
+    reward: dict | None = None
 
 
 class QuestPatch(BaseModel):
