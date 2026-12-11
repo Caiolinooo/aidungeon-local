@@ -48,6 +48,7 @@ from app.routes import mods as mods_routes
 from app.routes import loras as loras_routes
 from app.routes import world_map as world_map_routes
 from app.routes import users as users_routes
+from app.routes import ask as ask_routes
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -226,6 +227,8 @@ app.include_router(world_map_routes.router, prefix="/api", tags=["world-map"],
 app.include_router(coop_routes.router, prefix="/api/adventures", tags=["coop"],
                    dependencies=_protected)
 app.include_router(coop_routes.join_router, prefix="/api/coop", tags=["coop"],
+                   dependencies=_protected)
+app.include_router(ask_routes.router, prefix="/api/adventures", tags=["ask"],
                    dependencies=_protected)
 
 # --- Grok (G4): eventos em SSE. Fora do _protected porque o EventSource do

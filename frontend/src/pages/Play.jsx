@@ -70,6 +70,7 @@ import {
   Upload,
   Puzzle,
   Type,
+  HelpCircle,
 } from 'lucide-react'
 
 // Dock de retratos 2D, carregado sob demanda.
@@ -458,6 +459,7 @@ export default function Play() {
   const [mapOpen, setMapOpen] = useState(false)
   // Conversa aberta pelo retrato da cena (card do NPC) e o replay por cima do jogo.
   const [talkCard, setTalkCard] = useState(null)
+  const [askOpen, setAskOpen] = useState(false)
   const [novelOpen, setNovelOpen] = useState(false)
   const focusComposerRef = useRef(false)
   const closeMap = useCallback(() => setMapOpen(false), [])
@@ -1053,6 +1055,7 @@ export default function Play() {
   }, [novelOpen])
   useEffect(() => {
     setTalkCard(null)
+    setAskOpen(false)
     setNovelOpen(false)
   }, [id])
 
@@ -1972,6 +1975,9 @@ export default function Play() {
                 <MenuItem icon={Activity} onClick={() => { setMobileMenuOpen(false); setFeedOpen(true) }}>
                   Atividade do mundo
                 </MenuItem>
+                <MenuItem icon={HelpCircle} onClick={() => { setMobileMenuOpen(false); setAskOpen(true) }}>
+                  Perguntar ao narrador
+                </MenuItem>
                 {canShare && (
                   <>
                     <div className="my-1 h-px bg-subtle" />
@@ -2465,12 +2471,12 @@ export default function Play() {
           }}
         />
       )}
-      {talkCard && (
+      {(talkCard || askOpen) && (
         <SceneConversation
           adventureId={id}
           card={talkCard}
-          onClose={() => setTalkCard(null)}
-          onOpenSheet={() => { setTalkCard(null); openNpcs() }}
+          onClose={() => { setTalkCard(null); setAskOpen(false) }}
+          onOpenSheet={() => { setTalkCard(null); setAskOpen(false); openNpcs() }}
         />
       )}
       {novelOpen && (
