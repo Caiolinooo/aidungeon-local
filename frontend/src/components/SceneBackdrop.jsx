@@ -41,6 +41,25 @@ function namedIn(text, title) {
   return text.toLowerCase().includes(title.trim().toLowerCase())
 }
 
+// Tela larga (1280 px ou mais): os cartões do elenco saem de cima da pintura e
+// vão para a margem (Play.css), então a faixa de versões cabe dentro dela.
+const WIDE_STAGE = '(min-width: 1280px)'
+
+function useWideStage() {
+  const [wide, setWide] = useState(
+    () => typeof window !== 'undefined' && Boolean(window.matchMedia?.(WIDE_STAGE).matches),
+  )
+  useEffect(() => {
+    const query = window.matchMedia?.(WIDE_STAGE)
+    if (!query) return undefined
+    const sync = () => setWide(query.matches)
+    sync()
+    query.addEventListener('change', sync)
+    return () => query.removeEventListener('change', sync)
+  }, [])
+  return wide
+}
+
 export default function SceneBackdrop({
   adventureId,
   storyText,
@@ -80,6 +99,7 @@ export default function SceneBackdrop({
     onChanged: resyncScene,
     toast,
   })
+  const wideStage = useWideStage()
 
   useEffect(() => {
     if (!adventureId || generating) return undefined
@@ -246,6 +266,7 @@ export default function SceneBackdrop({
   }
 
   return (
+    <>
     <section className="play-scene relative min-h-0 shrink overflow-hidden border-b border-subtle bg-black max-md:max-h-[28svh] max-sm:[html.kb-open_&]:h-16 max-sm:[html.kb-open_&]:max-h-16">
       <div className="play-media-frame relative flex min-h-0 w-full max-h-full items-center justify-center bg-black">
       {backdropUrl && (
@@ -302,8 +323,9 @@ export default function SceneBackdrop({
               />
             )}
             {sourceImageId && scene.signature && !playingClip && <SceneArtChip art={sceneArt} />}
-            {/* Logo abaixo do botão, à direita: embaixo ficam os cartões do elenco. */}
-            {!playingClip && (
+            {/* Logo abaixo do botão, à direita: em tela larga os cartões do elenco
+                ficam na margem esquerda, longe daqui. */}
+            {!playingClip && wideStage && (
               <div className="max-w-[min(30rem,calc(100vw-2rem))]">
                 <SceneArtStrip art={sceneArt} imagesEnabled={scene.backdrop?.status !== 'disabled'} />
               </div>
@@ -321,5 +343,15 @@ export default function SceneBackdrop({
       </div>
       </div>
     </section>
+    {/* Versões da arte fora da tela larga: uma faixa própria logo abaixo da
+        pintura. Sobre ela não cabe ao lado dos cartões do elenco e do botão
+        "Ocultar" quando a cena encolhe (celular, rodada simultânea aberta).
+        Play.css sobe os cartões a altura desta faixa. */}
+    {sceneArt.open && !playingClip && !wideStage && (
+      <div className="play-scene-versions">
+        <SceneArtStrip art={sceneArt} imagesEnabled={scene.backdrop?.status !== 'disabled'} />
+      </div>
+    )}
+    </>
   )
 }
