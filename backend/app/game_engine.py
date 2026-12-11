@@ -731,7 +731,8 @@ def _world_undo_apply(conn: sqlite3.Connection, adventure_id: str, undo: dict) -
             db.update_card(conn, adventure_id, str(card_id), {"sheet": sheet})
     if isinstance(undo.get("ui_state"), dict):
         db.update_adventure_ui_state(conn, adventure_id, undo["ui_state"])
-    conn.execute("DELETE FROM npc_memories WHERE adventure_id=? AND rowid > ?",
+    # Conversa particular com NPC não é fruto do turno: refazer a narração não a apaga.
+    conn.execute("DELETE FROM npc_memories WHERE adventure_id=? AND rowid > ? AND kind<>'dialogue'",
                  (adventure_id, int(undo.get("memory_rowid") or 0)))
     kept = undo.get("resolution")
     if isinstance(kept, dict) and kept.get("action_id"):

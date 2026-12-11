@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { request } from '../../api.js'
 import { chatBlocks, chatKeySends } from '../sceneTalk.js'
+import { chatStarters } from '../../api/narrator.js'
+import { starterChips } from '../askNarrator.js'
 
 // Conversa privada com um NPC (POST /cards/:id/chat). Não avança o turno: a
 // troca vira memória "dialogue" do NPC, e o narrador a lê nos próximos turnos.
@@ -14,6 +16,7 @@ export default function NpcConversation({ adventureId, card, embedded = false })
   // histórico, quando a janela já guardou quem a abriu (para devolver o foco).
   const [loading, setLoading] = useState(embedded)
   const [error, setError] = useState('')
+  const [starters, setStarters] = useState([])
   const retry = useRef(null)
   const logRef = useRef(null)
   const areaRef = useRef(null)
@@ -29,6 +32,17 @@ export default function NpcConversation({ adventureId, card, embedded = false })
     }).catch(err => { if (active) setError(err.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
+  }, [open, adventureId, card.id])
+
+  // Frases de abertura: três sugestões ao abrir. Só preenchem o campo.
+  useEffect(() => {
+    if (!open) return undefined
+    const ctrl = new AbortController()
+    setStarters([])
+    chatStarters(adventureId, card.id, { signal: ctrl.signal })
+      .then((data) => setStarters(starterChips(data?.starters)))
+      .catch(() => {})
+    return () => ctrl.abort()
   }, [open, adventureId, card.id])
 
   useEffect(() => {
@@ -88,6 +102,21 @@ export default function NpcConversation({ adventureId, card, embedded = false })
       {busy && <p className="pl-3 text-xs text-muted" role="status">{card.title} está pensando…</p>}
     </div>
     {error && <p role="alert" className="text-sm text-danger-300">{error}</p>}
+    {starters.length > 0 && !message.trim() && !busy && (
+      <div className="flex flex-wrap gap-1.5" aria-label="Sugestões para começar a conversa">
+        {starters.map((line) => (
+          <button
+            key={line}
+            type="button"
+            title="Preenche o campo; você ainda pode editar antes de enviar"
+            onClick={() => { setMessage(line); areaRef.current?.focus() }}
+            className="min-h-9 rounded-full border border-subtle bg-surface px-3 py-1 text-left text-xs text-secondary hover:border-accent-pri/60 hover:text-primary"
+          >
+            {line}
+          </button>
+        ))}
+      </div>
+    )}
     <label htmlFor={fieldId} className="sr-only">Mensagem a {card.title}</label>
     <textarea id={fieldId} ref={areaRef}
       className="w-full rounded border border-subtle bg-surface p-2 text-sm text-primary outline-none focus:border-accent-pri"

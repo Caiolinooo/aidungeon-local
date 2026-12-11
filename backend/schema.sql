@@ -615,3 +615,13 @@ CREATE TABLE IF NOT EXISTS coop_invites (
   expires_at TEXT NOT NULL,
   revoked_at TEXT
 );
+
+-- Conversa privada com NPC e voz por jogador (migration 052).
+ALTER TABLE npc_memories ADD COLUMN username TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS user_voice_prefs (
+  username TEXT PRIMARY KEY,
+  voice_speed REAL NOT NULL DEFAULT 1.0,
+  voice_volume REAL NOT NULL DEFAULT 1.0,
+  updated_at TEXT NOT NULL
+);
