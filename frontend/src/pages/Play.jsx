@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense, lazy } from 'react'
 import { createLiveNarrator, markLiveAction } from '../liveNarration.js'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, API_BASE } from '../api.js'
 import { getToken } from '../auth.js'
 import { streamGeneration } from '../sse.js'
@@ -37,7 +37,8 @@ import MiniHud from '../components/MiniHud.jsx'
 import TurnResultCard from '../components/TurnResultCard.jsx'
 import SceneConversation from '../components/SceneConversation.jsx'
 import { castCardAction } from '../components/sceneTalk.js'
-import { friendlyTurnError, turnErrorKind } from '../components/playMessages.js'
+import { copyPlayPath, friendlyTurnError, turnErrorKind } from '../components/playMessages.js'
+import { duplicateAdventure } from '../api/portability.js'
 import { talkKey, talkTargets } from '../components/feedTalk.js'
 import RecapCard, { useRecap } from '../components/RecapCard.jsx'
 import {
@@ -69,6 +70,7 @@ import {
   ChevronRight,
   X,
   MoreHorizontal,
+  CopyPlus,
   Activity,
   SlidersHorizontal,
   Users,
@@ -402,6 +404,7 @@ const StoryFeedItem = memo(function StoryFeedItem({
 
 export default function Play() {
   const { id } = useParams()
+  const navigate = useNavigate()
   const toast = useToast()
   const { readerPrefs, theme } = useTheme()
 
@@ -426,6 +429,7 @@ export default function Play() {
   // Sugestões pedidas pelo botão "ideias": aparecem mesmo com texto no campo.
   const [ideasBusy, setIdeasBusy] = useState(false)
   const [ideasPinned, setIdeasPinned] = useState(false)
+  const [duplicating, setDuplicating] = useState(false)
   const [webSources, setWebSources] = useState([])
   const [inputDirty, setInputDirty] = useState(false)
   const [dockRefresh, setDockRefresh] = useState(0)
@@ -1747,6 +1751,23 @@ export default function Play() {
     setInject({ text: fill.text, type: fill.type, nonce: Date.now() })
   }
 
+  // Ramo independente da campanha, aberto na hora (o mesmo "Duplicar" do início).
+  const duplicateCampaign = async () => {
+    if (duplicating) return
+    setDuplicating(true)
+    toast('Duplicando a campanha…', 'ok')
+    try {
+      const copy = await duplicateAdventure(id)
+      toast(`Cópia criada: “${copy?.title || 'cópia'}”`, 'ok')
+      const path = copyPlayPath(copy)
+      if (path) navigate(path)
+    } catch (e) {
+      toast(e.message || 'Não foi possível duplicar a campanha.')
+    } finally {
+      setDuplicating(false)
+    }
+  }
+
   // Botão "ideias" do compositor: pede as sugestões na hora.
   const askIdeas = async () => {
     if (ideasBusy || generating || actionLocked || adventureOver) return
@@ -2015,6 +2036,13 @@ export default function Play() {
                 </MenuItem>
                 <MenuItem icon={Activity} onClick={() => { setMobileMenuOpen(false); setFeedOpen(true) }}>
                   Atividade do mundo
+                </MenuItem>
+                <MenuItem
+                  icon={duplicating ? LoaderCircle : CopyPlus}
+                  disabled={duplicating || generating}
+                  onClick={() => { setMobileMenuOpen(false); duplicateCampaign() }}
+                >
+                  {duplicating ? 'Duplicando…' : 'Duplicar campanha'}
                 </MenuItem>
                 {canShare && (
                   <>
