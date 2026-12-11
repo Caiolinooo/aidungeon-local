@@ -1212,8 +1212,13 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
                        transport: Any,
                        user: str = "",
                        cancel: threading.Event | None = None,
-                       generation_id: str = "") -> Iterator[dict]:
-    """Gerador de eventos. Contexto = ações atuais (retry: sem a antiga)."""
+                       generation_id: str = "",
+                       turn_runner: Any = None) -> Iterator[dict]:
+    """Gerador de eventos. Contexto = ações atuais (retry: sem a antiga).
+
+    `turn_runner`: no lugar de `sim_engine.run_turn` (a rodada da mesa resolve
+    cada jogador pelo motor e devolve uma resolução só; ver `coop.round_runner`).
+    """
 
     def events() -> Iterator[dict]:
         full: list[str] = []
@@ -1264,7 +1269,7 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
             if player_action is not None and retry_of is None:
                 outcome = yield from _run_turn_phase(
                     adventure_id, "intent",
-                    lambda: sim_engine.run_turn(
+                    lambda: (turn_runner or sim_engine.run_turn)(
                         adventure_id, adventure, player_action, actions, user,
                         llm_cfg, cfg, transport, cancel=cancel,
                     ))
@@ -1679,7 +1684,8 @@ def handle_action(adventure_id: str, type_: str, text: str,
                   transport: Any = None, *,
                   web_search: bool = False,
                   user: str = "",
-                  cancel: threading.Event | None = None) -> Iterator[dict]:
+                  cancel: threading.Event | None = None,
+                  turn_runner: Any = None) -> Iterator[dict]:
     """POST /action: persiste a ação do jogador e streama a resposta da IA."""
     adventure = _adventure_or_404(adventure_id)
     if type_ not in db.PLAYER_TYPES:
@@ -1721,7 +1727,7 @@ def handle_action(adventure_id: str, type_: str, text: str,
                               retry_of=None, retry_count=0,
                               web_search=web_search, raw_query_text=text,
                               transport=transport, user=user, cancel=cancel,
-                              generation_id=generation_id)
+                              generation_id=generation_id, turn_runner=turn_runner)
 
 
 def _meta_command_events(adventure_id: str, cmd: meta_commands.MetaCommand,

@@ -2,7 +2,9 @@
 
 `death` no mundo: `permadeath` (morrer encerra como derrota; vale sempre, a não
 ser que o mundo diga `false`) e `instructions` (como narrar a volta quando não é
-permanente). Antes do mundo, a natureza do personagem decide (`nature.resolve_death`):
+permanente). Numa mesa com mais de um lugar (`sim["seats"]`, gravado por
+`coop.sync_seats`), a morte permanente tira só aquele personagem; a aventura
+acaba quando todos os lugares estão mortos. Antes do mundo, a natureza do personagem decide (`nature.resolve_death`):
 imortal sobrevive, quem tem volta (pena de fênix) volta. `end_game`:
 instrução ao narrador para cada final. O efeito de gatilho `end_game`
 encerra; aventura encerrada recusa ações até o dono reabrir.
@@ -26,6 +28,9 @@ DEFAULT_DEATH = (
     "ferido e com um custo real (algo perdido, alguém capturado, tempo gasto)."
 )
 PERMADEATH_LINE = "O personagem do jogador morreu. Narre a morte sem reverter."
+TABLE_DEATH_LINE = ("[Morte na mesa] {name} morreu de vez. Narre a morte sem reverter. "
+                    "A aventura continua para os outros personagens.")
+TABLE_WIPE_TEXT = "Todos os personagens morreram."
 
 
 def _text(value, limit: int) -> str:
@@ -121,6 +126,7 @@ def _stand(actor: dict, cause: str, revived: bool) -> None:
     if "hp" in actor:
         actor["hp"] = max(1, int(actor.get("hp") or 0)) if not revived else 1
     actor.pop("dead", None)
+    actor.pop("death", None)
     actor["down"] = False
     if revived:
         _refill(actor)
@@ -136,6 +142,21 @@ def _refill(actor: dict) -> None:
             needs[need] = max(int(needs.get(need) or 0), 50)
     if isinstance(actor.get("deprivation"), dict):
         actor["deprivation"] = {key: 0 for key in actor["deprivation"]}
+
+
+def living_seats(sim: dict, actor: dict) -> list[str]:
+    """Chaves dos OUTROS lugares da mesa que ainda têm personagem vivo.
+
+    `sim["seats"]` lista os lugares (um por jogador com personagem). Lugar sem
+    actor no motor ainda não agiu e conta como vivo. Sem a lista (jogo solo), [].
+    """
+    seats = sim.get("seats") if isinstance(sim.get("seats"), list) else []
+    actors = sim.get("actors") if isinstance(sim.get("actors"), dict) else {}
+    own = next((key for key, row in actors.items() if row is actor), None)
+    if own is None or own not in seats:
+        return []
+    return [key for key in seats if key != own
+            and not (isinstance(actors.get(key), dict) and actors[key].get("dead"))]
 
 
 def resolve_player_death(sim: dict, actor: dict, nat: dict | None, cause: str) -> dict:
@@ -168,11 +189,20 @@ def resolve_player_death(sim: dict, actor: dict, nat: dict | None, cause: str) -
         rules = death_rules(sim)
         if rules["permadeath"]:
             actor["dead"] = True
+            actor["death"] = {"cause": cause, "turn": int(sim.get("turn") or 0)}
             verdict["permadeath"] = True
-            story.queue(sim, PERMADEATH_LINE)
-            note = finish(sim, "lose", "O personagem morreu.")
-            if note:
-                verdict["notes"].append(note)
+            name = str(actor.get("name") or "").strip() or "O personagem"
+            if living_seats(sim, actor):
+                # Mesa compartilhada: só este personagem sai; os outros seguem jogando.
+                verdict["table_continues"] = True
+                story.queue(sim, TABLE_DEATH_LINE.format(name=name))
+                verdict["notes"].append(f"{name} morreu. A mesa continua com os outros personagens.")
+            else:
+                wiped = isinstance(sim.get("seats"), list) and len(sim["seats"]) > 1
+                story.queue(sim, PERMADEATH_LINE)
+                note = finish(sim, "lose", TABLE_WIPE_TEXT if wiped else "O personagem morreu.")
+                if note:
+                    verdict["notes"].append(note)
         else:
             story.queue(sim, f"[Queda] {rules['instructions']}")
             if cause in _DEPRIVED:

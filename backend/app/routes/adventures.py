@@ -586,6 +586,9 @@ def post_sharing(adventure_id: str, body: AdventureShareCreate,
                                         "cannot share the adventure with its owner")
         if get_user(conn, username) is None:
             raise GameError(404, "user_not_found", f"user {username} not found")
+        if username not in db.list_shares(conn, adventure_id):
+            from app import coop
+            coop.require_seat(conn, adv)
         try:
             db.share_adventure(conn, adventure_id, username)
         except sqlite3.IntegrityError:
@@ -696,5 +699,14 @@ def post_life_tick(adventure_id: str,
 
 
 @router.post("/{adventure_id}/undo")
-def post_undo(adventure_id: str) -> dict:
-    return game_engine.handle_undo(adventure_id)
+def post_undo(adventure_id: str,
+              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Mesa com outros participantes: só o dono desfaz (ver `coop.require_undo`)."""
+    from app import coop
+    with db.session() as conn:
+        adv = _visible_adventure(conn, adventure_id, info.user)
+        last_round = coop.require_undo(conn, adv, info.user)
+    result = game_engine.handle_undo(adventure_id)
+    if coop.after_undo(adventure_id, last_round, [row["id"] for row in result["removed"]]):
+        coop.notify(adventure_id, info.user)
+    return result

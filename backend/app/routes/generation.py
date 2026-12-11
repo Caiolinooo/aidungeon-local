@@ -64,6 +64,7 @@ def _require_character(conn, adv: dict, username: str) -> None:
         if db.player_character(conn, adv["id"], username) is None:
             raise GameError(428, "character_required",
                             "crie seu personagem para jogar")
+        coop.require_alive(conn, adv, username)
 
 
 def _require_turn(adventure_id: str, info: auth.AuthInfo, *,

@@ -495,6 +495,34 @@ def _matching_card(cards: list[dict], target: str) -> dict | None:
     return None
 
 
+_PVP_KINDS = ("attack", "take")
+
+
+def player_target(intent: dict, cards: list[dict], actor_key_: str) -> str:
+    """Nome do personagem de OUTRO jogador que este ataque ou furto mira; "" se nenhum.
+
+    Ataque: o alvo é o personagem (nome inteiro ou uma palavra dele). Pegar: o alvo,
+    ou o nome dele dentro do item ("a bolsa de Lira").
+    """
+    from app.sim.state import actor_key
+    kind = (intent or {}).get("kind")
+    if kind not in _PVP_KINDS:
+        return ""
+    target = set(fold((intent or {}).get("target") or "").split())
+    item = set(fold((intent or {}).get("item") or "").split()) if kind == "take" else set()
+    for card in cards or []:
+        owner = card.get("player_username") if isinstance(card, dict) else ""
+        if not owner or actor_key(owner) == actor_key_:
+            continue
+        title = " ".join(str(card.get("title") or "").split())
+        words = {word for word in fold(title).split() if len(word) > 2}
+        if not words:
+            continue
+        if (target and (target <= set(fold(title).split()) or words <= target)) or (words & item):
+            return title
+    return ""
+
+
 def _on_kill(out: Resolution, actor: dict, pack: dict, foe: dict, rng, state: dict | None = None, *,
              cause: str = "") -> None:
     _step(out, "kill", f"{foe.get('name')} morre.")

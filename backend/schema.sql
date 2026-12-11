@@ -558,7 +558,15 @@ CREATE TABLE IF NOT EXISTS coop_tables (
   enabled INTEGER NOT NULL DEFAULT 0,
   absence_policy TEXT NOT NULL DEFAULT 'wait',
   updated_at TEXT NOT NULL,
-  updated_by TEXT NOT NULL DEFAULT ''
+  updated_by TEXT NOT NULL DEFAULT '',
+  -- 049: lugares, cronômetro, vez pulada e PvP (migrations/049_coop_table_rules.sql)
+  max_seats INTEGER NOT NULL DEFAULT 5,
+  round_timer_s INTEGER NOT NULL DEFAULT 0,
+  turn_timeout_s INTEGER NOT NULL DEFAULT 0,
+  pvp INTEGER NOT NULL DEFAULT 0,
+  turn_seen_user TEXT NOT NULL DEFAULT '',
+  turn_since TEXT,
+  chat_rev INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS coop_rounds (
@@ -574,6 +582,8 @@ CREATE TABLE IF NOT EXISTS coop_rounds (
   created_at TEXT NOT NULL,
   started_at TEXT,
   resolved_at TEXT,
+  timer_started_at TEXT,
+  npc_lines TEXT NOT NULL DEFAULT '[]',
   UNIQUE (adventure_id, number)
 );
 
@@ -604,6 +614,11 @@ CREATE TABLE IF NOT EXISTS coop_chat (
   client_id TEXT NOT NULL,
   text TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'chat',
+  to_user TEXT NOT NULL DEFAULT '',
+  reply_to INTEGER,
+  edited_at TEXT,
+  deleted_at TEXT,
   UNIQUE (adventure_id, username, client_id)
 );
 
