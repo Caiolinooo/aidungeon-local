@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { fetchMediaImage } from '../api/media.js'
 import GalleryThumb from './GalleryThumb.jsx'
 import ImagePicker from './ImagePicker.jsx'
+import WorldVoicePicker from './WorldVoicePicker.jsx'
 import { cardMediaKind, isActive, jobForCard, jobStatusText, queueRows, queueSummary } from './scenarioMediaView.js'
 
 const btn = 'rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40'
@@ -24,6 +25,17 @@ export default function ScenarioCardMedia({ card, media, busy = false, onPatch }
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
+      {/* Voz do mundo: o id fica na ficha e vira a voz quando a aventura nasce. */}
+      {kind === 'portrait' && (media.voices || []).length > 0 && (
+        <WorldVoicePicker
+          voices={media.voices}
+          groups={media.voiceGroups}
+          value={card.voice_id || ''}
+          mode="id"
+          disabled={busy}
+          onPick={(voice) => onPatch({ voice_id: voice ? voice.id : null })}
+        />
+      )}
       {card.image_id ? (
         <GalleryThumb
           imageId={card.image_id}

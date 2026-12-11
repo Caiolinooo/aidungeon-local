@@ -139,6 +139,7 @@ export default function ScenarioEditor() {
   // Imagens das fichas (retrato de NPC, ilustração de local) antes do jogo.
   const media = useScenarioMedia(isEdit ? id : '', {
     toast,
+    rev: worldRev,
     onImage: (title, imageId) => setForm((f) => ({
       ...f, story_cards: applyCardImage(f.story_cards, title, imageId),
     })),

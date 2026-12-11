@@ -2,10 +2,13 @@
 // devolve a imagem pronta para a ficha do formulário (`onImage(título, id)`).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cancelScenarioMediaJob, listScenarioMediaJobs, requestCardMedia } from '../api/media.js'
+import { getWorldVoices } from '../api/soundtrack.js'
 import { hasActive, mediaErrorText, newlyDone } from './scenarioMediaView.js'
 
-export function useScenarioMedia(scenarioId, { onImage, toast } = {}) {
+export function useScenarioMedia(scenarioId, { onImage, toast, rev = 0 } = {}) {
   const [jobs, setJobs] = useState([])
+  // Elenco de vozes declarado no JSON de mundo (`rev` muda quando ele é salvo).
+  const [cast, setCast] = useState({ voices: [], tag_groups: {} })
   const jobsRef = useRef([])
   const onImageRef = useRef(onImage)
   onImageRef.current = onImage
@@ -32,6 +35,20 @@ export function useScenarioMedia(scenarioId, { onImage, toast } = {}) {
     setJobs([])
     reload()
   }, [scenarioId, reload])
+
+  useEffect(() => {
+    if (!scenarioId) {
+      setCast({ voices: [], tag_groups: {} })
+      return undefined
+    }
+    let alive = true
+    getWorldVoices('scenario', scenarioId)
+      .then((data) => { if (alive) setCast({ voices: data.voices || [], tag_groups: data.tag_groups || {} }) })
+      .catch(() => { /* sem elenco: as fichas seguem sem voz do mundo */ })
+    return () => {
+      alive = false
+    }
+  }, [scenarioId, rev])
 
   const active = hasActive(jobs)
   useEffect(() => {
@@ -64,5 +81,5 @@ export function useScenarioMedia(scenarioId, { onImage, toast } = {}) {
     reload()
   }, [scenarioId, reload, toast])
 
-  return { scenarioId, jobs, request, cancel }
+  return { scenarioId, jobs, request, cancel, voices: cast.voices, voiceGroups: cast.tag_groups }
 }
