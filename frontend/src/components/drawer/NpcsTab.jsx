@@ -3,6 +3,7 @@ import CharacterCatalog from './CharacterCatalog.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api.js'
 import { useNpcVoices } from '../../hooks/useNpcVoices.js'
+import WorldVoicePicker from '../WorldVoicePicker.jsx'
 import NpcVoicePreview from './NpcVoicePreview.jsx'
 import { useToast } from '../Toast.jsx'
 import VoiceCloneModal from '../VoiceCloneModal.jsx'
@@ -746,6 +747,7 @@ function NpcRow({
             )}
             <NpcVoicePreview voice={form.voice} name={form.title} description={form.entry} adventureId={adventureId} />
           </label>
+          <WorldVoicePicker id={adventureId} value={form.voice} onPick={(voice) => setForm((f) => ({ ...f, voice: voice.voice }))} />
           <button
             onClick={() => setSheetOpen((o) => !o)}
             className="flex items-center gap-1 text-left text-xs font-semibold uppercase tracking-wide text-muted hover:text-secondary"

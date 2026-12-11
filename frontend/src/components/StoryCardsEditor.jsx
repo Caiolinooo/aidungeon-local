@@ -1,7 +1,9 @@
+import ScenarioCardMedia from './ScenarioCardMedia.jsx'
 import TagInput from './TagInput.jsx'
 
 // Lista de fichas compartilhada pelo modal "Generate with AI" e pelo
 // ScenarioEditor. `children` entra na barra do cabeçalho, ao lado do 🌐 web.
+// `media` (useScenarioMedia) liga a imagem por ficha; sem ele nada aparece.
 const inputCls =
   'w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-600 disabled:opacity-60'
 
@@ -14,6 +16,7 @@ export default function StoryCardsEditor({
   onAiCard,
   webOn = false,
   onToggleWeb,
+  media,
   children,
 }) {
   const list = Array.isArray(cards) ? cards : []
@@ -101,6 +104,9 @@ export default function StoryCardsEditor({
             placeholder="Texto da ficha injetado no contexto da IA"
             className={`${inputCls} mt-2 resize-y`}
           />
+          {media && (
+            <ScenarioCardMedia card={card} media={media} busy={busy} onPatch={(fields) => patch(i, fields)} />
+          )}
         </div>
       ))}
 

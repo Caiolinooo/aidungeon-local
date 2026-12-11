@@ -148,6 +148,9 @@ def _copy_scenario_cards(conn, adventure_id: str, cards: list) -> dict[str, str]
             portrait_prompt=card.get("portrait_prompt") or "",
             sheet=_copy_sheet(card.get("sheet")),
         )
+        # Arte feita no editor do mundo: a aventura já nasce com ela.
+        from app import world_media
+        world_media.install_card_art(conn, adventure_id, created, card)
         key = card.get("key") or card.get("id")
         if key:
             copied[str(key)] = created["id"]
@@ -365,6 +368,9 @@ def create_adventure(body: AdventureCreate,
         if (body.initial_mode or body.premade_name or body.character_name
                 or body.starting_trait or body.hero_id):
             _configure_start(conn, adventure_id, info.user, body)
+        # Vozes do mundo: `voice_id` de fichas e personagens prontos vira `card.voice`.
+        from app import world_voices
+        world_voices.apply_to_adventure(conn, adventure_id, sc)
     if body.scenario_id or body.publication_id:
         _enqueue_creation_jobs(adventure_id)
         try:

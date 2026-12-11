@@ -16,6 +16,10 @@ import StoryCardsEditor from '../components/StoryCardsEditor.jsx'
 import WorldConfigEditor from '../components/WorldConfigEditor.jsx'
 import ScenarioMods from '../components/ScenarioMods.jsx'
 import ScenarioLoras from '../components/ScenarioLoras.jsx'
+import ScenarioSoundtrack from '../components/ScenarioSoundtrack.jsx'
+import { ScenarioMediaQueue } from '../components/ScenarioCardMedia.jsx'
+import { useScenarioMedia } from '../components/useScenarioMedia.js'
+import { applyCardImage } from '../components/scenarioMediaView.js'
 import { useConfirm } from '../confirm.jsx'
 
 // Editor de Scenario.
@@ -131,6 +135,15 @@ export default function ScenarioEditor() {
   const opRef = useRef(false)
 
   const busy = pending !== null || regen !== null
+
+  // Imagens das fichas (retrato de NPC, ilustração de local) antes do jogo.
+  const media = useScenarioMedia(isEdit ? id : '', {
+    toast,
+    rev: worldRev,
+    onImage: (title, imageId) => setForm((f) => ({
+      ...f, story_cards: applyCardImage(f.story_cards, title, imageId),
+    })),
+  })
 
   const load = useCallback(async () => {
     if (!id) return
@@ -606,6 +619,9 @@ export default function ScenarioEditor() {
           />
         </label>
 
+        {/* Mídia do mundo: fila das imagens pedidas nas fichas abaixo. */}
+        {isEdit && <ScenarioMediaQueue media={media} />}
+
         <div className="block">
           {fieldHeader('tags', 'Tags')}
           <TagInput
@@ -642,6 +658,7 @@ export default function ScenarioEditor() {
             onAiCard={(index) => openRefine(`card-${index}`)}
             webOn={webOn}
             onToggleWeb={setWebOn}
+            media={media}
           >
             <button type="button" onClick={() => openRefine('card-new')} disabled={busy} className={miniBtnCls}>
               + Ficha com IA
@@ -680,6 +697,7 @@ export default function ScenarioEditor() {
 
       {isEdit && <ScenarioMods key={`mods-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
       {isEdit && <ScenarioLoras key={`loras-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
+      {isEdit && <ScenarioSoundtrack key={`trilha-${id}`} scenarioId={id} />}
       {isEdit && <WorldConfigEditor key={`${id}-${worldRev}`} scenarioId={id} />}
 
       {isEdit ? (

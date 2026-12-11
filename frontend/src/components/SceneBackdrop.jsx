@@ -8,7 +8,7 @@
 // A faixa reage à ação do jogador (flash + a frase, e o NPC citado dá um
 // passo) e ao clima (noite, fogo, chuva…) via filtro sobre a pintura.
 // O feed em si fica no fundo sólido da página: a imagem não atravessa a prosa.
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { playerDisplayText } from '../utils.js'
 import { useToast } from './Toast.jsx'
@@ -17,6 +17,7 @@ import { useSceneClip } from './useSceneClip.js'
 import { clipVideoDomProps, mediaDownloadName, motionPrompt, prefersReducedMotion } from '../sceneClip.js'
 import { STANCE_LABEL } from './drawer/npcBondView.js'
 import { feelingText } from './sceneEnvView.js'
+import { SceneArtChip, SceneArtStrip, useSceneArt } from './SceneArtVersions.jsx'
 
 const MOOD_RING = {
   happy: 'border-warn-300',
@@ -65,6 +66,18 @@ export default function SceneBackdrop({
       caption: scene?.backdrop?.image?.prompt || '',
       story: storyText || '',
     }),
+    toast,
+  })
+  // Versões da pintura desta cena: escolher, gerar outra, voltar à anterior.
+  const resyncScene = useCallback(() => {
+    if (!adventureId) return
+    lastSyncRef.current = Date.now()
+    api.syncScene(adventureId).then((next) => setScene(next)).catch(() => {})
+  }, [adventureId])
+  const sceneArt = useSceneArt({
+    adventureId,
+    signature: sourceImageId ? scene?.signature || '' : '',
+    onChanged: resyncScene,
     toast,
   })
 
@@ -288,10 +301,12 @@ export default function SceneBackdrop({
                 chipClass="rounded-full border border-subtle bg-canvas/90 px-2.5 py-1 text-[10px] font-medium text-primary hover:bg-elevated transition disabled:opacity-40"
               />
             )}
+            {sourceImageId && scene.signature && !playingClip && <SceneArtChip art={sceneArt} />}
           </div>
         </div>
 
         <div className={`mt-auto flex min-h-0 min-w-0 flex-col gap-1 ${playingClip ? 'pb-7' : ''}`}>
+        {!playingClip && <SceneArtStrip art={sceneArt} imagesEnabled={scene.backdrop?.status !== 'disabled'} />}
         <p className={`truncate text-center text-[11px] leading-tight text-secondary ${
           playingClip ? 'hidden' : line ? '' : 'invisible'
         }`}>

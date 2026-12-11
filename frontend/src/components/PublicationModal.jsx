@@ -5,6 +5,7 @@ import { patchPublication, publishPublication } from '../api/publications.js'
 import CatalogCard from './catalog/CatalogCard.jsx'
 import PublicationControls, { controlsFrom } from './catalog/PublicationControls.jsx'
 import { controlsPatch, parseTags, previewItem, publicationPath } from './catalog/catalogView.js'
+import CoverPickerButton from './CoverPickerButton.jsx'
 import Modal from './Modal.jsx'
 import { useToast } from './Toast.jsx'
 
@@ -59,6 +60,7 @@ export default function PublicationModal({ adventure, onClose }) {
           onChange={(event) => setForm({ ...form, tags: event.target.value })} />
         <input aria-label="URL da capa" value={form.cover_image} placeholder="URL da capa (opcional)" className={inputCls}
           onChange={(event) => setForm({ ...form, cover_image: event.target.value })} />
+        <CoverPickerButton onChange={(cover_image) => setForm((current) => ({ ...current, cover_image }))} />
         <PublicationControls value={controls} onChange={setControls} showPinned idPrefix="publish" />
         <div data-testid="publication-preview">
           <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500">Como aparece no catálogo</div>

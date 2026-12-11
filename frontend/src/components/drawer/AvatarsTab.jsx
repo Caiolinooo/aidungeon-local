@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../../api.js'
 import { useToast } from '../Toast.jsx'
 import { useSceneClip } from '../useSceneClip.js'
 import PortraitAvatar2D from '../avatar/PortraitAvatar2D.jsx'
 import { parseSheet, visualStateOf } from '../avatar/avatarMotion.js'
+import { setCardArt } from '../../api/media.js'
+import ImagePicker from '../ImagePicker.jsx'
 
 function fieldText(value) {
   const text = String(value ?? '').trim()
@@ -19,6 +22,7 @@ export default function AvatarsTab({ adventure }) {
   const toast = useToast()
   const [cards, setCards] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
+  const [picking, setPicking] = useState(false)
 
   const reload = useCallback(async () => {
     try {
@@ -63,7 +67,8 @@ export default function AvatarsTab({ adventure }) {
   if (npcs.length === 0) {
     return (
       <p className="text-sm text-muted">
-        Nenhum personagem ainda. Crie fichas na aba NPCs para ver os retratos.
+        Nenhum personagem ainda. Crie fichas na aba NPCs para ver os retratos.{' '}
+        <Link to="/galeria" className="text-accent-pri hover:underline">Abrir galeria</Link>
       </p>
     )
   }
@@ -73,9 +78,13 @@ export default function AvatarsTab({ adventure }) {
 
   return (
     <div>
-      <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-secondary">
-        Retratos ({npcs.length})
-      </h3>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-secondary">
+          Retratos ({npcs.length})
+        </h3>
+        {/* Todas as imagens das minhas aventuras, com favoritas e coleções. */}
+        <Link to="/galeria" className="text-xs text-accent-pri hover:underline">Abrir galeria</Link>
+      </div>
 
       <div className="mb-3 flex gap-2 overflow-x-auto pb-1">
         {npcs.map((c) => {
@@ -117,6 +126,29 @@ export default function AvatarsTab({ adventure }) {
       />
       {!selected.portrait?.id && (
         <p className="mt-2 text-xs text-muted">Este personagem ainda não tem retrato.</p>
+      )}
+      <button
+        type="button"
+        onClick={() => setPicking(true)}
+        className="mt-2 rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary hover:bg-elevated hover:text-primary"
+      >
+        Usar imagem da galeria como retrato
+      </button>
+      {picking && (
+        <ImagePicker
+          title={`Retrato de ${selected.title || 'personagem'}`}
+          kind="portrait"
+          onClose={() => setPicking(false)}
+          onPick={async (item) => {
+            setPicking(false)
+            try {
+              await setCardArt(adventure.id, selected.id, item.id)
+              reload()
+            } catch (e) {
+              toast(e.message)
+            }
+          }}
+        />
       )}
 
       <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">

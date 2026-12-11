@@ -1,7 +1,10 @@
 // Tocador da trilha: um AudioContext próprio, separado do da narração.
 //
-// fonte (laço sintetizado ou <audio> do arquivo do jogador)
+// fonte (laço sintetizado ou <audio> de um arquivo) → ganho da fonte
 //   → ganho da música (volume² × abaixamento) → analisador → saída
+//
+// Trocar de música com outra tocando cruza as duas: a antiga some enquanto
+// a nova entra, cada uma no seu ganho. Parar (stop) corta na hora.
 //
 // Nunca cria som sem play() vindo do componente. Se o navegador segura o
 // contexto em "suspended" (autoplay), o estado vira 'blocked' e o próximo
@@ -10,6 +13,7 @@
 import { renderTheme } from './soundtrackMusic.js'
 
 export const DUCK_FACTOR = 0.3
+export const CROSSFADE_SECONDS = 1.6
 const RAMP = 0.25 // constante de tempo do volume, em segundos
 const RESUME_WAIT_MS = 350
 
@@ -29,14 +33,17 @@ export function createSoundtrackPlayer({
   createObjectURL = (blob) => URL.createObjectURL(blob),
   revokeObjectURL = (url) => URL.revokeObjectURL(url),
   onState = () => {},
+  crossfadeSeconds = CROSSFADE_SECONDS,
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (id) => clearTimeout(id),
 } = {}) {
   let ctx = null
   let gain = null
   let analyser = null
-  let source = null // AudioBufferSourceNode do tema
-  let element = null // <audio> do arquivo do jogador
-  let elementNode = null
-  let elementUrl = null
+  // Voz: { source, element, elementNode, url, fade, timer }. `current` é a
+  // que vale; `leaving` são as que ainda estão sumindo no cruzamento.
+  let current = null
+  let leaving = []
   let volume = 0.5
   let ducked = false
   let state = 'idle'
@@ -78,24 +85,67 @@ export function createSoundtrackPlayer({
     }
   }
 
+  const killVoice = (voice) => {
+    if (!voice) return
+    if (voice.timer != null) clearTimer(voice.timer)
+    voice.timer = null
+    if (voice.source) {
+      try { voice.source.stop() } catch { /* já parado */ }
+      try { voice.source.disconnect() } catch { /* já desligado */ }
+    }
+    if (voice.element) {
+      try { voice.element.pause() } catch { /* elemento já parado */ }
+      try { voice.elementNode?.disconnect() } catch { /* já desligado */ }
+      voice.element.removeAttribute?.('src')
+      try { voice.element.load?.() } catch { /* sem mídia */ }
+    }
+    try { voice.fade?.disconnect() } catch { /* já desligado */ }
+    if (voice.url) revokeObjectURL(voice.url)
+    voice.source = null
+    voice.element = null
+    voice.url = null
+  }
+
   const stopSources = () => {
-    if (source) {
-      try { source.stop() } catch { /* já parado */ }
-      try { source.disconnect() } catch { /* já desligado */ }
-      source = null
+    killVoice(current)
+    current = null
+    for (const voice of leaving) killVoice(voice)
+    leaving = []
+  }
+
+  const ramp = (param, from, to, seconds) => {
+    try {
+      param.cancelScheduledValues(ctx.currentTime)
+      param.setValueAtTime(from, ctx.currentTime)
+      param.linearRampToValueAtTime(to, ctx.currentTime + seconds)
+    } catch {
+      param.value = to
     }
-    if (element) {
-      try { element.pause() } catch { /* elemento já parado */ }
-      try { elementNode?.disconnect() } catch { /* já desligado */ }
-      element.removeAttribute?.('src')
-      try { element.load?.() } catch { /* sem mídia */ }
-      element = null
-      elementNode = null
+  }
+
+  // Abre lugar para uma música nova. Devolve o ganho dela e se houve
+  // cruzamento (aí o ganho geral não volta a zero: a antiga ainda soa).
+  const openVoice = () => {
+    const crossing = Boolean(current) && state === 'playing' && crossfadeSeconds > 0
+      && ctx.state === 'running'
+    if (crossing) {
+      const old = current
+      ramp(old.fade.gain, old.fade.gain.value, 0, crossfadeSeconds)
+      old.timer = setTimer(() => {
+        leaving = leaving.filter((voice) => voice !== old)
+        killVoice(old)
+      }, crossfadeSeconds * 1000 + 80)
+      leaving.push(old)
+      current = null
+    } else {
+      stopSources()
     }
-    if (elementUrl) {
-      revokeObjectURL(elementUrl)
-      elementUrl = null
-    }
+    const fade = ctx.createGain()
+    fade.connect(gain)
+    if (crossing) ramp(fade.gain, 0, 1, crossfadeSeconds)
+    else fade.gain.value = 1
+    current = { source: null, element: null, elementNode: null, url: null, fade, timer: null }
+    return { voice: current, crossing }
   }
 
   // Tenta tirar o contexto de "suspended". true se está rodando.
@@ -111,6 +161,7 @@ export function createSoundtrackPlayer({
   const settle = async (id) => {
     const running = await tryResume()
     if (disposed || id !== token) return
+    const element = current?.element
     if (element) {
       try {
         await element.play()
@@ -147,38 +198,40 @@ export function createSoundtrackPlayer({
       if (disposed) return
       const id = ++token
       ensureContext()
-      stopSources()
+      const buffer = themeBuffer(themeId)
+      const { voice, crossing } = openVoice()
       const node = ctx.createBufferSource()
-      node.buffer = themeBuffer(themeId)
+      node.buffer = buffer
       node.loop = true
-      node.connect(gain)
-      source = node
-      applyGain(true)
+      node.connect(voice.fade)
+      voice.source = node
+      applyGain(!crossing)
       node.start()
       await settle(id)
     },
 
-    // blob: File/Blob de áudio do jogador. Toca em laço pelo <audio>.
+    // blob: File/Blob de áudio (arquivo do jogador ou faixa do servidor).
+    // Toca em laço pelo <audio>.
     async playFile(blob) {
       if (disposed) return
       const id = ++token
       ensureContext()
-      stopSources()
+      const { voice, crossing } = openVoice()
       const audio = createAudioElement()
       audio.loop = true
       audio.preload = 'auto'
-      elementUrl = createObjectURL(blob)
-      audio.src = elementUrl
-      element = audio
-      elementNode = ctx.createMediaElementSource(audio)
-      elementNode.connect(gain)
-      applyGain(true)
+      voice.url = createObjectURL(blob)
+      audio.src = voice.url
+      voice.element = audio
+      voice.elementNode = ctx.createMediaElementSource(audio)
+      voice.elementNode.connect(voice.fade)
+      applyGain(!crossing)
       await settle(id)
     },
 
     // Depois de um bloqueio: chamado num gesto do jogador.
     async resume() {
-      if (disposed || !ctx || (!source && !element)) return
+      if (disposed || !ctx || !current) return
       const id = token
       await settle(id)
     },
@@ -186,9 +239,9 @@ export function createSoundtrackPlayer({
     // Aba escondida: para o relógio de áudio sem perder a fonte.
     async suspend() {
       if (!ctx || ctx.state !== 'running') return
-      try { element?.pause() } catch { /* já pausado */ }
+      try { current?.element?.pause() } catch { /* já pausado */ }
       try { await ctx.suspend() } catch { /* já suspenso */ }
-      if (!disposed && (source || element)) setState('paused')
+      if (!disposed && current) setState('paused')
     },
 
     stop() {

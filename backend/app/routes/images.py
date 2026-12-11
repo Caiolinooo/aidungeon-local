@@ -22,8 +22,9 @@ import logging
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, File, Form, Header, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
 
 from app import look_lock, access, auth, db, death_rules, image_budget, image_client, image_english, jobs, likeness, llm_client, npc_assets, scene, settings_store
 from app import world_facts
@@ -1760,3 +1761,175 @@ def get_image(image_id: str, download: bool = Query(default=False)) -> FileRespo
         raise GameError.not_found(f"image file for {image_id} not found")
     media = _served_media_type(image)
     return FileResponse(path, media_type=media, filename=path.name if download else None)
+
+
+# ------------------------------------------------- versões da arte de cena
+# A assinatura vem de POST /scene (`signature`). O acesso à aventura é
+# barrado antes, no middleware `own_stories`.
+class SceneArtChoice(BaseModel):
+    image_id: str = Field(min_length=1, max_length=64)
+
+
+def _scene_art_ref(conn, adventure_id: str, signature: str) -> str:
+    from app import scene_art
+    if not db.get_adventure(conn, adventure_id):
+        raise GameError.not_found(f"adventure {adventure_id} not found")
+    return scene_art.scene_ref(adventure_id, signature)
+
+
+@router.get("/adventures/{adventure_id}/scene-art/{signature}")
+def get_scene_art(adventure_id: str, signature: str) -> dict:
+    """Todas as pinturas guardadas desta cena e qual delas está valendo."""
+    from app import scene_art
+    with db.session() as conn:
+        return scene_art.state(conn, adventure_id, _scene_art_ref(conn, adventure_id, signature))
+
+
+@router.post("/adventures/{adventure_id}/scene-art/{signature}/generate", status_code=202)
+def post_scene_art_generate(adventure_id: str, signature: str) -> dict:
+    """Pinta outra versão. A atual continua guardada e pode ser retomada."""
+    from app import scene_art
+    with db.session() as conn:
+        ref = _scene_art_ref(conn, adventure_id, signature)
+        if not image_client.effective_settings(conn, adventure_id)["enabled"]:
+            raise GameError(503, "image_disabled",
+                            "image generation is disabled (settings.image.enabled)")
+        job = scene_art.request_variation(conn, adventure_id, ref)
+        return {"job_id": job["id"], **scene_art.state(conn, adventure_id, ref)}
+
+
+@router.put("/adventures/{adventure_id}/scene-art/{signature}/current")
+def put_scene_art_current(adventure_id: str, signature: str, body: SceneArtChoice) -> dict:
+    from app import scene_art
+    with db.session() as conn:
+        ref = _scene_art_ref(conn, adventure_id, signature)
+        scene_art.choose(conn, adventure_id, ref, body.image_id)
+        return scene_art.state(conn, adventure_id, ref)
+
+
+@router.post("/adventures/{adventure_id}/scene-art/{signature}/restore")
+def post_scene_art_restore(adventure_id: str, signature: str) -> dict:
+    """Volta para a versão que estava antes da atual."""
+    from app import scene_art
+    with db.session() as conn:
+        ref = _scene_art_ref(conn, adventure_id, signature)
+        scene_art.restore_previous(conn, adventure_id, ref)
+        return scene_art.state(conn, adventure_id, ref)
+
+
+# ----------------------------------------------------------------- galeria
+@router.get("/images")
+def list_my_images(mine: bool = Query(default=False),
+                   adventure_id: str = Query(default="", max_length=64),
+                   kind: str = Query(default="", max_length=20),
+                   q: str = Query(default="", max_length=200),
+                   favorite: bool = Query(default=False),
+                   collection: str = Query(default="", max_length=120),
+                   limit: int = Query(default=120, ge=1, le=500),
+                   offset: int = Query(default=0, ge=0),
+                   info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Imagens das aventuras de quem pede: as que possui e as que divide.
+
+    Não existe listagem geral: sem `mine=1` a rota recusa, para ninguém
+    receber por engano a arte de outra pessoa.
+    """
+    from app import gallery
+    if not mine:
+        raise GameError.bad_request("validation_error", "use mine=1")
+    with db.session() as conn:
+        return gallery.search(conn, info.user, adventure_id=adventure_id, kind=kind, q=q,
+                              favorite=favorite, collection=collection,
+                              limit=limit, offset=offset)
+
+
+@router.delete("/images/{image_id}", status_code=204)
+def delete_image(image_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> None:
+    """Apaga uma imagem da galeria. Dono da aventura, admin ou quem a enviou."""
+    from app import gallery
+    with db.session() as conn:
+        gallery.delete_image(conn, info.user, image_id)
+
+
+# ------------------------------------------------------------ arte de item
+def _inventory_item(conn, adventure_id: str, username: str, name: str) -> tuple[dict, dict]:
+    """(aventura, item) do inventário de quem pede; 404 se o item não está lá."""
+    from app import item_meta
+    from app.sim import gear, packs, state as sim_state
+    adventure = db.get_adventure(conn, adventure_id)
+    if not adventure or not db.can_access_adventure(conn, adventure, username):
+        raise GameError.not_found(f"adventure {adventure_id} not found")
+    sim = sim_state.load(adventure)
+    actor = (sim.get("actors") or {}).get(sim_state.actor_key(username))
+    pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
+    wanted = item_meta.key_of(name)
+    for item in gear.public_items(sim, actor if isinstance(actor, dict) else None, pack):
+        if wanted and item_meta.key_of(item.get("name") or "") == wanted:
+            return adventure, item
+    raise GameError.not_found(f"item {name} not found")
+
+
+@router.post("/adventures/{adventure_id}/sim/items/{name}/image")
+def post_item_image(adventure_id: str, name: str,
+                    mode: str = Form(default="generate"),
+                    image_id: str = Form(default=""),
+                    file: UploadFile | None = File(default=None),
+                    info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Arte de um item do inventário: gerar, enviar um arquivo ou usar uma
+    imagem da galeria. A arte anterior continua guardada na galeria."""
+    from app import item_meta, media_store
+    if mode not in ("generate", "upload", "image_id"):
+        raise GameError.bad_request("validation_error", "mode must be generate, upload or image_id")
+    content = file.file.read(media_store.MAX_UPLOAD_BYTES + 1) if mode == "upload" and file else b""
+    with db.session() as conn:
+        adventure, item = _inventory_item(conn, adventure_id, info.user, name)
+        key = item_meta.key_of(item["name"])
+        if mode == "generate":
+            if not image_client.effective_settings(conn, adventure_id)["enabled"]:
+                raise GameError(503, "image_disabled",
+                                "image generation is disabled (settings.image.enabled)")
+            item_meta._upsert(conn, adventure_id, item["name"])
+            job = jobs.enqueue(
+                conn, "item_image", adventure_id, key,
+                {"name": item["name"],
+                 "prompt": item_meta.art_prompt(item, adventure.get("image_style") or "")},
+                priority=jobs.PRIORITY_PRESENT_PORTRAIT,
+                supersede_key=f"item:{adventure_id}:{key}")
+            return {"status": "pending", "job_id": job["id"], "item": item["name"]}
+        if mode == "upload":
+            png, width, height = media_store.png_from_upload(content)
+            image = media_store.save_adventure_image(
+                conn, adventure_id, png, kind="item", ref_id=key,
+                width=width, height=height, uploaded_by=info.user)
+        else:
+            if not image_id.strip():
+                raise GameError.bad_request("validation_error", "image_id is required")
+            image = media_store.copy_into_adventure(
+                conn, info.user, image_id.strip(), adventure_id, kind="item", ref_id=key)
+        item_meta.attach_image(conn, adventure_id, item["name"], image["id"])
+        return {"status": "ready", "image": db.image_ref(image), "item": item["name"]}
+
+
+# ------------------------------------------- reusar uma imagem da galeria
+class GalleryImageChoice(BaseModel):
+    image_id: str = Field(min_length=1, max_length=64)
+
+
+@router.put("/adventures/{adventure_id}/cards/{card_id}/art")
+def put_card_art(adventure_id: str, card_id: str, body: GalleryImageChoice,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Imagem da galeria vira o retrato (personagem) ou a ilustração (local)."""
+    from app import events, media_store, world_map
+    with db.session() as conn:
+        card = db.get_card(conn, adventure_id, card_id)
+        if not card:
+            raise GameError.not_found(f"card {card_id} not found")
+        kind = "location" if (card.get("type") or "") == "location" else "portrait"
+        image = media_store.copy_into_adventure(
+            conn, info.user, body.image_id, adventure_id, kind=kind, ref_id=card_id)
+        if kind == "location":
+            world_map.attach_location_image(conn, adventure_id, card_id, image["id"],
+                                            state_key=f"gallery:{image['id']}")
+        else:
+            db.set_card_portrait(conn, card_id, image["id"], anchor_id=image["id"])
+    events.publish(adventure_id, "card_changed", {"card_id": card_id, "action": "updated"})
+    return {"card_id": card_id, "kind": kind, "image": db.image_ref(image)}

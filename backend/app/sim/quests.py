@@ -42,6 +42,7 @@ EFFECT_TYPES = (
     "quest", "story", "flag", "event_start", "quest_add", "arc_reveal", "arc_status", "faction",
     "xp", "item", "resource", "party_add", "party_remove", "end_game", "realm_reveal",
     "attribute", "skill", "location_move",
+    "music",
 )
 MAX_GOALS = 12
 NPC_STATES = ("alive", "dead", "missing", "down")
@@ -531,6 +532,13 @@ def _world_effect(kind: str, raw: dict) -> dict:
         if not name:
             raise QuestError("invalid_trigger", "realm_reveal precisa do nome do reino")
         return {"type": kind, "name": name}
+    if kind == "music":
+        # Trilha: fixa uma faixa ou solta (app/soundtrack.py).
+        from app import soundtrack
+        try:
+            return soundtrack.normalize_effect(raw)
+        except ValueError as exc:
+            raise QuestError("invalid_trigger", str(exc)) from exc
     if kind == "end_game":
         result = raw.get("result") or "end"
         if result not in ("win", "lose", "end"):

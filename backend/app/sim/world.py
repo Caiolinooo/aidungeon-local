@@ -88,6 +88,8 @@ _TABLE_KEYS = (
     "ask_narrator_prompt", "start_view",
     # Ajuste do combate pelo autor: XP por porte ou tipo, cura (combat.normalize_settings).
     "combat",
+    # Mídia: trilha (app/soundtrack.py) e vozes do mundo (app/world_voices.py).
+    "music", "voices",
 )
 # Seções de personagem e viagem: (forma, normalizador de cada linha, limite).
 _LIST_SECTIONS = {
@@ -327,6 +329,14 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
             clean["image_loras"] = clean_loras(config["image_loras"])
         except ValueError as exc:
             errors.append(f"image_loras: {exc}")
+    if "music" in config:
+        from app import soundtrack
+        clean["music"], music_errors = soundtrack.clean_world_music(config["music"])
+        errors.extend(music_errors)
+    if "voices" in config:
+        from app import world_voices
+        clean["voices"], voice_errors = world_voices.clean(config["voices"])
+        errors.extend(voice_errors)
     if "success_levels" in config:
         levels = config["success_levels"]
         if not isinstance(levels, dict):
