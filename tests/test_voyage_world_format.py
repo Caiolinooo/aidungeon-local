@@ -212,8 +212,8 @@ def test_rich_world_maps_every_section():
     assert clean["arcs"][0]["title"] == "A luz roubada" and clean["arcs"][0]["secrets"] == ["A Guarda vendeu a lente."]
     assert clean["quests"][0]["arc_id"] == clean["arcs"][0]["id"]
     assert clean["events"][0]["beats"] == "O vento vira e o mar engrossa." and clean["events"][0]["target_turns"] == 4
-    assert clean["voices"] == [{"id": "voBruma", "voyage_id": "voBruma", "name": "Bruma", "voice": "voz-grave",
-                                "speed": 0.9}]
+    assert clean["voices"] == [{"id": "vobruma", "voyage_id": "voBruma", "name": "Bruma", "voice": "voz-grave",
+                                "speed": 0.9, "tags": []}]
 
     trait = clean["traits"][0]
     assert trait["category"] == "Ofício" and trait["narrative"] == "Nunca enjoa."

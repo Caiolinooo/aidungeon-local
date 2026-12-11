@@ -63,10 +63,15 @@ def clean(raw) -> tuple[list[dict], list[str]]:
         speed = row.get("speed")
         if isinstance(speed, bool) or not isinstance(speed, (int, float)):
             speed = 1.0
-        voices.append({
+        entry = {
             "id": voice_id, "name": name or voice_id, "voice": voice,
             "speed": round(max(0.5, min(2.0, float(speed))), 2), "tags": _tags(row.get("tags")),
-        })
+        }
+        # Voz vinda de um mundo importado: o id de origem volta na exportação.
+        source_id = row.get("voyage_id")
+        if isinstance(source_id, str) and source_id.strip():
+            entry["voyage_id"] = source_id.strip()[:80]
+        voices.append(entry)
     return voices, errors
 
 

@@ -807,8 +807,13 @@ def convert_report(document):
             elif kind == "WorldVoice":
                 voice = {"id": entity_id, "voyage_id": entity_id, "name": name,
                          "voice": _s(row, "voiceTag", "voice", "voiceId")}
+                if not voice["voice"]:
+                    skipped[kind] += 1  # sem a voz do servidor não há o que tocar
+                    continue
                 speed = _n(row, "speed")
-                voice["speed"] = max(0.25, min(4.0, float(speed))) if speed is not None else 1.0
+                voice["speed"] = max(0.5, min(2.0, float(speed))) if speed is not None else 1.0
+                if isinstance(row.get("tags"), list):
+                    voice["tags"] = row["tags"]
                 config.setdefault("voices", []).append(voice)
             else:
                 skipped[kind] += 1

@@ -37,7 +37,7 @@ Formato do JSON (todas as chaves opcionais):
     voyage_id           em cada linha: id estável do registro (ver world_ids.py)
     quest_guidance      orientação para missões criadas durante o jogo
     replacements        {termo: [substitutos]} de nomes que a narração troca
-    voices              [{id, name, voice, speed}] vozes do mundo
+    voices              [{id, name, voice, speed, tags}] vozes do mundo (world_voices.py)
     start_setups        {id do início: {location, items, quests, mode}}
     ai_tasks            orientação por tarefa de IA
     random_names, archetypes, author_seeds, tips   material de autoria
@@ -467,19 +467,6 @@ def _check_authoring(config: dict, clean: dict, errors: list[str]) -> None:
             errors.append("replacements: objeto {termo: [substitutos]} com textos de até 80 caracteres")
         else:
             clean["replacements"] = table
-    if "voices" in config:
-        rows = config["voices"]
-        if not isinstance(rows, list) or len(rows) > 40:
-            errors.append("voices: lista de até 40 vozes {id, name, voice, speed}")
-        else:
-            clean["voices"] = []
-            for i, row in enumerate(rows):
-                speed = row.get("speed", 1) if isinstance(row, dict) else None
-                if not isinstance(row, dict) or not _text(row.get("name"), 80) \
-                        or type(speed) not in (int, float) or not 0.25 <= speed <= 4:
-                    errors.append(f"voices[{i}]: precisa de name e speed entre 0.25 e 4")
-                else:
-                    clean["voices"].append(row)
     for key in ("start_setups", "archetypes", "tips"):
         if key in config:
             if isinstance(config[key], dict):

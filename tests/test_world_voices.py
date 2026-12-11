@@ -82,7 +82,9 @@ def test_voice_ids_become_card_voices_when_the_adventure_is_created(client):
 
     in_game = client.get(f"/api/adventures/{adventure_id}/world-voices")
     assert in_game.status_code == 200
-    assert in_game.json()["voices"][0] == {"id": "capita", "name": "Capitã do porto", "voice": "F2",
-                                           "speed": 0.9, "tags": ["feminina", "adulta", "firme"]}
+    first = dict(in_game.json()["voices"][0])
+    assert len(first.pop("voyage_id")) == 8   # id estável posto ao salvar o mundo
+    assert first == {"id": "capita", "name": "Capitã do porto", "voice": "F2",
+                     "speed": 0.9, "tags": ["feminina", "adulta", "firme"]}
     assert client.get(f"/api/adventures/{adventure_id}/world-voices",
                       headers=_user("estranha")).status_code == 404
