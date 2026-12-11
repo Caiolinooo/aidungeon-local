@@ -572,17 +572,23 @@ def set_scenario_world(conn: sqlite3.Connection, scenario_id: str, config: dict)
     return get_scenario(conn, scenario_id)
 
 
-def get_scenario(conn: sqlite3.Connection, scenario_id: str) -> dict | None:
+def get_scenario(conn: sqlite3.Connection, scenario_id: str, *,
+                 include_deleted: bool = False) -> dict | None:
     row = conn.execute("SELECT * FROM scenarios WHERE id=?", (scenario_id,)).fetchone()
-    if not row:
+    if not row or (not include_deleted and _in_trash(row)):
+        # Na lixeira (scenario_store): só some de vez depois de 30 dias.
         return None
     return _with_legacy_start(conn, scenario_to_dict(row))
+
+
+def _in_trash(row: sqlite3.Row) -> bool:
+    return "deleted_at" in row.keys() and bool(row["deleted_at"])
 
 
 def list_scenarios(conn: sqlite3.Connection, tag: str | None = None,
                    q: str | None = None) -> list[dict]:
     rows = conn.execute("SELECT * FROM scenarios ORDER BY created_at DESC").fetchall()
-    out = [_with_legacy_start(conn, scenario_to_dict(r)) for r in rows]
+    out = [_with_legacy_start(conn, scenario_to_dict(r)) for r in rows if not _in_trash(r)]
     if tag:
         out = [s for s in out if tag in s["tags"]]
     if q:

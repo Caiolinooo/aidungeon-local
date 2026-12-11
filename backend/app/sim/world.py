@@ -33,6 +33,15 @@ Formato do JSON (todas as chaves opcionais):
     map                 {start, links: [{from, to, travel_text, hidden}]} entre cards de local
     factions, arcs, events, quests, triggers   listas no formato das rotas /sim
     flags               {nome: valor}
+    format_version      versão deste formato (world_ids.FORMAT_VERSION); `migrate` atualiza
+    voyage_id           em cada linha: id estável do registro (ver world_ids.py)
+    quest_guidance      orientação para missões criadas durante o jogo
+    replacements        {termo: [substitutos]} de nomes que a narração troca
+    voices              [{id, name, voice, speed}] vozes do mundo
+    start_setups        {id do início: {location, items, quests, mode}}
+    ai_tasks            orientação por tarefa de IA
+    random_names, archetypes, author_seeds, tips   material de autoria
+    _unknown            chaves que o motor não conhece: guardadas, nunca lidas
 """
 
 from __future__ import annotations
@@ -112,8 +121,13 @@ _SCARCITY = ("fartura", "normal", "escassez", "fome")
 _CONTENT_KEYS = ("factions", "arcs", "events", "quests", "triggers", "flags")
 # Só na criação da aventura (routes/adventures._install_world): não viram tabela.
 _SETUP_KEYS = ("rules", "map", "mods")
-KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS + _SETUP_KEYS
-MAX_CHARS = 120_000
+# Formato e autoria (world_ids.py, voyage_creator.py). As de _RUNTIME_KEYS
+# também são copiadas para a aventura.
+_RUNTIME_KEYS = ("quest_guidance", "replacements", "voices", "ai_tasks")
+_AUTHORING_KEYS = ("format_version", "_unknown", "start_setups", "random_names", "archetypes", "author_seeds", "tips")
+KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS + _SETUP_KEYS + _RUNTIME_KEYS + _AUTHORING_KEYS
+# Um mundo grande importado (200 itens, 120 gatilhos, 60 missões) passa de 120 mil.
+MAX_CHARS = 1_000_000
 START_VIEWS = ("cena", "historia")
 _ID = re.compile(r"^[a-z0-9_-]{1,40}$")
 
@@ -287,10 +301,13 @@ def _modes(value, errors: list[str]) -> list[dict] | None:
             "id": mode_id,
             "name": name,
             "description": _text(row.get("description"), 300),
-            "instructions": _text(row.get("instructions"), 600),
-            "npc_instructions": _text(row.get("npc_instructions"), 400),
+            "instructions": _text(row.get("instructions"), 4000),
+            "npc_instructions": _text(row.get("npc_instructions"), 2000),
             "difficulty": difficulty,
             **({"permadeath": True} if row.get("permadeath") is True else {}),
+            **({"ask_narrator_prompt": _text(row.get("ask_narrator_prompt"), 2000)}
+               if _text(row.get("ask_narrator_prompt"), 2000) else {}),
+            **({"voyage_id": row["voyage_id"]} if isinstance(row.get("voyage_id"), str) else {}),
         })
     return out
 
@@ -305,8 +322,10 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
     clean: dict = {}
     for key in config:
         if key not in KNOWN_KEYS:
-            warnings.append(f"{key}: chave desconhecida, ignorada")
-    for key, limit in (("narrator", 800), ("summary_focus", 1000)):
+            # Uma regra só: o motor ignora, mas o texto do autor não se perde.
+            clean.setdefault("_unknown", {})[key] = config[key]
+            warnings.append(f"{key}: chave desconhecida, guardada em _unknown e ignorada pelo motor")
+    for key, limit in (("narrator", 2000), ("summary_focus", 1000)):
         if key in config:
             if not isinstance(config[key], str):
                 errors.append(f"{key}: precisa ser texto")
@@ -415,7 +434,82 @@ def validate(config) -> tuple[dict, list[str], list[str]]:
                     clean["flags"][_text(name, 60)] = value
     _check_references(probe, warnings)
     _check_outcomes(config, clean, warnings)
+    _check_authoring(config, clean, errors)
     return clean, errors, warnings
+
+
+def _check_authoring(config: dict, clean: dict, errors: list[str]) -> None:
+    """Versão do formato, material de autoria e o saco `_unknown`."""
+    from app.sim import world_ids
+    if "format_version" in config:
+        version = config["format_version"]
+        if type(version) is not int or not 1 <= version <= world_ids.FORMAT_VERSION:
+            errors.append(f"format_version: este servidor lê até o formato {world_ids.FORMAT_VERSION}")
+        else:
+            clean["format_version"] = version
+    if "_unknown" in config:
+        if isinstance(config["_unknown"], dict):
+            clean["_unknown"] = {**config["_unknown"], **clean.get("_unknown", {})}
+        else:
+            errors.append("_unknown: precisa ser objeto")
+    if "quest_guidance" in config:
+        if isinstance(config["quest_guidance"], str):
+            clean["quest_guidance"] = config["quest_guidance"].strip()[:5000]
+        else:
+            errors.append("quest_guidance: precisa ser texto")
+    if "replacements" in config:
+        table = config["replacements"]
+        if not isinstance(table, dict) or len(table) > 300 or not all(
+                isinstance(term, str) and term.strip() and len(term) <= 80 and isinstance(options, list)
+                and options and len(options) <= 50
+                and all(isinstance(o, str) and o.strip() and len(o) <= 80 for o in options)
+                for term, options in table.items()):
+            errors.append("replacements: objeto {termo: [substitutos]} com textos de até 80 caracteres")
+        else:
+            clean["replacements"] = table
+    if "voices" in config:
+        rows = config["voices"]
+        if not isinstance(rows, list) or len(rows) > 40:
+            errors.append("voices: lista de até 40 vozes {id, name, voice, speed}")
+        else:
+            clean["voices"] = []
+            for i, row in enumerate(rows):
+                speed = row.get("speed", 1) if isinstance(row, dict) else None
+                if not isinstance(row, dict) or not _text(row.get("name"), 80) \
+                        or type(speed) not in (int, float) or not 0.25 <= speed <= 4:
+                    errors.append(f"voices[{i}]: precisa de name e speed entre 0.25 e 4")
+                else:
+                    clean["voices"].append(row)
+    for key in ("start_setups", "archetypes", "tips"):
+        if key in config:
+            if isinstance(config[key], dict):
+                clean[key] = config[key]
+            else:
+                errors.append(f"{key}: precisa ser objeto")
+    for key in ("random_names", "author_seeds"):
+        if key in config:
+            if isinstance(config[key], (dict, list)):
+                clean[key] = config[key]
+            else:
+                errors.append(f"{key}: precisa ser objeto ou lista")
+    # ai_tasks: a frente de IA por tarefa valida o conteúdo; aqui só a forma.
+    if "ai_tasks" in config and "ai_tasks" not in clean:
+        if isinstance(config["ai_tasks"], dict):
+            clean["ai_tasks"] = config["ai_tasks"]
+        else:
+            errors.append("ai_tasks: precisa ser objeto {tarefa: texto}")
+
+
+def migrate(config) -> tuple[dict, list[str]]:
+    """(mundo no formato atual, notas do que mudou)."""
+    from app.sim import world_ids
+    return world_ids.migrate(config)
+
+
+def ensure_ids(config: dict, cards: list | None = None) -> int:
+    """Id estável de 8 caracteres em cada linha que ainda não tem."""
+    from app.sim import world_ids
+    return world_ids.ensure_ids(config, cards)
 
 
 def _check_outcomes(config: dict, clean: dict, warnings: list[str]) -> None:
@@ -465,11 +559,15 @@ def _check_setup(config: dict, clean: dict, errors: list[str]) -> None:
             "travel_text": _text(link.get("travel_text"), 300),
             "hidden": link.get("hidden") is True,
             "one_way": link.get("one_way") is True,
+            # Id do card (sheet.voyage_id): vale mais que o título ao instalar.
+            **{key: link[key] for key in ("from_id", "to_id") if isinstance(link.get(key), str) and link[key]},
         })
     start = raw_map.get("start")
     if start is not None and not isinstance(start, str):
         errors.append("map.start: título de um card de local")
     clean["map"] = {"start": _text(start, 80) if isinstance(start, str) else "", "links": good}
+    if isinstance(raw_map.get("start_id"), str) and raw_map["start_id"]:
+        clean["map"]["start_id"] = raw_map["start_id"]
 
 
 def _start_traits(config: dict) -> list[dict]:
@@ -606,10 +704,10 @@ def install(sim: dict, config: dict) -> list[str]:
     presente ficam como estão; missão com o mesmo título também.
     """
     from app.sim import quests, society, state, story
-    clean, errors, _warnings = validate(config)
+    clean, errors, _warnings = validate(migrate(config)[0])
     if errors:
         raise quests.QuestError("invalid_world", "; ".join(errors[:5]))
-    sim["world"] = {**raw(sim), **{key: clean[key] for key in _TABLE_KEYS if key in clean}}
+    sim["world"] = {**raw(sim), **{key: clean[key] for key in _TABLE_KEYS + _RUNTIME_KEYS if key in clean}}
     if clean.get("rules") and not sim.get("pack"):
         sim["pack"] = clean["rules"]
     notes = []

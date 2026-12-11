@@ -68,7 +68,8 @@ def test_preview_reports_kept_dropped_and_duplicates_without_writing(client, off
     assert kept["story_starts"] == 1 and kept["quests"] == 1 and kept["triggers"] == 1 and kept["items"] == 1
     assert kept["plot_essentials"] == 1
     assert report["skipped"] == {"MusicCue": 1}
-    assert report["ignored_sections"] == ["storySettings.tone", "successLevelSettings"]
+    # successLevelSettings passou a ser lida (faixas de desfecho); só o que ninguém lê aparece aqui.
+    assert report["ignored_sections"] == ["storySettings.tone"]
     assert any("npcA1, npcA2" in note for note in report["duplicates"])
     assert "_scenario" not in report and count_scenarios() == before
 
@@ -82,7 +83,8 @@ def test_import_creates_editable_scenario_and_keeps_ids(client, offline):
     ids = {c["title"] + ":" + c["sheet"]["voyage_id"] for c in scenario["story_cards"]}
     assert {"Irmã Bruma:npcA1", "Irmã Bruma:npcA2", "Farol Velho:locFarol"} <= ids
     farol = next(c for c in scenario["story_cards"] if c["title"] == "Farol Velho")
-    assert farol["sheet"]["areas"] == [{"name": "Lanterna", "description": "Topo."}]
+    # A área também guarda o ID da entidade, para voltar ao mesmo registro na exportação.
+    assert farol["sheet"]["areas"] == [{"name": "Lanterna", "voyage_id": "arLant", "description": "Topo."}]
     assert scenario["story_starts"] == [{"id": "stCais", "title": "Chegada", "text": "Você desce no cais."}]
     config = client.get(f"/api/scenarios/{sid}/world").json()["config"]
     quest = config["quests"][0]
@@ -131,8 +133,6 @@ def test_accepts_documented_wrappers(client, offline, wrap):
     ([], "objeto JSON"),
     ({"foo": 1}, "initialGameState"),
     ({"initialGameState": {"entities": {"x": {"name": "sem components"}}}}, "entities.x"),
-    ({"initialGameState": {"entities": {f"m{i}": comp("GameMode", f"Modo {i}") for i in range(9)}}},
-     "game_modes"),
 ])
 def test_invalid_files_are_reported_and_not_created(client, offline, document, needle):
     before = count_scenarios()
@@ -142,7 +142,7 @@ def test_invalid_files_are_reported_and_not_created(client, offline, document, n
     assert r.status_code == 422 and count_scenarios() == before
 
 
-def test_too_many_starts_are_trimmed_with_warning_but_creator_api_still_refuses(client, offline):
+def test_too_many_starts_are_trimmed_with_warning_on_file_and_creator_api(client, offline, monkeypatch):
     world = sample_world()
     entities = world["world"]["initialGameState"]["entities"]
     for i in range(35):
@@ -150,8 +150,11 @@ def test_too_many_starts_are_trimmed_with_warning_but_creator_api_still_refuses(
     report = client.post(PREVIEW, json={"document": copy.deepcopy(world)}).json()
     assert report["ok"] and report["preserved"]["story_starts"] == 30
     assert any("30 primeiros" in w for w in report["warnings"])
-    with pytest.raises(Exception, match="excede"):
-        voyage_creator.adapt(world)
+    # A Creator API usa o mesmo caminho: corta e avisa em vez de recusar o mundo.
+    monkeypatch.setattr(voyage_creator, "fetch", lambda *args: copy.deepcopy(world))
+    r = client.post("/api/scenarios/creator/voyage/worlds/abc/import", headers={"X-Voyage-Key": "test"})
+    assert r.status_code == 201, r.text
+    assert r.json()["preserved"]["story_starts"] == 30 and any("30 primeiros" in w for w in r.json()["warnings"])
 
 
 def test_odd_starts_and_long_titles_do_not_break_create_or_editor(client, offline):

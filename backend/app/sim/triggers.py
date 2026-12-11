@@ -174,6 +174,8 @@ def build_facts(sim: dict, *, user: str = "", cards: list | None = None,
                 cleaned_relations[str(other_id)] = {"value": rel}
         card_facts[str(card["id"])] = {
             "id": str(card["id"]),
+            # Id estável do registro no mundo (world_ids): sobrevive a renomes.
+            "world_id": sheet.get("voyage_id") if isinstance(sheet.get("voyage_id"), str) else "",
             "title": card.get("title") or "",
             "bonds": _int_map(bonds),
             "relations": cleaned_relations,
@@ -181,7 +183,8 @@ def build_facts(sim: dict, *, user: str = "", cards: list | None = None,
         }
     loc = None
     if isinstance(location, dict) and location.get("id"):
-        loc = {"id": str(location["id"]), "title": location.get("title") or ""}
+        loc = {"id": str(location["id"]), "title": location.get("title") or "",
+               "world_id": _sheet(location).get("voyage_id") or ""}
     hp = actor.get("hp") if isinstance((actor or {}).get("hp"), int) else None
     gold = resources.get("gold")
     san = resources.get("san")
@@ -267,6 +270,10 @@ def _card(facts: dict, ident: str) -> dict | None:
     cards = facts.get("cards") or {}
     if ident in cards:
         return cards[ident]
+    # Id primeiro, título depois: dois homônimos continuam distintos.
+    by_world = [card for card in cards.values() if ident and card.get("world_id") == ident]
+    if by_world:
+        return by_world[0]
     folded = sim_state.fold(ident)
     hits = [card for card in cards.values() if sim_state.fold(card.get("title") or "") == folded]
     if len(hits) == 1:
@@ -423,7 +430,7 @@ def _clause_ok(clause: dict, facts: dict, sim: dict | None = None) -> bool:
         return _cmp(op or "gte", have, int(clause.get("qty") if clause.get("qty") is not None else 1))
     if fact == "location":
         loc = facts.get("location") or {}
-        if clause.get("location_id") and loc.get("id") != clause["location_id"]:
+        if clause.get("location_id") and clause["location_id"] not in (loc.get("id"), loc.get("world_id") or None):
             return False
         if clause.get("title") and sim_state.fold(loc.get("title") or "") != sim_state.fold(clause["title"]):
             return False

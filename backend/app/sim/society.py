@@ -138,7 +138,14 @@ def normalize_faction(raw: dict, taken: set[str]) -> dict:
         "description": _clip(raw.get("description"), 400),
         "rep": rep,
         "members": [_clip(row, 80) for row in members if _clip(row, 80)],
+        # Só o narrador lê: sai de toda visão do jogador (public_faction).
+        **({"secret": _clip(raw.get("secret"), 4000)} if _clip(raw.get("secret"), 4000) else {}),
     }
+
+
+def public_faction(row: dict) -> dict:
+    """A facção como o jogador pode ver: sem o segredo."""
+    return {key: value for key, value in row.items() if key != "secret"}
 
 
 def define_faction(sim: dict, raw: dict) -> dict:
@@ -211,6 +218,8 @@ def factions_block(sim: dict) -> str:
             line += f" {row['description']}"
         if row.get("members"):
             line += " Membros: " + ", ".join(row["members"][:8]) + "."
+        if row.get("secret"):
+            line += f" Segredo (o jogador não sabe; nunca revele de graça): {row['secret'][:400]}"
         lines.append(line)
     lines.append("Membros agem conforme a atitude da facção, a menos que o vínculo pessoal diga outra coisa.")
     return "\n".join(lines)

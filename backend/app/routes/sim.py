@@ -556,7 +556,7 @@ def delete_learned_power(adventure_id: str, name: str,
 def _factions_view(sim: dict) -> list[dict]:
     stages = society.faction_stages(sim)
     return [
-        {**row, "stage": society.stage_name(stages, int(row.get("rep") or 0))}
+        {**society.public_faction(row), "stage": society.stage_name(stages, int(row.get("rep") or 0))}
         for row in society.factions_of(sim).values() if isinstance(row, dict)
     ]
 

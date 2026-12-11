@@ -1056,6 +1056,9 @@ def public_sim(sim: dict) -> dict:
     shown = story.public(loaded)
     loaded["arcs"] = {row["id"]: row for row in shown["arcs"]}
     loaded["events"] = {row["id"]: row for row in shown["events"]}
+    from app.sim import society
+    loaded["factions"] = {key: society.public_faction(row)
+                          for key, row in (loaded.get("factions") or {}).items() if isinstance(row, dict)}
     return loaded
 
 

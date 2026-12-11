@@ -32,7 +32,9 @@ def test_validation_reports_each_problem_by_path():
     assert any(e.startswith("game_modes[0].difficulty") for e in errors)
     assert any(e.startswith("default_mode") for e in errors)
     assert any(e.startswith("arcs[0]") for e in errors)
-    assert "surpresa: chave desconhecida, ignorada" in warnings
+    # Chave desconhecida não some mais: fica em _unknown, que o motor não lê.
+    assert "surpresa: chave desconhecida, guardada em _unknown e ignorada pelo motor" in warnings
+    assert _clean["_unknown"] == {"surpresa": 1}
     assert "evento citado e não definido: fantasma" in warnings
     assert world.validate([])[1] == ["o JSON do mundo precisa ser um objeto"]
 

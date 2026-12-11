@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { getScenarioWorld, putScenarioWorld, validateWorld, worldTemplate } from '../api/world.js'
 import WorldEntitiesEditor from './WorldEntitiesEditor.jsx'
+import WorldExportV38 from './WorldExportV38.jsx'
+import WorldHistory from './WorldHistory.jsx'
+import { CONFLICT_TEXT, isSaveConflict } from './worldHistory.js'
 import { useToast } from './Toast.jsx'
 
 const BTN = 'rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50'
@@ -28,6 +31,18 @@ export default function WorldConfigEditor({ scenarioId }) {
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  // ETag do que está gravado: vai no próximo save para não atropelar outra aba.
+  const [etag, setEtag] = useState('')
+  const [migration, setMigration] = useState([])
+  const [conflict, setConflict] = useState(false)
+
+  const show = (res) => {
+    const config = res?.config || {}
+    setText(Object.keys(config).length ? JSON.stringify(config, null, 2) : '')
+    setEtag(res?.etag || '')
+    setMigration(res?.migration || [])
+    setConflict(false)
+  }
 
   useEffect(() => {
     // Carrega uma vez: fechar e abrir de novo não apaga o que foi editado.
@@ -36,8 +51,7 @@ export default function WorldConfigEditor({ scenarioId }) {
     getScenarioWorld(scenarioId)
       .then((res) => {
         if (!alive) return
-        const config = res?.config || {}
-        setText(Object.keys(config).length ? JSON.stringify(config, null, 2) : '')
+        show(res)
         setLoaded(true)
       })
       .catch((e) => toast(e.message))
@@ -71,9 +85,24 @@ export default function WorldConfigEditor({ scenarioId }) {
       setReport({ ok: false, errors: [parsed.error], warnings: [] })
       return
     }
-    const res = await putScenarioWorld(scenarioId, parsed.config)
+    let res
+    try {
+      res = await putScenarioWorld(scenarioId, parsed.config, etag)
+    } catch (e) {
+      if (!isSaveConflict(e)) throw e
+      setConflict(true)
+      setReport(null)
+      return
+    }
+    // O servidor devolve o mundo como ficou gravado (ids e formato atual).
+    show(res)
     setReport({ ok: true, errors: [], warnings: res?.warnings || [], saved: true })
     toast('Mundo salvo. Vale para aventuras novas deste cenário.')
+  })
+
+  const reload = () => run(async () => {
+    show(await getScenarioWorld(scenarioId))
+    setReport(null)
   })
 
   const example = () => run(async () => {
@@ -99,6 +128,14 @@ export default function WorldConfigEditor({ scenarioId }) {
             Desfechos, modos de jogo, facções, arcos com segredos, eventos, missões e gatilhos.
             Entra em cada aventura nova criada deste cenário. Quem joga não vê este JSON; os segredos só chegam ao narrador e ao painel do dono.
           </p>
+          {migration.length > 0 && <div className="rounded-lg border border-amber-900 p-2 text-xs text-amber-300">
+            {migration.map((line, i) => <p key={i}>{line}</p>)}
+            <p>Nada muda até você salvar.</p>
+          </div>}
+          {conflict && <div role="alert" className="rounded-lg border border-red-900 p-2 text-xs text-red-300">
+            <p>{CONFLICT_TEXT}</p>
+            <button type="button" onClick={reload} disabled={busy} className={`${BTN} mt-1`}>Recarregar</button>
+          </div>}
           {loaded && parsed.config && <WorldEntitiesEditor config={parsed.config} disabled={busy || !loaded}
             onChange={config => { setText(JSON.stringify(config, null, 2)); setReport(null) }} />}
           <details>
@@ -131,6 +168,9 @@ export default function WorldConfigEditor({ scenarioId }) {
               {(report.warnings || []).map((line, i) => <p key={`w${i}`} className="text-amber-400">{line}</p>)}
             </div>
           )}
+          {loaded && <WorldExportV38 scenarioId={scenarioId} className={BTN} />}
+          {loaded && <WorldHistory scenarioId={scenarioId} version={etag}
+            onRestored={() => window.location.reload()} />}
         </div>
       )}
     </div>
