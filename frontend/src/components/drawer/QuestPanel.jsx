@@ -78,6 +78,9 @@ const EFFECT_LABEL = {
   party_remove: (row) => `${row.name || row.card_id} sai do grupo`,
   end_game: (row) => `fim de jogo (${{ win: 'vitória', lose: 'derrota', end: 'fim' }[row.result] || row.result})`,
   realm_reveal: (row) => `revela o reino ${row.name}`,
+  attribute: (row) => `atributo ${row.name} ${row.delta > 0 ? '+' : ''}${row.delta}`,
+  skill: (row) => `perícia ${row.name} ${row.delta > 0 ? '+' : ''}${row.delta}`,
+  location_move: (row) => `leva o grupo para ${row.title || row.card_id}`,
 }
 
 function effectLabel(row) {
@@ -93,6 +96,12 @@ function triggerLine(trigger) {
     if (clause.fact === 'relation') {
       const who = clause.card_id || `${clause.a || ''}–${clause.b || ''}`
       return `relação ${who} ${clause.stat || ''} ${clause.op || 'gte'} ${clause.value}`
+    }
+    if (clause.fact === 'npc_state') return `${clause.name || clause.card_id} ${clause.op === 'ne' ? 'não está' : 'está'} ${clause.value}`
+    if (clause.fact === 'foe_type') return `inimigo ${clause.value} ${clause.state === 'defeated' ? 'derrotado' : 'em luta'}`
+    if (clause.fact === 'in_combat') return clause.value === false ? 'fora de combate' : 'em combate'
+    if (clause.fact === 'skill' || clause.fact === 'attribute') {
+      return `${clause.fact === 'skill' ? 'perícia' : 'atributo'} ${clause.name} ${clause.op || 'gte'} ${clause.value}`
     }
     return `${clause.fact} ${clause.op || ''} ${clause.value ?? ''}`
   }).join(' e ')
