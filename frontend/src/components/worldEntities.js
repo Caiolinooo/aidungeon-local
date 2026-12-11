@@ -286,14 +286,31 @@ export function saveLabel({ dirty, saving, error }) {
 }
 
 /**
- * O que o salvamento automático faz agora. Só entra quando a edição visual
- * começou de um mundo já salvo (`armed`): colar um JSON ou carregar o exemplo
- * não grava nada sem o autor mandar.
+ * O que o salvamento automático faz agora. Só entra quando uma edição visual o
+ * ligou (`armed`, ver `armsAutosave`): colar um JSON ou carregar o exemplo não
+ * grava nada sem o autor mandar. `blocked`: outra aba salvou antes (412) e nada
+ * sai daqui até recarregar.
  */
-export function autosaveStep({ dirty, armed, saving, canSave }) {
-  if (!canSave || !dirty) return 'idle'
+export function autosaveStep({ dirty, armed, saving, canSave, blocked = false }) {
+  if (!canSave || !dirty || blocked) return 'idle'
   if (saving) return 'wait'
   return armed ? 'save' : 'manual'
+}
+
+/** O servidor ainda não tem mundo gravado para este cenário (`saved` é o JSON gravado). */
+export function neverSaved(saved) {
+  return typeof saved === 'string' && ['', '{}', 'null'].includes(saved.trim())
+}
+
+/**
+ * Uma edição visual liga o salvamento automático? Sim quando parte do que está
+ * gravado, ou depois de um erro (o autor está corrigindo). Sobre um rascunho que
+ * já difere do gravado (exemplo carregado, JSON colado) só liga se o mundo nunca
+ * foi salvo: aí não há nada gravado para atropelar, e o ETag do mundo vazio
+ * recusa o envio se outra aba salvou primeiro.
+ */
+export function armsAutosave({ dirty, saveError, saved }) {
+  return !dirty || Boolean(saveError) || neverSaved(saved)
 }
 
 /** Põe um registro no começo dos recentes, sem repetir. */

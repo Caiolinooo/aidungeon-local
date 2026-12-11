@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
-  addRow, addSubRow, autosaveStep, blankObject, blankValue, fieldLabel, fieldText, getPath, moveRow, optionLabel,
+  addRow, addSubRow, armsAutosave, autosaveStep, blankObject, blankValue, neverSaved, fieldLabel, fieldText, getPath, moveRow, optionLabel,
   parseField, refOptions, refsOptions, removeRow, renameRecent, resolveRecents, rowFields, rowSubFields, rowTitle,
   saveLabel, sectionOptions, setPath, setSection, switchVariant, toggleRef, touchRecent, updateRow, variantOf,
 } from '../src/components/worldEntities.js'
@@ -218,4 +218,28 @@ test('required quests are picked from the other quests and capped', () => {
   assert.equal(toggleRef(two, 'c', 2), two)
   assert.deepEqual(toggleRef(two, 'a', 2), ['b'])
   assert.deepEqual(toggleRef(undefined, 'a'), ['a'])
+})
+
+test('a visual edit turns autosave on from the saved state, after an error, or on a world never saved', () => {
+  // Edição a partir do que está gravado: liga.
+  assert.equal(armsAutosave({ dirty: false, saveError: '', saved: '{"rules":"d20"}' }), true)
+  // Exemplo carregado ou JSON colado por cima de um mundo gravado: só quando o autor mandar.
+  assert.equal(armsAutosave({ dirty: true, saveError: '', saved: '{"rules":"d20"}' }), false)
+  // O autor está corrigindo o que o servidor recusou: liga de novo.
+  assert.equal(armsAutosave({ dirty: true, saveError: 'items[0].name: obrigatório', saved: '{"rules":"d20"}' }), true)
+  // Mundo que nunca foi salvo: a primeira gravação também sai sozinha.
+  assert.equal(armsAutosave({ dirty: true, saveError: '', saved: '{}' }), true)
+  assert.equal(neverSaved('{}'), true)
+  assert.equal(neverSaved(' {} '), true)
+  assert.equal(neverSaved('{"rules":"d20"}'), false)
+  // Sem o JSON gravado (ainda carregando) ninguém decide que o mundo é novo.
+  assert.equal(neverSaved(null), false)
+  assert.equal(neverSaved(undefined), false)
+})
+
+test('after another tab saved first, nothing is sent until the editor reloads', () => {
+  const state = { dirty: true, armed: true, saving: false, canSave: true }
+  assert.equal(autosaveStep(state), 'save')
+  assert.equal(autosaveStep({ ...state, blocked: true }), 'idle')
+  assert.equal(autosaveStep({ ...state, armed: false, blocked: true }), 'idle')
 })

@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { worldSchema } from '../api/studio.js'
 import { putScenarioWorld } from '../api/world.js'
+import { CONFLICT_TEXT, isSaveConflict } from './worldHistory.js'
 import {
-  addRow, addSubRow, autosaveStep, blankObject, fieldLabel, fieldText, getPath, moveRow, optionLabel, parseField,
+  addRow, addSubRow, armsAutosave, autosaveStep, blankObject, fieldLabel, fieldText, getPath, moveRow, optionLabel, parseField,
   refOptions, refsOptions, removeRow, renameRecent, resolveRecents, rowFields, rowSubFields, rowTitle, saveLabel,
   sectionOptions, setPath, setSection, switchVariant, toggleRef, touchRecent, updateRow, variantOf,
 } from './worldEntities.js'
@@ -186,9 +187,11 @@ function Field({ field, value, onChange, config, path, self = '' }) {
  * Editor visual do JSON de mundo. As seções, os campos, os tipos e os limites
  * vêm do esquema do servidor, então toda seção de lista ou de campos aparece
  * aqui com o mesmo formulário. Com `scenarioId` e `saved` (o JSON salvo), as
- * edições feitas aqui se salvam sozinhas e o indicador mostra o estado.
+ * edições feitas aqui se salvam sozinhas e o indicador mostra o estado. O
+ * envio leva `etag` (o do que está gravado): se outra aba salvou antes, nada é
+ * gravado, `onConflict` avisa e o salvamento para até recarregar.
  */
-export default function WorldEntitiesEditor({ config, onChange, disabled, scenarioId, saved, onSaved }) {
+export default function WorldEntitiesEditor({ config, onChange, disabled, scenarioId, saved, onSaved, etag = '', onConflict }) {
   const [schema, setSchema] = useState(null)
   const [schemaError, setSchemaError] = useState('')
   const [sectionKey, setSectionKey] = useState('')
@@ -197,10 +200,14 @@ export default function WorldEntitiesEditor({ config, onChange, disabled, scenar
   const [recents, setRecents] = useState(() => (scenarioId ? readRecents(scenarioId) : []))
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
-  // Salvar sozinho só vale para edição que começou de um mundo já salvo.
+  // Salvar sozinho só entra depois de uma edição visual (armsAutosave).
   const [armed, setArmed] = useState(false)
+  // ETag com que o servidor recusou o envio: enquanto for o mesmo, nada sai daqui.
+  const [staleTag, setStaleTag] = useState(null)
   const latest = useRef(config)
   latest.current = config
+  const etagRef = useRef(etag)
+  etagRef.current = etag
 
   useEffect(() => {
     let alive = true
@@ -225,17 +232,25 @@ export default function WorldEntitiesEditor({ config, onChange, disabled, scenar
   const current = useMemo(() => JSON.stringify(config), [config])
   const canSave = Boolean(scenarioId) && typeof saved === 'string'
   const dirty = canSave && current !== saved
-  const step = autosaveStep({ dirty, armed, saving, canSave })
+  const blocked = staleTag !== null && staleTag === etag
+  const step = autosaveStep({ dirty, armed, saving, canSave, blocked })
 
   const save = async () => {
     const sent = latest.current
+    const tag = etagRef.current
     setSaving(true)
     try {
-      const res = await putScenarioWorld(scenarioId, sent)
+      const res = await putScenarioWorld(scenarioId, sent, tag)
       setSaveError('')
       onSaved?.(sent, res)
     } catch (err) {
-      setSaveError(err.message)
+      if (isSaveConflict(err)) {
+        setStaleTag(tag)
+        setSaveError(CONFLICT_TEXT)
+        onConflict?.()
+      } else {
+        setSaveError(err.message)
+      }
       setArmed(false)
     } finally {
       setSaving(false)
@@ -260,7 +275,7 @@ export default function WorldEntitiesEditor({ config, onChange, disabled, scenar
   const section = schema.sections.find((row) => row.key === sectionKey) || schema.sections[0]
   const value = config[section.key]
   const edit = (next) => {
-    if (!dirty || saveError) setArmed(true)
+    if (armsAutosave({ dirty, saveError, saved })) setArmed(true)
     setNotice('')
     onChange(next)
   }
@@ -283,7 +298,7 @@ export default function WorldEntitiesEditor({ config, onChange, disabled, scenar
       {canSave && (
         <div className="flex flex-wrap items-center gap-2 text-xs" aria-live="polite">
           <span className={`break-words ${SAVE_TONE[status.tone]}`} data-testid="world-save-state">{status.text}</span>
-          {dirty && !saving && step !== 'save' && <button type="button" className={SMALL} onClick={save}>Salvar agora</button>}
+          {dirty && !saving && !blocked && step !== 'save' && <button type="button" className={SMALL} onClick={save}>Salvar agora</button>}
         </div>
       )}
       {shownRecents.length > 0 && (
