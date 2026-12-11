@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Dices, Globe, Mic, Square, X } from 'lucide-react'
+import { ArrowUp, Dices, Globe, LoaderCircle, Mic, Sparkles, Square, X } from 'lucide-react'
 import { startLiveDictation } from '../liveDictation.js'
 import { api } from '../api.js'
 import { useToast } from './Toast.jsx'
 import { loadDraft, saveDraft } from './sceneTalk.js'
+import UsableChips from './UsableChips.jsx'
 
 const TABS = [
   { id: 'do', label: 'Ação', placeholder: 'O que você faz?' },
@@ -31,13 +32,17 @@ function preferredMicMime() {
 // transcrição ao conteúdo atual do input.
 // v0.7.0: `tabs` dinâmicas do ui_profile da IA (labels/placeholders por
 // gênero; ids continuam do/say/story), botão 🎲 abre o GamePanel quando há
-// widgets, e `inject` ({text, nonce}) anexa texto vindo dos widgets.
+// widgets, e `inject` ({text, nonce, type?}) anexa texto vindo dos widgets.
+// Sugestões e atalhos "Uso <item>" também entram por aqui (com `type`, que
+// escolhe a aba): o jogador revisa e envia. `onIdeas` pede sugestões na hora;
+// `usablesFor` (id da aventura) liga a fileira de itens e poderes.
 const DEFAULT_TABS = TABS
 
 export default function InputBar({
   disabled, disabledTurn = false, onSend, onTextChange,
   tabs = DEFAULT_TABS, inject = null, storyActions = [],
   panelAvailable = false, panelOpen = false, onTogglePanel, draftKey = '',
+  onIdeas = null, ideasBusy = false, usablesFor = '', usablesKey = 0,
 }) {
   const toast = useToast()
   const normTabs = (tabs && tabs.length ? tabs : DEFAULT_TABS).map((t) => ({
@@ -87,18 +92,24 @@ export default function InputBar({
   // Texto injetado pelos widgets do GamePanel (dado, "use item"…): ANEXA,
   // nunca sobrescreve o que o jogador já digitou. nonce = nova injeção.
   const lastInjectNonce = useRef(null)
-  useEffect(() => {
-    if (!inject || inject.nonce === lastInjectNonce.current) return
-    lastInjectNonce.current = inject.nonce
-    const t = (inject.text || '').trim()
+  const insertText = (raw, type) => {
+    const t = (raw || '').trim()
     if (!t) return
+    if (type && normTabs.some((item) => item.id === type)) setTab(type)
     setText((prev) => {
       const next = prev.trim() ? `${prev.trimEnd()} ${t}` : t
       onTextChange?.(next)
       return next
     })
     areaRef.current?.focus()
-  }, [inject, onTextChange])
+  }
+  const insertTextRef = useRef(insertText)
+  insertTextRef.current = insertText
+  useEffect(() => {
+    if (!inject || inject.nonce === lastInjectNonce.current) return
+    lastInjectNonce.current = inject.nonce
+    insertTextRef.current(inject.text, inject.type)
+  }, [inject])
 
   const inputLocked = disabled || disabledTurn
 
@@ -301,6 +312,14 @@ export default function InputBar({
             ))}
           </div>
         )}
+        {usablesFor && (
+          <UsableChips
+            adventureId={usablesFor}
+            refreshKey={usablesKey}
+            disabled={inputLocked}
+            onPick={(chip) => insertText(chip.text, 'do')}
+          />
+        )}
         {/* Uma caixa só: texto em cima; modo e botões na linha de baixo. */}
         <div className={`w-full rounded-2xl border bg-elevated transition-colors focus-within:border-accent-pri ${
           webOn ? 'border-accent-pri/50' : 'border-subtle'
@@ -364,6 +383,21 @@ export default function InputBar({
                 }`}
               >
                 <Dices className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+            {onIdeas && (
+              <button
+                type="button"
+                onClick={onIdeas}
+                disabled={inputLocked || ideasBusy}
+                aria-busy={ideasBusy}
+                title={ideasBusy ? 'Buscando ideias…' : 'Ideias: sugestões do que fazer agora'}
+                aria-label={ideasBusy ? 'Buscando ideias' : 'Pedir ideias do que fazer agora'}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-secondary transition-colors hover:bg-surface hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9"
+              >
+                {ideasBusy
+                  ? <LoaderCircle className="h-4 w-4 animate-spin text-accent-pri" aria-hidden="true" />
+                  : <Sparkles className="h-4 w-4" aria-hidden="true" />}
               </button>
             )}
             <button

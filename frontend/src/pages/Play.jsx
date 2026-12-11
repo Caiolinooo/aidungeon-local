@@ -11,6 +11,7 @@ import TurnBeat from '../components/TurnBeat.jsx'
 import {
   adjudicationMode,
   beatsFromActions,
+  dropBeats,
   mergeBeat,
   presentAdjudication,
   spotlightIds,
@@ -36,6 +37,10 @@ import MiniHud from '../components/MiniHud.jsx'
 import TurnResultCard from '../components/TurnResultCard.jsx'
 import SceneConversation from '../components/SceneConversation.jsx'
 import { castCardAction } from '../components/sceneTalk.js'
+import { friendlyTurnError, turnErrorKind } from '../components/playMessages.js'
+import {
+  IDEAS_FAILED_TEXT, NO_IDEAS_TEXT, choiceFill, choiceTypeLabel, usableChoices,
+} from '../components/composerView.js'
 import {
   ADVENTURE_ENDED_TEXT, adventureClosed, mergeTurnRules, presentTurn,
 } from '../components/turnResultView.js'
@@ -413,6 +418,9 @@ export default function Play() {
   const [seePrompt, setSeePrompt] = useState('')
   const [seeVariation, setSeeVariation] = useState(0)
   const [choices, setChoices] = useState([])
+  // Sugestões pedidas pelo botão "ideias": aparecem mesmo com texto no campo.
+  const [ideasBusy, setIdeasBusy] = useState(false)
+  const [ideasPinned, setIdeasPinned] = useState(false)
   const [webSources, setWebSources] = useState([])
   const [inputDirty, setInputDirty] = useState(false)
   const [dockRefresh, setDockRefresh] = useState(0)
@@ -1230,12 +1238,20 @@ export default function Play() {
       setGen(nextGen)
       setLive('')
       setChoices([])
+      setIdeasPinned(false)
       setWebSources([])
       if (adjudicationMode(streamMetaRef.current.type) === 'ignore') {
         liveBeatRef.current = null
         setLiveBeat(null)
       }
       let refused = false
+      // Falha depois de o servidor guardar a ação do jogador: resolve true
+      // quando ela já está no feed (o compositor pode limpar o texto).
+      let recorded = null
+      const origin = streamMetaRef.current
+      const sent = kind === 'action' ? (origin.text || '') : ''
+      origin.text = ''
+      const baselineId = awaitingBaselineRef.current
       const fail = (msg, meta) => {
         if (abortRef.current !== ctrl) return
         stopLive()
@@ -1262,7 +1278,32 @@ export default function Play() {
           // A barra relê o fim e trava o compositor.
           setSimVersion((v) => v + 1)
         }
-        toast(text)
+        // Narrador ocupado ou fora do ar: aviso em português. O servidor guarda
+        // a ação do jogador mesmo sem narração; o feed é relido para saber se o
+        // texto fica no campo (nada gravado) ou já virou ação (falta Continuar).
+        const announce = (kept) => {
+          const friendly = friendlyTurnError(text, meta, { hasText: Boolean(sent), recorded: kept })
+          if (friendly.keepText && !origin.fromComposer) {
+            setInject({ text: sent, type: origin.type, nonce: Date.now() })
+          }
+          toast(friendly.text)
+          return kept
+        }
+        if (!sent || turnErrorKind(text, meta) === 'busy') {
+          announce(false)
+          return
+        }
+        recorded = refreshAdventure().then((st) => {
+          const list = Array.isArray(st?.actions) ? [...st.actions].sort(bySeq) : []
+          const kept = newestSince(list, baselineId, true, currentUserRef.current)
+          if (kept?.id != null) {
+            // A ação gravada aparece no feed: leva o jogador até ela.
+            window.requestAnimationFrame(() => {
+              document.getElementById(`action-${kept.id}`)?.scrollIntoView({ block: 'nearest' })
+            })
+          }
+          return announce(Boolean(kept))
+        }).catch(() => announce(false))
       }
       const streamOptions = {
         signal: ctrl.signal,
@@ -1421,7 +1462,10 @@ export default function Play() {
       const pending = openStream
         ? openStream(streamOptions)
         : streamGeneration(path, { body, ...streamOptions })
-      return Promise.resolve(pending).then((result) => Boolean(result?.done) && !refused).catch((e) => {
+      return Promise.resolve(pending).then((result) => {
+        if (Boolean(result?.done) && !refused) return true
+        return recorded || false
+      }).catch((e) => {
         if (e?.name === 'AbortError') return
         fail(e)
       })
@@ -1485,6 +1529,7 @@ export default function Play() {
     if (turnBlocked) return
     streamMetaRef.current = { type, fromComposer: Boolean(opts?.fromComposer) }
     if (type === 'do' || type === 'say' || type === 'story') {
+      streamMetaRef.current.text = text
       awaitingCheckRef.current = true
       awaitingBaselineRef.current = lastPlayerAction(actionsRef.current)?.id ?? null
       sentTextRef.current = text
@@ -1597,7 +1642,7 @@ export default function Play() {
       }))
       toast('Último turno desfeito.', 'ok')
     } catch (e) {
-      toast(e.message)
+      toast(friendlyTurnError(e).text)
     }
   }
 
@@ -1686,10 +1731,30 @@ export default function Play() {
     }
   }
 
+  // Sugestão tocada vai para o campo: o jogador revisa, muda e envia.
   const pickChoice = (choice) => {
     if (generating || actionLocked || adventureOver) return
-    if (!['do', 'say', 'story'].includes(choice.type) || !choice.text?.trim()) return
-    sendAction(choice.type, choice.text.trim())
+    const fill = choiceFill(choice)
+    if (!fill) return
+    setIdeasPinned(false)
+    setInject({ text: fill.text, type: fill.type, nonce: Date.now() })
+  }
+
+  // Botão "ideias" do compositor: pede as sugestões na hora.
+  const askIdeas = async () => {
+    if (ideasBusy || generating || actionLocked || adventureOver) return
+    setIdeasBusy(true)
+    try {
+      const rows = usableChoices(await api.getChoices(id))
+      if (genRef.current) return
+      setChoices(rows)
+      setIdeasPinned(rows.length > 0)
+      if (rows.length === 0) toast(NO_IDEAS_TEXT)
+    } catch (e) {
+      toast(friendlyTurnError(e).kind ? friendlyTurnError(e).text : IDEAS_FAILED_TEXT)
+    } finally {
+      setIdeasBusy(false)
+    }
   }
 
   const saveEdit = async (action, text) => {
@@ -1756,7 +1821,7 @@ export default function Play() {
     actions,
     (a) => a.type !== 'do' && a.type !== 'say' && a.type !== 'see',
   )?.text
-  const showChoices = !generating && !inputDirty && choices.length > 0
+  const showChoices = !generating && (!inputDirty || ideasPinned) && choices.length > 0
   const lastPlayer = lastMatchingAction(actions, isPlayerAction)
 
   // Typography Preferences mapping
@@ -2203,10 +2268,10 @@ export default function Play() {
                   key={i}
                   onClick={() => pickChoice(c)}
                   disabled={actionLocked || adventureOver}
-                  title={adventureOver ? ADVENTURE_ENDED_TEXT : (actionLocked ? 'Aguarde a sua vez' : `Send action as "${c.type}"`)}
+                  title={adventureOver ? ADVENTURE_ENDED_TEXT : (actionLocked ? 'Aguarde a sua vez' : 'Colocar no campo para revisar antes de enviar')}
                   className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-subtle bg-elevated px-3 py-1 text-xs text-secondary hover:border-accent-pri hover:text-primary transition disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <span className="text-[10px] font-bold uppercase text-accent-pri">{c.type}</span>
+                  <span className="text-[10px] font-bold uppercase text-accent-pri">{choiceTypeLabel(c.type, uiProfile?.tabs) || c.type}</span>
                   <span className="truncate max-w-[14rem]">{c.text}</span>
                 </button>
               ))}
@@ -2299,6 +2364,10 @@ export default function Play() {
           onTextChange={(t) => setInputDirty(t.trim().length > 0)}
           tabs={uiProfile?.tabs}
           inject={inject}
+          onIdeas={askIdeas}
+          ideasBusy={ideasBusy}
+          usablesFor={id}
+          usablesKey={simVersion}
           storyActions={Array.isArray(uiState?._actions) ? uiState._actions : []}
           panelAvailable={(uiProfile?.widgets ?? []).length > 0}
           panelOpen={panelOpen}
