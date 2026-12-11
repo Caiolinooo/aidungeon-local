@@ -793,7 +793,7 @@ export function CoopPanel({ coop, busy = false, onResolve, onNewCharacter }) {
     // Aventura solo de quem não é dono: nada a mostrar.
     if (!owner && !view.shared) return null
     return (
-      <section aria-label="Mesa compartilhada" className="border-t border-subtle bg-surface/95 px-4 py-1.5">
+      <section aria-label="Mesa compartilhada" className="play-table-panel border-t border-subtle bg-surface/95 px-4 py-1.5">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-1 2xl:max-w-5xl">
           {owner && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -824,7 +824,7 @@ export function CoopPanel({ coop, busy = false, onResolve, onNewCharacter }) {
   const rows = seatRows(round)
 
   return (
-    <section aria-label="Rodada simultânea" className="border-t border-subtle bg-surface/95 px-4 py-2">
+    <section aria-label="Rodada simultânea" className="play-table-panel play-table-round border-t border-subtle bg-surface/95 px-4 py-2">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-1.5 2xl:max-w-5xl">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className={label}>Rodada {round.number || 1}</span>

@@ -120,7 +120,7 @@ export function SceneArtStrip({ art, imagesEnabled = true }) {
           </button>
         ))}
       </div>
-      <div className="flex shrink-0 flex-col items-stretch gap-1 sm:flex-row sm:items-center">
+      <div className="flex shrink-0 flex-row items-center gap-1">
         <button
           type="button"
           onClick={art.generate}

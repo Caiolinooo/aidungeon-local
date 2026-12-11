@@ -302,11 +302,16 @@ export default function SceneBackdrop({
               />
             )}
             {sourceImageId && scene.signature && !playingClip && <SceneArtChip art={sceneArt} />}
+            {/* Logo abaixo do botão, à direita: embaixo ficam os cartões do elenco. */}
+            {!playingClip && (
+              <div className="max-w-[min(30rem,calc(100vw-2rem))]">
+                <SceneArtStrip art={sceneArt} imagesEnabled={scene.backdrop?.status !== 'disabled'} />
+              </div>
+            )}
           </div>
         </div>
 
         <div className={`mt-auto flex min-h-0 min-w-0 flex-col gap-1 ${playingClip ? 'pb-7' : ''}`}>
-        {!playingClip && <SceneArtStrip art={sceneArt} imagesEnabled={scene.backdrop?.status !== 'disabled'} />}
         <p className={`truncate text-center text-[11px] leading-tight text-secondary ${
           playingClip ? 'hidden' : line ? '' : 'invisible'
         }`}>

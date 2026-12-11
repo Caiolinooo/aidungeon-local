@@ -132,3 +132,30 @@
     overflow: visible;
   }
 }
+
+
+/* Mesa compartilhada: o painel tem altura limitada e rola por dentro; a história
+   nunca some. Com a rodada simultânea aberta a pintura encolhe para dar lugar. */
+.play-table-panel {
+  flex-shrink: 1;
+  min-height: 2.75rem;
+  max-height: 34svh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.play-shell:has(.play-table-panel) .play-story-pane {
+  min-height: 7rem;
+}
+
+.play-shell:has(.play-table-round) .play-scene-media,
+.play-shell:has(.play-table-round) .play-media {
+  max-height: min(22vh, 14rem) !important;
+}
+
+@media (max-width: 767px) {
+  .play-shell:has(.play-table-round) .play-scene-media,
+  .play-shell:has(.play-table-round) .play-media {
+    max-height: 16svh !important;
+  }
+}
