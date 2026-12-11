@@ -15,7 +15,7 @@ from app.errors import GameError
 
 log = logging.getLogger("app.community")
 
-NOTIFICATION_KINDS = ("new_version", "feedback_reply", "remix", "follow")
+NOTIFICATION_KINDS = ("new_version", "feedback_reply", "remix", "follow", "scene_share")
 _COMMENT_MAX = 2000
 _REPLY_MAX = 2000
 _KEEP_PER_USER = 200

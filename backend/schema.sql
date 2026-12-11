@@ -697,6 +697,22 @@ CREATE TABLE IF NOT EXISTS user_prefs(
 );
 ALTER TABLE coop_tables ADD COLUMN open_table INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE coop_tables ADD COLUMN open_note TEXT NOT NULL DEFAULT '';
+-- 061: trecho compartilhado por quem joga na mesa e partidas que não somem
+-- com o save (migrations/061_scene_share_players_plays.sql).
+ALTER TABLE scene_shares ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE coop_tables ADD COLUMN scene_share_players TEXT NOT NULL DEFAULT 'accounts';
+CREATE TABLE IF NOT EXISTS publication_plays(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  publication_id TEXT NOT NULL REFERENCES publications(id) ON DELETE CASCADE,
+  adventure_id TEXT NOT NULL UNIQUE,
+  username TEXT NOT NULL DEFAULT '',
+  version INTEGER,
+  turns INTEGER NOT NULL DEFAULT 0,
+  completed INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_publication_plays_pub
+  ON publication_plays(publication_id, username);
 -- Conversa privada com NPC e voz por jogador (migration 052).
 ALTER TABLE npc_memories ADD COLUMN username TEXT NOT NULL DEFAULT '';
 
