@@ -131,15 +131,64 @@ def game_error_handler(request: Request, exc: GameError) -> JSONResponse:
     return JSONResponse(status_code=exc.status, content={"error": error})
 
 
+# O que o pydantic diz em inglês, na língua do jogador. Tipo fora da lista
+# fica com o texto original.
+_VALIDATION_TEXT = {
+    "missing": "campo obrigatório",
+    "extra_forbidden": "campo não permitido",
+    "string_type": "deve ser texto",
+    "string_too_short": "deve ter pelo menos {min_length} caractere(s)",
+    "string_too_long": "deve ter no máximo {max_length} caractere(s)",
+    "string_pattern_mismatch": "formato inválido",
+    "int_type": "deve ser um número inteiro",
+    "int_parsing": "deve ser um número inteiro",
+    "int_from_float": "deve ser um número inteiro",
+    "float_type": "deve ser um número",
+    "float_parsing": "deve ser um número",
+    "bool_type": "deve ser verdadeiro ou falso",
+    "bool_parsing": "deve ser verdadeiro ou falso",
+    "greater_than": "deve ser maior que {gt}",
+    "greater_than_equal": "deve ser no mínimo {ge}",
+    "less_than": "deve ser menor que {lt}",
+    "less_than_equal": "deve ser no máximo {le}",
+    "literal_error": "deve ser {expected}",
+    "enum": "deve ser {expected}",
+    "dict_type": "deve ser um objeto",
+    "model_type": "deve ser um objeto",
+    "model_attributes_type": "deve ser um objeto",
+    "list_type": "deve ser uma lista",
+    "too_short": "deve ter pelo menos {min_length} item(ns)",
+    "too_long": "deve ter no máximo {max_length} item(ns)",
+    "json_invalid": "JSON inválido",
+}
+
+
+def _validation_text(error: dict) -> str:
+    message = str(error.get("msg") or "")
+    kind = error.get("type")
+    if kind == "value_error":
+        return message.removeprefix("Value error, ")
+    template = _VALIDATION_TEXT.get(kind)
+    if template is None:
+        return message
+    context = dict(error.get("ctx") or {})
+    if isinstance(context.get("expected"), str):
+        context["expected"] = context["expected"].replace(" or ", " ou ")
+    try:
+        return template.format(**context)
+    except (KeyError, IndexError, ValueError):
+        return message
+
+
 @app.exception_handler(RequestValidationError)
 def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     messages = "; ".join(
-        f"{'.'.join(str(p) for p in e.get('loc', []))}: {e.get('msg', '')}"
+        f"{'.'.join(str(p) for p in e.get('loc', []))}: {_validation_text(e)}"
         for e in exc.errors()
     )
     return JSONResponse(status_code=422,
                         content={"error": {"code": "validation_error",
-                                           "message": messages or "invalid payload"}})
+                                           "message": messages or "Dados inválidos."}})
 
 
 # ------------------------------------------------------------------ routers
@@ -156,7 +205,7 @@ async def own_stories(request: Request, call_next):
     if user and access.hidden_path(request.url.path, user, request.method):
         return JSONResponse(
             status_code=404,
-            content={"error": {"code": "not_found", "message": "not found"}},
+            content={"error": {"code": "not_found", "message": "Não encontrado."}},
         )
     # Consultas periódicas de status/saúde continuam mesmo sem ninguém jogando.
     interactive = user and request.url.path.startswith("/api/") and (
