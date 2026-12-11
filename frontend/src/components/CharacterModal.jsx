@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import Modal from './Modal.jsx'
 import { useToast } from './Toast.jsx'
+import CharacterPortraitPanel from './CharacterPortraitPanel.jsx'
+import SaveHeroPanel from './SaveHeroPanel.jsx'
 import { CHARACTER_PRESETS, CORE_STATS, abilityMod, roll4d6DropLowest } from '../utils.js'
 
 const CORE_KEYS = new Set(CORE_STATS.map(([key]) => key))
@@ -848,6 +850,13 @@ export default function CharacterModal({
                 className={`${inputCls} resize-y`}
               />
             </label>
+
+            {card?.id && (
+              <>
+                <CharacterPortraitPanel adventureId={adventureId} cardId={card.id} disabled={busy} />
+                <SaveHeroPanel adventureId={adventureId} characterName={card.title || ''} disabled={busy} />
+              </>
+            )}
               </>
             )}
           </>

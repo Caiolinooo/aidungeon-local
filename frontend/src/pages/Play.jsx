@@ -25,6 +25,7 @@ import DmTray from '../components/DmTray.jsx'
 import CoopPanel, { useCoopTable } from '../components/CoopTable.jsx'
 import { shouldAutoResolve } from '../components/coopTable.js'
 import CharacterModal from '../components/CharacterModal.jsx'
+import RedoButton from '../components/RedoButton.jsx'
 import GamePanel from '../components/GamePanel.jsx'
 import Drawer, { InspectorPane } from '../components/Drawer.jsx'
 import SceneBackdrop from '../components/SceneBackdrop.jsx'
@@ -960,6 +961,7 @@ export default function Play() {
       setSimVersion((v) => v + 1)
     }
     es.addEventListener('undo', onUndo)
+    es.addEventListener('redo', onUndo)
     es.addEventListener('sim_changed', onSimChanged)
     es.addEventListener('rules_roll', onRulesRoll)
     return () => {
@@ -985,6 +987,7 @@ export default function Play() {
       es.removeEventListener('adventure_updated', onAdventureUpdated)
       es.removeEventListener('ui_changed', onUiChanged)
       es.removeEventListener('undo', onUndo)
+      es.removeEventListener('redo', onUndo)
       es.removeEventListener('life_tick_completed', onLifeTick)
       es.removeEventListener('reset_required', onResetRequired)
       es.removeEventListener('sim_changed', onSimChanged)
@@ -1846,6 +1849,7 @@ export default function Play() {
                 >
                   <Undo2 className="w-4 h-4" />
                 </button>
+                <RedoButton adventureId={id} actions={actions} generating={generating} onRedone={() => refreshAdventure({ forceActions: true })} />
                 <button
                   onClick={doRetry}
                   disabled={!canRetry}
