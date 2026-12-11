@@ -8,7 +8,9 @@ Três origens, sempre PNG no disco:
 Dois destinos: `images` (dentro de uma aventura) e `media_images` (arte das
 fichas de um mundo e capas de publicação, que não pertencem a aventura
 nenhuma). Cada uso ganha o próprio arquivo: apagar uma imagem nunca derruba
-outra.
+outra. Quando duas linhas guardam o mesmo arquivo (cópia de cenário, pacote
+restaurado), ou uma publicação ainda cita a arte, `app/media_refs.py` decide
+se o arquivo pode sair do disco.
 """
 
 from __future__ import annotations
@@ -144,14 +146,14 @@ def media_image_path(image: dict):
 
 
 def delete_media_image(conn, image_id: str) -> bool:
-    image = get_media_image(conn, image_id)
-    if not image:
+    """Tira a arte do cenário (a ficha para de apontar para ela). O arquivo sai
+    do disco quando nenhuma outra linha o guarda; arte que uma publicação, um
+    pacote ou outro cenário ainda cita fica guardada, solta do cenário (ver
+    app/media_refs.py)."""
+    from app import media_refs
+    if media_refs.remove(conn, "media_images", image_id) == "missing":
         return False
-    conn.execute("DELETE FROM media_images WHERE id=?", (image_id,))
-    try:
-        media_image_path(image).unlink(missing_ok=True)
-    except GameError:
-        pass
+    media_refs.sweep_detached(conn)
     return True
 
 

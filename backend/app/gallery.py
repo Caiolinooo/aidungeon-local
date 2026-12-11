@@ -217,6 +217,11 @@ def delete_image(conn, username: str, image_id: str) -> None:
     row = visible_image(conn, username, image_id)
     if not _can_delete(row, username):
         raise GameError(403, "forbidden", "Só o dono da aventura pode apagar esta imagem.")
+    from app import media_refs
+    held = media_refs.image_held(conn, {"id": image_id, "file_path": row["file_path"]})
+    if held:
+        raise GameError.conflict(
+            "image_in_use", "Esta imagem ainda é usada por uma publicação ou por outro mundo.")
     now = db.utcnow()
     for column in ("portrait_image_id", "portrait_anchor_id"):
         conn.execute(
@@ -224,7 +229,11 @@ def delete_image(conn, username: str, image_id: str) -> None:
             (now, row["adventure_id"], image_id))
     conn.execute("UPDATE item_meta SET image_id='', updated_at=? WHERE adventure_id=? AND image_id=?",
                  (now, row["adventure_id"], image_id))
-    db.delete_image(conn, image_id)
+    if media_refs.other_rows_using(conn, row["file_path"], table="images", row_id=image_id):
+        # Outra linha (arte de mundo, cópia) guarda o mesmo arquivo: sai só esta.
+        conn.execute("DELETE FROM images WHERE id=?", (image_id,))
+    else:
+        db.delete_image(conn, image_id)
 
 
 def portrait_progress(conn, adventure_id: str) -> dict:
