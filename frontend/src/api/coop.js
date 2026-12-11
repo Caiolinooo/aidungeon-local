@@ -12,7 +12,8 @@ export const getCoop = (id, { passive = false } = {}) =>
   request(passive ? `${base(id)}?passive=true` : base(id))
 
 // Só as chaves enviadas mudam: enabled, absence_policy, max_seats (2–8),
-// round_timer_s e turn_timeout_s (0, 60, 120, 300) e pvp.
+// round_timer_s e turn_timeout_s (0, 60, 120, 300), pvp e gm_timeout
+// ('resolve' ou 'wait': o que o cronômetro faz quando zera numa mesa com mestre).
 export const setCoop = (id, cfg = {}) =>
   request(base(id), { method: 'PATCH', body: cfg })
 
@@ -29,6 +30,10 @@ export const markPlayer = (id, username, { status, reply = '' }) =>
 
 export const putNote = (id, gm_note) =>
   request(`${base(id)}/note`, { method: 'PUT', body: { gm_note: gm_note || '' } })
+
+// Dono/mestre: pausa ou retoma o cronômetro da rodada aberta. Devolve a mesa.
+export const pauseTimer = (id, paused) =>
+  request(`${base(id)}/timer`, { method: 'PUT', body: { paused: Boolean(paused) } })
 
 // Devolve { messages: [...], chat_rev }.
 export const listChat = (id, after = 0, { passive = false } = {}) =>
@@ -69,6 +74,15 @@ export const createInvite = (id) => request(`${base(id)}/invites`, { method: 'PO
 export const revokeInvite = (id, code) =>
   request(`${base(id)}/invites/${encodeURIComponent(code)}`, { method: 'DELETE' })
 
-// Devolve { adventure_id, joined, needs_character }.
-export const joinByCode = (code) =>
-  request('/coop/join', { method: 'POST', body: { code: String(code || '').trim() } })
+// Antes de entrar: { title, owner, players, max_seats, full, joined,
+// needs_character, heroes_allowed, hero_carry }.
+export const previewInvite = (code) =>
+  request(`/coop/join/${encodeURIComponent(String(code || '').trim())}`)
+
+// Devolve { adventure_id, joined, needs_character }. Com `heroId` (um dos heróis
+// salvos de quem entra) vem também `hero: { applied, name, carried, message }`.
+export const joinByCode = (code, heroId = '') =>
+  request('/coop/join', {
+    method: 'POST',
+    body: { code: String(code || '').trim(), ...(heroId ? { hero_id: heroId } : {}) },
+  })

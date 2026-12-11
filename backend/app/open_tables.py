@@ -2,14 +2,13 @@
 deste servidor entrarem sem código.
 
 O sinal fica em `coop_tables.open_table` (migration 055). Este módulo não
-mexe nas rodadas: entrar usa o mesmo compartilhamento do convite.
+mexe nas rodadas: entrar usa a mesma entrada do convite (`coop.enter`), com o
+limite de lugares e a escolha de um herói salvo.
 """
 
 from __future__ import annotations
 
-import sqlite3
-
-from app import db, events
+from app import coop, db
 from app.errors import GameError
 
 NOTE_MAX = 280
@@ -69,22 +68,17 @@ def list_open(conn, viewer: str) -> list[dict]:
     return out
 
 
-def join(conn, adventure_id: str, user: str) -> dict:
-    """Entra numa mesa aberta. Mesa fechada responde o 404 de id inexistente."""
+def _open_adventure(conn, adventure_id: str) -> dict:
+    """Mesa fechada responde o 404 de id inexistente."""
     adv = db.get_adventure(conn, adventure_id)
     if adv is None or adv.get("source") == "character_studio" \
             or not get_flag(conn, adventure_id)["open"]:
         raise GameError.not_found("mesa aberta não encontrada")
-    already = db.can_access_adventure(conn, adv, user)
-    if not already:
-        try:
-            db.share_adventure(conn, adventure_id, user)
-        except sqlite3.IntegrityError as exc:
-            if "FOREIGN KEY" in str(exc):
-                raise GameError(403, "forbidden", "só contas deste servidor entram na mesa") from exc
-            already = True
-        else:
-            events.record(conn, adventure_id, "sharing_changed",
-                          {"username": user, "shared": True}, actor=user)
-    return {"adventure_id": adventure_id, "joined": not already,
-            "needs_character": db.player_character(conn, adventure_id, user) is None}
+    return adv
+
+
+def join_table(adventure_id: str, user: str, *, hero_id: str = "") -> dict:
+    """Entra numa mesa aberta, respeitando o limite de lugares (transação
+    própria). Com `hero_id`, o jogador já entra com um dos seus heróis salvos."""
+    return coop.join_table(adventure_id, user, hero_id=hero_id,
+                           gate=lambda conn: _open_adventure(conn, adventure_id))

@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 import { Edit2, Trash2 } from 'lucide-react'
 
 import { deleteHero, fetchHeroPortrait, updateHero } from '../api/heroes.js'
+import { useNpcVoices } from '../hooks/useNpcVoices.js'
 import { fallbackArt, initialOf } from '../pages/homeEntry.js'
-import { heroFacts, heroHasProgress } from './heroView.js'
+import NpcVoicePreview from './drawer/NpcVoicePreview.jsx'
+import { heroFacts, heroHasProgress, heroVoiceName, heroVoiceOptions } from './heroView.js'
 import Modal from './Modal.jsx'
 import { useToast } from './Toast.jsx'
 
@@ -54,6 +56,10 @@ export default function MyHeroes({ heroes, onChanged }) {
   const [editing, setEditing] = useState(null)
   const [confirming, setConfirming] = useState('')
   const [busy, setBusy] = useState('')
+  // As vozes são as da conta logada (presets do servidor e clonadas). Só busca
+  // quando há o que mostrar: um herói com voz ou o editor aberto.
+  const wantsVoices = Boolean(editing) || heroes.some((hero) => hero.voice)
+  const { options: voiceOptions } = useNpcVoices(wantsVoices ? 'conta' : '')
 
   const remove = async (hero) => {
     setBusy(hero.id)
@@ -89,6 +95,9 @@ export default function MyHeroes({ heroes, onChanged }) {
                   <h3 className="truncate font-prose text-base font-semibold text-primary">{hero.name}</h3>
                   {heroFacts(hero) && <p className="truncate text-xs text-accent-pri">{heroFacts(hero)}</p>}
                   <p className="line-clamp-2 text-xs text-muted">{hero.background || 'Sem história escrita.'}</p>
+                  {hero.voice && (
+                    <p className="truncate text-xs text-secondary">Voz · {heroVoiceName(hero, voiceOptions)}</p>
+                  )}
                 </div>
               </div>
               {confirming === hero.id ? (
@@ -139,6 +148,7 @@ export default function MyHeroes({ heroes, onChanged }) {
       {editing && (
         <HeroEditModal
           hero={editing}
+          voiceOptions={voiceOptions}
           onClose={() => setEditing(null)}
           onSaved={async () => {
             setEditing(null)
@@ -150,12 +160,13 @@ export default function MyHeroes({ heroes, onChanged }) {
   )
 }
 
-function HeroEditModal({ hero, onClose, onSaved }) {
+function HeroEditModal({ hero, voiceOptions = [], onClose, onSaved }) {
   const toast = useToast()
   const [name, setName] = useState(hero.name || '')
   const [classRole, setClassRole] = useState(hero.class || '')
   const [background, setBackground] = useState(hero.background || '')
   const [appearance, setAppearance] = useState(hero.appearance || '')
+  const [voice, setVoice] = useState(hero.voice || '')
   const [forget, setForget] = useState(false)
   const [saving, setSaving] = useState(false)
   const hasProgress = heroHasProgress(hero)
@@ -167,6 +178,8 @@ function HeroEditModal({ hero, onClose, onSaved }) {
     try {
       await updateHero(hero.id, {
         name: name.trim(), class_role: classRole, background, appearance,
+        // Só vai quando mudou: uma voz antiga que saiu da conta não trava o resto da edição.
+        ...(voice !== (hero.voice || '') ? { voice } : {}),
         ...(forget ? { forget_progress: true } : {}),
       })
       toast('Herói atualizado.', 'success')
@@ -192,6 +205,17 @@ function HeroEditModal({ hero, onClose, onSaved }) {
         <label className="flex flex-col gap-1">Aparência
           <textarea className={field} rows={3} value={appearance} maxLength={4000} onChange={(event) => setAppearance(event.target.value)} />
         </label>
+        <div className="flex items-end gap-2">
+          <label className="flex min-w-0 flex-1 flex-col gap-1">Voz
+            <select className={field} value={voice} onChange={(event) => setVoice(event.target.value)}>
+              {heroVoiceOptions(voiceOptions, voice).map((item) => (
+                <option key={item.id || 'sem-voz'} value={item.id}>{item.name}</option>
+              ))}
+            </select>
+          </label>
+          <NpcVoicePreview name={name} description={background} voice={voice} />
+        </div>
+        <p className="text-xs text-muted">A voz acompanha o herói nas próximas aventuras em que ele entrar.</p>
         {hasProgress && (
           <label className="flex min-h-11 cursor-pointer items-start gap-2">
             <input type="checkbox" className="mt-0.5 accent-accent-600" checked={forget} onChange={(event) => setForget(event.target.checked)} />

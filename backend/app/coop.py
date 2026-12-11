@@ -16,8 +16,17 @@ A mesa também guarda: limite de lugares, cronômetro da rodada, tempo da vez
 (modo turno), PvP, falas de NPC do mestre e quem morreu (`sim_state["seats"]`
 diz ao motor quantos lugares vivos restam; ver `sim/ending.py`).
 
+Cronômetro com mestre: `gm_timeout` diz o que acontece quando o tempo zera.
+`resolve` (padrão) libera qualquer lugar a disparar a narração com as ações
+enviadas, como se o mestre tivesse aprovado; `wait` deixa a rodada parada até
+o mestre resolver. O dono pode pausar o relógio da rodada aberta
+(`coop_rounds.timer_paused_at`); pausado, o tempo não zera.
+
 O chat da mesa mora em `coop_chat`: não vira ação, não entra em
 `world_events` e nunca chega ao contexto do narrador.
+
+Entrada (código de convite ou mesa aberta): `join_table` inclui o jogador e,
+se ele escolheu um dos seus heróis salvos, já o põe como personagem dele.
 """
 
 from __future__ import annotations
@@ -48,6 +57,10 @@ MAX_INTENT = 1000
 MAX_CHAT = 500
 SEATS_MIN, SEATS_MAX, SEATS_DEFAULT = 2, 8, 5
 TIMERS = (0, 60, 120, 300)
+GM_TIMEOUTS = {
+    "resolve": "Com mestre: quando o tempo acaba, a rodada resolve sozinha com as ações enviadas.",
+    "wait": "Com mestre: quando o tempo acaba, a rodada espera o mestre resolver.",
+}
 MAX_NPC_LINES = 6
 MAX_NPC_LINE = 400
 TYPING_EVERY_S = 2.0
@@ -130,7 +143,7 @@ def typing_allowed(adventure_id: str, username: str) -> bool:
 
 # ------------------------------------------------------------------ config
 _DEFAULTS = {"enabled": False, "absence_policy": "wait", "max_seats": SEATS_DEFAULT,
-             "round_timer_s": 0, "turn_timeout_s": 0, "pvp": False}
+             "round_timer_s": 0, "turn_timeout_s": 0, "pvp": False, "gm_timeout": "resolve"}
 
 
 def table_config(conn: sqlite3.Connection, adventure_id: str) -> dict:
@@ -140,7 +153,8 @@ def table_config(conn: sqlite3.Connection, adventure_id: str) -> dict:
         return dict(_DEFAULTS)
     return {"enabled": bool(row["enabled"]), "absence_policy": row["absence_policy"],
             "max_seats": int(row["max_seats"]), "round_timer_s": int(row["round_timer_s"]),
-            "turn_timeout_s": int(row["turn_timeout_s"]), "pvp": bool(row["pvp"])}
+            "turn_timeout_s": int(row["turn_timeout_s"]), "pvp": bool(row["pvp"]),
+            "gm_timeout": row["gm_timeout"] if row["gm_timeout"] in GM_TIMEOUTS else "resolve"}
 
 
 def enabled(conn: sqlite3.Connection, adventure_id: str) -> bool:
@@ -157,10 +171,12 @@ def set_config(conn: sqlite3.Connection, adventure_id: str, *, by: str,
                enabled_: bool | None = None, absence_policy: str | None = None,
                max_seats: int | None = None, round_timer_s: int | None = None,
                turn_timeout_s: int | None = None, pvp: bool | None = None,
-               players: int = 0) -> dict:
+               gm_timeout: str | None = None, players: int = 0) -> dict:
     """`players`: quantos participantes a mesa já tem (o limite não desce abaixo disso)."""
     if absence_policy is not None and absence_policy not in POLICIES:
         raise GameError.bad_request("invalid_policy", "absence_policy must be wait or present")
+    if gm_timeout is not None and gm_timeout not in GM_TIMEOUTS:
+        raise GameError.bad_request("invalid_gm_timeout", "gm_timeout must be resolve or wait")
     if max_seats is not None:
         if not SEATS_MIN <= int(max_seats) <= SEATS_MAX:
             raise GameError.bad_request(
@@ -180,6 +196,7 @@ def set_config(conn: sqlite3.Connection, adventure_id: str, *, by: str,
         "round_timer_s": current["round_timer_s"] if round_timer_s is None else int(round_timer_s),
         "turn_timeout_s": current["turn_timeout_s"] if turn_timeout_s is None else int(turn_timeout_s),
         "pvp": current["pvp"] if pvp is None else bool(pvp),
+        "gm_timeout": gm_timeout or current["gm_timeout"],
     }
     if not new["enabled"] and current["enabled"]:
         live = _live_round(conn, adventure_id)
@@ -188,12 +205,12 @@ def set_config(conn: sqlite3.Connection, adventure_id: str, *, by: str,
     _ensure_row(conn, adventure_id)
     conn.execute(
         "UPDATE coop_tables SET enabled=?, absence_policy=?, max_seats=?, round_timer_s=?,"
-        " turn_timeout_s=?, pvp=?, updated_at=?, updated_by=? WHERE adventure_id=?",
+        " turn_timeout_s=?, pvp=?, gm_timeout=?, updated_at=?, updated_by=? WHERE adventure_id=?",
         (int(new["enabled"]), new["absence_policy"], new["max_seats"], new["round_timer_s"],
-         new["turn_timeout_s"], int(new["pvp"]), db.utcnow(), by, adventure_id))
+         new["turn_timeout_s"], int(new["pvp"]), new["gm_timeout"], db.utcnow(), by, adventure_id))
     if new["round_timer_s"] != current["round_timer_s"]:
         # Tempo novo: o relógio da rodada aberta recomeça agora (se alguém já está pronto).
-        _restart_timer(conn, adventure_id)
+        _restart_timer(conn, adventure_id, new["round_timer_s"])
     if new["turn_timeout_s"] != current["turn_timeout_s"]:
         conn.execute("UPDATE coop_tables SET turn_seen_user='', turn_since=NULL WHERE adventure_id=?",
                      (adventure_id,))
@@ -224,6 +241,13 @@ def policy_text(policy: str) -> str:
     return POLICIES.get(policy, POLICIES["wait"]).format(grace=ABSENT_AFTER_S)
 
 
+def gm_timeout_text(cfg: dict, adv: dict) -> str:
+    """A regra do tempo esgotado, só onde ela vale: mesa com mestre e cronômetro ligado."""
+    if not adv.get("dm_mode") or not int(cfg.get("round_timer_s") or 0):
+        return ""
+    return GM_TIMEOUTS.get(cfg.get("gm_timeout"), GM_TIMEOUTS["resolve"])
+
+
 # ------------------------------------------------------------------ rodada
 def _round_dict(row: sqlite3.Row | None) -> dict | None:
     if row is None:
@@ -236,6 +260,7 @@ def _round_dict(row: sqlite3.Row | None) -> dict | None:
         "created_at": row["created_at"], "started_at": row["started_at"],
         "resolved_at": row["resolved_at"],
         "timer_started_at": row["timer_started_at"],
+        "timer_paused_at": row["timer_paused_at"],
         "npc_lines": _npc_lines(row["npc_lines"]),
     }
 
@@ -459,29 +484,76 @@ def retire_character(adventure_id: str, username: str) -> dict:
 
 
 def timer_view(cfg: dict, rnd: dict) -> dict | None:
-    """Cronômetro da rodada: começa na primeira intenção pronta."""
+    """Cronômetro da rodada: começa na primeira intenção pronta.
+
+    Pausado, o relógio fica no instante da pausa (`remaining_s` congela) e não
+    zera: `expired` só vale com o relógio correndo.
+    """
     seconds = int(cfg.get("round_timer_s") or 0)
     if not seconds:
         return None
+    open_ = rnd["status"] == "open"
+    paused_at = _parse(rnd.get("timer_paused_at")) if open_ else None
     started = _parse(rnd.get("timer_started_at"))
-    if started is None or rnd["status"] != "open":
+    if started is None or not open_:
         return {"seconds": seconds, "running": False, "remaining_s": seconds,
-                "deadline": None, "expired": False}
+                "deadline": None, "expired": False, "paused": paused_at is not None}
     deadline = started + timedelta(seconds=seconds)
-    remaining = (deadline - _now()).total_seconds()
+    remaining = (deadline - (paused_at or _now())).total_seconds()
+    if paused_at is not None:
+        return {"seconds": seconds, "running": False, "remaining_s": max(0, int(remaining + 0.999)),
+                "deadline": None, "expired": False, "paused": True}
     return {"seconds": seconds, "running": True, "remaining_s": max(0, int(remaining + 0.999)),
-            "deadline": _iso(deadline), "expired": remaining <= 0}
+            "deadline": _iso(deadline), "expired": remaining <= 0, "paused": False}
 
 
-def _restart_timer(conn: sqlite3.Connection, adventure_id: str) -> None:
+def _start_clock(conn: sqlite3.Connection, round_id: str, *, restart: bool) -> None:
+    """Liga o relógio da rodada agora. Rodada pausada começa pausada com o tempo
+    cheio: a pausa anda para o mesmo instante. `restart=False` só liga se estava parado."""
+    stamp = _iso(_now())
+    conn.execute(
+        "UPDATE coop_rounds SET timer_started_at=?,"
+        " timer_paused_at=CASE WHEN timer_paused_at IS NULL THEN NULL ELSE ? END"
+        " WHERE id=?" + ("" if restart else " AND timer_started_at IS NULL"),
+        (stamp, stamp, round_id))
+
+
+def _restart_timer(conn: sqlite3.Connection, adventure_id: str, seconds: int) -> None:
     live = _live_round(conn, adventure_id)
     if live is None or live["status"] != "open":
+        return
+    if not seconds:
+        # Cronômetro desligado: a pausa não fica guardada para quando ele voltar.
+        conn.execute("UPDATE coop_rounds SET timer_started_at=NULL, timer_paused_at=NULL WHERE id=?",
+                     (live["id"],))
         return
     ready = conn.execute(
         "SELECT 1 FROM coop_intents WHERE round_id=? AND status='ready' LIMIT 1",
         (live["id"],)).fetchone()
-    conn.execute("UPDATE coop_rounds SET timer_started_at=? WHERE id=?",
-                 (_iso(_now()) if ready else None, live["id"]))
+    if ready:
+        _start_clock(conn, live["id"], restart=True)
+    else:
+        conn.execute("UPDATE coop_rounds SET timer_started_at=NULL WHERE id=?", (live["id"],))
+
+
+def set_timer_paused(conn: sqlite3.Connection, adventure_id: str, paused: bool) -> dict:
+    """Dono/mestre: pausa ou retoma o relógio da rodada aberta. Retomar devolve
+    o tempo que faltava; a rodada seguinte começa sem pausa."""
+    if not table_config(conn, adventure_id)["round_timer_s"]:
+        raise GameError.conflict("timer_off", "o cronômetro da rodada está desligado")
+    rnd = current_round(conn, adventure_id)
+    if rnd["status"] != "open":
+        raise GameError.conflict("round_resolving", "a rodada está sendo narrada")
+    now = _now()
+    paused_at = _parse(rnd["timer_paused_at"])
+    if paused and paused_at is None:
+        conn.execute("UPDATE coop_rounds SET timer_paused_at=? WHERE id=?", (_iso(now), rnd["id"]))
+    elif not paused and paused_at is not None:
+        started = _parse(rnd["timer_started_at"])
+        conn.execute(
+            "UPDATE coop_rounds SET timer_paused_at=NULL, timer_started_at=? WHERE id=?",
+            (_iso(started + (now - paused_at)) if started else None, rnd["id"]))
+    return get_round(conn, rnd["id"])
 
 
 def tally(conn: sqlite3.Connection, adv: dict, rnd: dict) -> dict:
@@ -504,7 +576,8 @@ def tally(conn: sqlite3.Connection, adv: dict, rnd: dict) -> dict:
             absent.append({**row, "timed_out": True})
         else:
             waiting.append({**row, "returned": state == "returned"})
-    return {"ready": ready, "waiting": waiting, "absent": absent, "policy": policy}
+    return {"ready": ready, "waiting": waiting, "absent": absent, "policy": policy,
+            "expired": expired, "gm_timeout": cfg["gm_timeout"]}
 
 
 def can_resolve(conn: sqlite3.Connection, adv: dict, user: str, rnd: dict,
@@ -517,6 +590,10 @@ def can_resolve(conn: sqlite3.Connection, adv: dict, user: str, rnd: dict,
     owner = db.is_adventure_owner(adv, user)
     if adv.get("dm_mode"):
         if owner:
+            return True, ""
+        if counts.get("expired") and counts.get("gm_timeout") == "resolve":
+            # Tempo esgotado e a mesa combinou resolver sozinha: as ações enviadas
+            # valem como aprovadas e quem não enviou já saiu como ausente no `tally`.
             return True, ""
         return False, "o mestre resolve a rodada"
     if counts["waiting"]:
@@ -557,8 +634,7 @@ def submit_intent(conn: sqlite3.Connection, adv: dict, user: str, *, type_: str,
         " updated_at=excluded.updated_at",
         (rnd["id"], adv["id"], user, client_id, type_, text, now, now))
     # O cronômetro da rodada conta a partir da primeira intenção pronta.
-    conn.execute("UPDATE coop_rounds SET timer_started_at=? WHERE id=? AND timer_started_at IS NULL",
-                 (_iso(_now()), rnd["id"]))
+    _start_clock(conn, rnd["id"], restart=False)
     row = conn.execute(
         "SELECT * FROM coop_intents WHERE round_id=? AND username=?",
         (rnd["id"], user)).fetchone()
@@ -922,7 +998,7 @@ def after_undo(adventure_id: str, last: dict | None, removed_ids: list[int]) -> 
             (last["id"],)).fetchone()
         conn.execute(
             "UPDATE coop_rounds SET status='open', resolver='', started_at=NULL, resolved_at=NULL,"
-            " action_id=NULL, timer_started_at=? WHERE id=? AND status='resolved'",
+            " action_id=NULL, timer_started_at=?, timer_paused_at=NULL WHERE id=? AND status='resolved'",
             (_iso(_now()) if ready else None, last["id"]))
     return True
 
@@ -1231,3 +1307,88 @@ def redeem_invite(conn: sqlite3.Connection, code: str) -> str:
     if row is None or row["revoked_at"] or row["expires_at"] <= db.utcnow():
         raise GameError(404, "invite_not_found", "convite inválido ou vencido")
     return row["adventure_id"]
+
+
+def invited_adventure(conn: sqlite3.Connection, code: str) -> dict:
+    adv = db.get_adventure(conn, redeem_invite(conn, code))
+    if adv is None:
+        raise GameError(404, "invite_not_found", "convite inválido ou vencido")
+    return adv
+
+
+def invite_preview(conn: sqlite3.Connection, code: str, user: str) -> dict:
+    """O que quem tem o código vê antes de entrar: nome da mesa, lugares e se dá
+    para trazer um herói salvo. Nada da história."""
+    from app import saved_heroes
+    from app.sim import premade, state as sim_state
+    adv = invited_adventure(conn, code)
+    sim = sim_state.load(adv)
+    players = len(db.adventure_participants(conn, adv))
+    limit = table_config(conn, adv["id"])["max_seats"]
+    joined = db.can_access_adventure(conn, adv, user)
+    return {
+        "title": adv.get("title") or "", "owner": adv.get("owner") or "",
+        "players": players, "max_seats": limit, "full": not joined and players >= limit,
+        "joined": joined,
+        "needs_character": db.player_character(conn, adv["id"], user) is None,
+        "heroes_allowed": premade.custom_allowed(sim),
+        "hero_carry": saved_heroes.carry_allowed(sim),
+    }
+
+
+# ------------------------------------------------------------------ entrada
+HERO_KEPT = "Você já tem personagem nesta mesa; o herói não foi usado."
+
+
+def enter(conn: sqlite3.Connection, adv: dict, user: str, *, hero_id: str = "") -> dict:
+    """Inclui `user` na mesa (se ainda não está e há lugar) e, com `hero_id`,
+    põe o herói salvo dele como personagem.
+
+    O herói só entra para quem ainda não tem personagem na mesa: a ficha que o
+    jogador já montou ali nunca é trocada pela entrada. Herói de outra conta,
+    ou recusado pelo mundo, levanta erro, e a transação de quem chama desfaz
+    a entrada junto.
+    """
+    from app import events, saved_heroes
+    adventure_id = adv["id"]
+    # Herói de outra conta (ou apagado) é 404 antes de qualquer mudança na mesa.
+    hero = saved_heroes.get(conn, user, hero_id) if hero_id else None
+    already = db.can_access_adventure(conn, adv, user)
+    if not already:
+        require_seat(conn, adv)
+        try:
+            db.share_adventure(conn, adventure_id, user)
+        except sqlite3.IntegrityError as exc:
+            if "FOREIGN KEY" in str(exc):
+                raise GameError(403, "forbidden", "só contas deste servidor entram na mesa") from exc
+            already = True
+        else:
+            events.record(conn, adventure_id, "sharing_changed",
+                          {"username": user, "shared": True}, actor=user)
+    out: dict = {"adventure_id": adventure_id, "joined": not already}
+    if hero is not None:
+        if db.player_character(conn, adventure_id, user) is not None:
+            out["hero"] = {"applied": False, "name": hero["name"], "carried": False,
+                           "message": HERO_KEPT}
+        else:
+            placed = saved_heroes.place(conn, adventure_id, user, hero_id)
+            out["hero"] = {"applied": True, "name": placed["card"].get("title") or hero["name"],
+                           "carried": placed["carried"], "message": ""}
+    out["needs_character"] = db.player_character(conn, adventure_id, user) is None
+    return out
+
+
+def join_table(adventure_id: str, user: str, *, hero_id: str = "", gate) -> dict:
+    """Entrada completa numa transação só, sob o lock de escrita da aventura
+    (o herói mexe no estado do motor, que a narração também grava).
+
+    `gate(conn)` confere o direito de entrar (convite válido, mesa aberta) e
+    devolve a aventura, ou levanta o erro de quem não pode.
+    """
+    from app import events, game_engine
+    with game_engine.appending(adventure_id) as conn:
+        result = enter(conn, gate(conn), user, hero_id=hero_id)
+    if (result.get("hero") or {}).get("applied"):
+        events.publish(adventure_id, "character_changed", {"username": user})
+        notify(adventure_id, user)
+    return result

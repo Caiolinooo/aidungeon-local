@@ -97,16 +97,50 @@ export function secondsLeft(remaining, receivedAt, now = Date.now()) {
 /** A contagem da rodada zerou: em quantos ms esta aba tenta disparar a narração.
  * Cada lugar espera a sua posição na fila (prontos primeiro), para que uma aba
  * fechada não trave a mesa e duas abas não disparem juntas. `null`: não é comigo
- * (mesa com mestre, que resolve pelo botão, ou fora da rodada). */
+ * (fora da rodada, ou mesa com mestre que combinou esperar por ele). Com mestre e
+ * a regra "resolver sozinho", a aba do mestre vai na frente e os lugares depois. */
 export const TIMER_RESOLVE_STEP_MS = 1500
 
 export function timerResolveDelay(view) {
   const round = view?.round
-  if (!view?.enabled || view.dm_mode || !round || round.status !== 'open') return null
+  if (!view?.enabled || !round || round.status !== 'open') return null
+  if (view.dm_mode && view.gm_timeout !== 'resolve') return null
   const order = [...(round.ready || []), ...(round.waiting || []), ...(round.absent || [])]
     .map((seat) => seat.username)
+  if (view.dm_mode && view.me?.is_gm) return 400
   const at = order.indexOf(view.me?.username)
-  return at < 0 ? null : 400 + at * TIMER_RESOLVE_STEP_MS
+  if (at < 0) return null
+  return 400 + (at + (view.dm_mode ? 1 : 0)) * TIMER_RESOLVE_STEP_MS
+}
+
+// Mesa com mestre: o que o cronômetro faz quando zera.
+export const GM_TIMEOUT_OPTIONS = ['resolve', 'wait']
+export const GM_TIMEOUT_LABELS = { resolve: 'Resolver sozinho', wait: 'Esperar o mestre' }
+
+export function gmTimeoutLabel(value) {
+  return GM_TIMEOUT_LABELS[value] || GM_TIMEOUT_LABELS.resolve
+}
+
+/** A regra só aparece onde vale: mesa com mestre e cronômetro ligado. */
+export function showsGmTimeout(view) {
+  return Boolean(view?.dm_mode && Number(view?.round_timer_s) > 0)
+}
+
+/** Texto do cronômetro no cabeçalho da rodada. `left`: segundos da contagem viva. */
+export function timerChipText(timer, left = null) {
+  if (!timer) return ''
+  if (timer.paused) return `⏸ ${clockText(timer.remaining_s)} · pausado`
+  if (timer.running) return `⏱ ${clockText(left ?? timer.remaining_s)}`
+  return `⏱ ${timerLabel(timer.seconds)} · começa na 1ª ação`
+}
+
+/** O que dizer a quem passa o mouse no cronômetro. */
+export function timerChipTitle(view) {
+  if (view?.round?.timer?.paused) return 'O dono da mesa pausou o cronômetro desta rodada'
+  if (view?.dm_mode && view.gm_timeout !== 'resolve') {
+    return 'Quando o tempo acaba, a rodada espera o mestre resolver'
+  }
+  return 'Quando o tempo acaba, quem não enviou fica de fora desta rodada'
 }
 
 // --------------------------------------------------------------- lugares

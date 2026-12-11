@@ -5,6 +5,7 @@ import {
   loadSeen, mentionsMe, myNames, replySnippet, saveSeen, seatsText, secondsLeft,
   shouldSendTyping, splitMentions, tableNames, timerLabel, timerResolveDelay, typingNow,
   typingText, unreadCount, TYPING_SEND_MS, TYPING_TTL_MS,
+  GM_TIMEOUT_OPTIONS, gmTimeoutLabel, showsGmTimeout, timerChipText, timerChipTitle,
 } from '../src/components/coopTable.js'
 import {
   loadNotifyPref, notifyPermission, saveNotifyPref, snapshotKey, stripCount, tableEvents,
@@ -60,6 +61,41 @@ test('timer never resolves for a spectator, a table with a game master or a clos
   assert.equal(timerResolveDelay(table({ ...round, status: 'resolving' })), null)
   assert.equal(timerResolveDelay(table(round, { enabled: false })), null)
   assert.equal(timerResolveDelay(null), null)
+})
+
+test('with a game master the timer resolves only when the table chose to resolve on its own', () => {
+  const round = { ready: [seat('bia')], waiting: [seat('ana')], absent: [seat('caio')] }
+  const gm = { dm_mode: true, gm_timeout: 'resolve' }
+  // O mestre vai na frente; os lugares esperam a vez deles depois dele.
+  assert.equal(timerResolveDelay(table(round, { ...gm, me: { username: 'dono', is_gm: true } })), 400)
+  assert.equal(timerResolveDelay(table(round, { ...gm, me: { username: 'bia' } })), 400 + TIMER_RESOLVE_STEP_MS)
+  assert.equal(timerResolveDelay(table(round, gm)), 400 + 2 * TIMER_RESOLVE_STEP_MS)
+  assert.equal(timerResolveDelay(table(round, { ...gm, me: { username: 'zeca' } })), null)
+  // "Esperar o mestre": ninguém dispara, nem a aba dele.
+  const wait = { dm_mode: true, gm_timeout: 'wait' }
+  assert.equal(timerResolveDelay(table(round, { ...wait, me: { username: 'dono', is_gm: true } })), null)
+  assert.equal(timerResolveDelay(table(round, { ...wait, me: { username: 'bia' } })), null)
+})
+
+test('the game master timeout rule has two options and shows only with a master and a timer', () => {
+  assert.deepEqual(GM_TIMEOUT_OPTIONS.map(gmTimeoutLabel), ['Resolver sozinho', 'Esperar o mestre'])
+  assert.equal(gmTimeoutLabel(undefined), 'Resolver sozinho')
+  assert.equal(showsGmTimeout({ dm_mode: true, round_timer_s: 60 }), true)
+  assert.equal(showsGmTimeout({ dm_mode: true, round_timer_s: 0 }), false)
+  assert.equal(showsGmTimeout({ dm_mode: false, round_timer_s: 60 }), false)
+  assert.equal(showsGmTimeout(null), false)
+})
+
+test('timer chip says when it is waiting, counting or paused', () => {
+  assert.equal(timerChipText(null), '')
+  assert.equal(timerChipText({ seconds: 120, running: false, remaining_s: 120 }), '⏱ 2 min · começa na 1ª ação')
+  assert.equal(timerChipText({ seconds: 60, running: true, remaining_s: 42 }), '⏱ 0:42')
+  assert.equal(timerChipText({ seconds: 60, running: true, remaining_s: 42 }, 7.2), '⏱ 0:08')
+  assert.equal(timerChipText({ seconds: 60, running: false, paused: true, remaining_s: 40 }, null), '⏸ 0:40 · pausado')
+  assert.match(timerChipTitle(table({ timer: { paused: true } })), /pausou o cronômetro/)
+  assert.match(timerChipTitle(table({}, { dm_mode: true, gm_timeout: 'wait' })), /espera o mestre/)
+  assert.match(timerChipTitle(table({}, { dm_mode: true, gm_timeout: 'resolve' })), /fica de fora/)
+  assert.match(timerChipTitle(table()), /fica de fora/)
 })
 
 // ------------------------------------------------------ lugares e desfazer

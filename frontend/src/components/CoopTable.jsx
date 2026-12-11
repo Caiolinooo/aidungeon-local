@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as coopApi from '../api/coop.js'
 import {
-  TIMER_OPTIONS, chatAuthor, clientIdFor, clockText, lastChatId, loadSeen, mergeChat, myNames,
-  newClientId, policyLabel, replySnippet, roundSummary, saveSeen, seatLabel, seatRows,
-  secondsLeft, shouldSendTyping, splitMentions, tableNames, timerLabel, timerResolveDelay,
-  typingNow, typingText, unreadCount,
+  GM_TIMEOUT_OPTIONS, TIMER_OPTIONS, chatAuthor, clientIdFor, clockText, gmTimeoutLabel, lastChatId,
+  loadSeen, mergeChat, myNames, newClientId, policyLabel, replySnippet, roundSummary, saveSeen,
+  seatLabel, seatRows, secondsLeft, shouldSendTyping, showsGmTimeout, splitMentions, tableNames,
+  timerChipText, timerChipTitle, timerLabel, timerResolveDelay, typingNow, typingText, unreadCount,
 } from './coopTable.js'
 import { useNotifyPreference } from '../hooks/useTableNotifications.js'
 
@@ -183,6 +183,7 @@ export function useCoopTable(adventureId, { enabled = true, turnUser = '' } = {}
   const mark = useCallback((username, body) =>
     mutate((id) => coopApi.markPlayer(id, username, body)), [mutate])
   const setNote = useCallback((note) => mutate((id) => coopApi.putNote(id, note)), [mutate])
+  const pauseTimer = useCallback((paused) => mutate((id) => coopApi.pauseTimer(id, paused)), [mutate])
   const skipTurn = useCallback(() => mutate((id) => coopApi.skipTurn(id), (r) => r?.coop), [mutate])
   const speakAsNpc = useCallback((npcId, text) =>
     mutate((id) => coopApi.speakAsNpc(id, npcId, text), (r) => r?.coop), [mutate])
@@ -277,7 +278,7 @@ export function useCoopTable(adventureId, { enabled = true, turnUser = '' } = {}
     chatOpen, openChat, toggleChat, setChatOpen,
     chatUnread: chatOpen ? 0 : unreadCount(chat, seen, me),
     typingUsers, notifyTyping,
-    refresh, submit, withdraw, sendChat, editChat, deleteChat, setConfig, mark, setNote,
+    refresh, submit, withdraw, sendChat, editChat, deleteChat, setConfig, mark, setNote, pauseTimer,
     createInvite, revokeInvite, skipTurn, speakAsNpc, removeNpcLine, retire,
   }
 }
@@ -760,13 +761,14 @@ export function CoopPanel({ coop, busy = false, onResolve, onNewCharacter }) {
   const liveRef = useRef({})
   liveRef.current = { view, onResolve, refresh: coop?.refresh }
 
-  // Cronômetro zerado: a mesa relê e, sem mestre, uma aba dispara a narração
-  // (as outras esperam a vez delas; o servidor só aceita uma).
+  // Cronômetro zerado: a mesa relê e uma aba dispara a narração (as outras
+  // esperam a vez delas; o servidor só aceita uma). Com mestre, só quando a mesa
+  // combinou "resolver sozinho"; senão a rodada espera o botão dele.
   const zero = left === 0
   const roundId = round?.id || ''
   useEffect(() => {
     if (!zero || !roundId) return undefined
-    // `null`: esta aba só relê (mesa com mestre, que resolve pelo botão).
+    // `null`: esta aba só relê (a mesa espera o mestre, ou não tenho lugar).
     const delay = timerResolveDelay(liveRef.current.view)
     const timerId = setTimeout(async () => {
       const { refresh, onResolve: resolve } = liveRef.current
@@ -834,10 +836,18 @@ export function CoopPanel({ coop, busy = false, onResolve, onNewCharacter }) {
               className={`rounded-full border px-2 py-0.5 text-[11px] tabular-nums ${timer.running && left != null && left <= 10
                 ? 'border-danger-500/50 font-semibold text-danger-300'
                 : 'border-subtle text-secondary'}`}
-              title="Quando o tempo acaba, quem não enviou fica de fora desta rodada"
+              title={timerChipTitle(view)}
             >
-              ⏱ {timer.running ? clockText(left ?? timer.remaining_s) : `${timerLabel(timer.seconds)} · começa na 1ª ação`}
+              {timerChipText(timer, left)}
             </span>
+          )}
+          {owner && timer && !resolving && (
+            <button type="button" aria-pressed={!!timer.paused} disabled={busy}
+              onClick={() => quiet(coop.pauseTimer(!timer.paused))}
+              title={timer.paused ? 'O tempo volta a contar de onde parou' : 'Segura o tempo desta rodada'}
+              className="min-h-8 rounded-full border border-subtle px-2 text-[11px] text-muted hover:text-primary disabled:opacity-40">
+              {timer.paused ? '▶ Retomar' : '⏸ Pausar'}
+            </button>
           )}
           {owner && (
             <div className="ml-auto flex flex-wrap items-center gap-1" role="group" aria-label="Regras da rodada">
@@ -858,6 +868,16 @@ export function CoopPanel({ coop, busy = false, onResolve, onNewCharacter }) {
                   <option key={s} value={s}>{s ? `⏱ ${timerLabel(s)}` : '⏱ sem tempo'}</option>
                 ))}
               </select>
+              {showsGmTimeout(view) && (
+                <select value={view.gm_timeout || 'resolve'} aria-label="Quando o tempo acaba"
+                  title="O que acontece quando o cronômetro zera numa mesa com mestre"
+                  onChange={(e) => quiet(coop.setConfig({ gm_timeout: e.target.value }))}
+                  className="min-h-8 rounded-full border border-subtle bg-transparent px-2 text-[11px] text-muted">
+                  {GM_TIMEOUT_OPTIONS.map((value) => (
+                    <option key={value} value={value}>Tempo esgotado: {gmTimeoutLabel(value).toLowerCase()}</option>
+                  ))}
+                </select>
+              )}
               <button type="button" className="min-h-8 rounded-full border border-subtle px-2 text-[11px] text-muted hover:text-primary"
                 aria-expanded={showInvites} onClick={() => setShowInvites((v) => !v)}>Convite</button>
             </div>
@@ -881,6 +901,8 @@ export function CoopPanel({ coop, busy = false, onResolve, onNewCharacter }) {
         )}
 
         {view.policy_text && <p className="text-[11px] text-muted">{view.policy_text}</p>}
+        {/* O dono já lê a regra no seletor; para os jogadores ela vem escrita. */}
+        {view.gm_timeout_text && !owner && <p className="text-[11px] text-muted">{view.gm_timeout_text}</p>}
         {showInvites && owner && <Invites coop={coop} />}
         <Fallen coop={coop} view={view} busy={busy} onNewCharacter={onNewCharacter} />
 

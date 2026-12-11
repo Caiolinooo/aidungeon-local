@@ -256,3 +256,24 @@ def apply(conn, adventure_id: str, user: str, hero_id: str, sim: dict, pack: dic
                         kind="portrait", ref_id=card["id"])
         db.set_card_portrait(conn, card["id"], image_id, anchor_id=image_id)
     return db.get_card(conn, adventure_id, card["id"]) or card
+
+
+def place(conn, adventure_id: str, user: str, hero_id: str) -> dict:
+    """Herói salvo vira o personagem de `user` numa aventura que já existe.
+
+    Lê o estado do motor, aplica o herói (`apply`) e grava. Devolve o card e se
+    nível e itens vieram junto (regra do anfitrião). Quem chama cuida da
+    transação e de quem pode ver a aventura.
+    """
+    from app.sim import packs, quests, state as sim_state
+    adventure = db.get_adventure(conn, adventure_id)
+    if not adventure:
+        raise GameError.not_found("Aventura não encontrada.")
+    sim = sim_state.load(adventure)
+    pack = packs.load_pack(sim["pack"]) if sim.get("pack") else None
+    try:
+        card = apply(conn, adventure_id, user, hero_id, sim, pack)
+    except quests.QuestError as exc:
+        raise GameError.bad_request(exc.code, exc.message) from exc
+    db.set_sim_state(conn, adventure_id, sim)
+    return {"card": card, "carried": carry_allowed(sim)}

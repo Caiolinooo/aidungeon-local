@@ -7,7 +7,6 @@ caminho da aventura, porque quem entra ainda não é participante.
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -29,6 +28,11 @@ class CoopConfig(BaseModel):
     round_timer_s: Literal[0, 60, 120, 300] | None = None
     turn_timeout_s: Literal[0, 60, 120, 300] | None = None
     pvp: bool | None = None
+    gm_timeout: Literal["resolve", "wait"] | None = None
+
+
+class TimerBody(BaseModel):
+    paused: bool
 
 
 class IntentBody(BaseModel):
@@ -68,6 +72,8 @@ class NpcLineBody(BaseModel):
 
 class JoinBody(BaseModel):
     code: str = Field(..., min_length=4, max_length=16)
+    # Herói salvo de quem entra ("Meus heróis"); vazio = criar um personagem novo.
+    hero_id: str = Field("", max_length=64)
 
 
 def _visible(conn, adventure_id: str, user: str, *, passive: bool = False) -> dict:
@@ -102,6 +108,7 @@ def _view(conn, adv: dict, user: str) -> dict:
     out: dict[str, Any] = {
         **cfg,
         "policy_text": coop.policy_text(cfg["absence_policy"]),
+        "gm_timeout_text": coop.gm_timeout_text(cfg, adv),
         "participants": participants,
         "shared": len(participants) > 1,
         "seats_taken": len(participants),
@@ -173,7 +180,8 @@ def patch_coop(adventure_id: str, body: CoopConfig,
         coop.set_config(conn, adventure_id, by=info.user, enabled_=body.enabled,
                         absence_policy=body.absence_policy, max_seats=body.max_seats,
                         round_timer_s=body.round_timer_s, turn_timeout_s=body.turn_timeout_s,
-                        pvp=body.pvp, players=len(db.adventure_participants(conn, adv)))
+                        pvp=body.pvp, gm_timeout=body.gm_timeout,
+                        players=len(db.adventure_participants(conn, adv)))
         if body.enabled:
             coop.current_round(conn, adventure_id)
         view = _view(conn, adv, info.user)
@@ -233,6 +241,19 @@ def put_note(adventure_id: str, body: NoteBody,
         _active(conn, adv)
         coop.set_gm_note(conn, adventure_id, body.gm_note)
         return _view(conn, adv, info.user)
+
+
+@router.put("/{adventure_id}/coop/timer")
+def put_timer(adventure_id: str, body: TimerBody,
+              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Dono/mestre pausa ou retoma o cronômetro da rodada aberta."""
+    with db.session() as conn:
+        adv = _owned(conn, adventure_id, info.user)
+        _active(conn, adv)
+        coop.set_timer_paused(conn, adventure_id, body.paused)
+        view = _view(conn, adv, info.user)
+    _notify(adventure_id, info.user)
+    return view
 
 
 @router.post("/{adventure_id}/coop/resolve")
@@ -401,24 +422,18 @@ def delete_invite(adventure_id: str, code: str,
         return {"revoked": True}
 
 
+@join_router.get("/join/{code}")
+def join_preview(code: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Antes de entrar: nome da mesa, lugares e se aceita um herói salvo."""
+    with db.session() as conn:
+        return coop.invite_preview(conn, code, info.user)
+
+
 @join_router.post("/join")
 def join(body: JoinBody, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
-    """Quem tem conta local entra na mesa pelo código e vai criar o personagem."""
+    """Quem tem conta local entra na mesa pelo código. Com `hero_id` já entra com
+    um dos seus heróis salvos; sem ele, vai criar o personagem na mesa."""
     with db.session() as conn:
         adventure_id = coop.redeem_invite(conn, body.code)
-        adv = db.get_adventure(conn, adventure_id)
-        if adv is None:
-            raise GameError(404, "invite_not_found", "convite inválido ou vencido")
-        already = db.can_access_adventure(conn, adv, info.user)
-        if not already:
-            coop.require_seat(conn, adv)
-            try:
-                db.share_adventure(conn, adventure_id, info.user)
-            except sqlite3.IntegrityError:
-                already = True
-            else:
-                events.record(conn, adventure_id, "sharing_changed",
-                              {"username": info.user, "shared": True}, actor=info.user)
-        needs_character = db.player_character(conn, adventure_id, info.user) is None
-    return {"adventure_id": adventure_id, "joined": not already,
-            "needs_character": needs_character}
+    return coop.join_table(adventure_id, info.user, hero_id=body.hero_id,
+                           gate=lambda conn: coop.invited_adventure(conn, body.code))

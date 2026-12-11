@@ -120,6 +120,11 @@ class OpenTableBody(BaseModel):
     note: str | None = Field(default=None, max_length=open_tables.NOTE_MAX)
 
 
+class OpenJoinBody(BaseModel):
+    # Herói salvo de quem entra; vazio = criar um personagem novo na mesa.
+    hero_id: str = Field(default="", max_length=64)
+
+
 def _table_owner(conn, adventure_id: str, user: str) -> dict:
     adv = db.get_adventure(conn, adventure_id)
     if not adv or adv.get("source") == "character_studio" \
@@ -155,10 +160,9 @@ def put_open_flag(adventure_id: str, body: OpenTableBody,
 
 
 @router.post("/coop/open/{adventure_id}/join")
-def join_open_table(adventure_id: str,
+def join_open_table(adventure_id: str, body: OpenJoinBody | None = None,
                     info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
-    with db.session() as conn:
-        return open_tables.join(conn, adventure_id, info.user)
+    return open_tables.join_table(adventure_id, info.user, hero_id=body.hero_id if body else "")
 
 
 def register(app) -> None:

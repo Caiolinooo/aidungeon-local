@@ -64,8 +64,9 @@ export const getOpenTable = (adventureId) => request(`/coop/open/${enc(adventure
 export const setOpenTable = (adventureId, { open, note }) =>
   request(`/coop/open/${enc(adventureId)}`, { method: 'PUT', body: { open, note } })
 
-export const joinOpenTable = (adventureId) =>
-  request(`/coop/open/${enc(adventureId)}/join`, { method: 'POST', body: {} })
+// `heroId`: entra já com um dos heróis salvos de quem entra (opcional).
+export const joinOpenTable = (adventureId, heroId = '') =>
+  request(`/coop/open/${enc(adventureId)}/join`, { method: 'POST', body: heroId ? { hero_id: heroId } : {} })
 
 // ----------------------------------------------------------- trecho por link
 const shares = (adventureId) => `/adventures/${enc(adventureId)}/scene-shares`
