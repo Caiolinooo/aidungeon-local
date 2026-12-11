@@ -10,7 +10,15 @@ import GenerateAdventureModal from '../components/GenerateAdventureModal.jsx'
 import PublicationPlayModal from '../components/PublicationPlayModal.jsx'
 import WorldStartJourney from '../components/WorldStartJourney.jsx'
 import { getPublication, listPublications } from '../api/publications.js'
-import { adventuresByRecent, campaignCover, canManage, fallbackArt, initialOf, worldsForHome } from './homeEntry.js'
+import {
+  adventuresByRecent, arrangeAdventures, campaignCover, canManage, fallbackArt, initialOf, starterStrip, worldsForHome,
+} from './homeEntry.js'
+import { listTrash, myStats, restoreAdventure, starterWorlds } from '../api/home.js'
+import { listHeroes } from '../api/heroes.js'
+import HomeTrash from '../components/HomeTrash.jsx'
+import MyHeroes from '../components/SavedHeroes.jsx'
+import { ActivityCard, SavesToolbar, StarterStrip, UndoDeleteBar } from '../components/HomeExtras.jsx'
+import { SEARCH_EVENT } from '../components/globalSearch.js'
 import ReaderPreferencesModal from '../components/ReaderPreferencesModal.jsx'
 import { fmtDate } from '../utils.js'
 import { useConfirm } from '../confirm.jsx'
@@ -33,6 +41,7 @@ import {
   Feather,
   Copy,
   Package,
+  Search,
 } from 'lucide-react'
 
 // Tela 1 — Home: entrada do jogo. Primeiro a tarefa do jogador — continuar a
@@ -63,6 +72,18 @@ const iconBtn =
 const focusRing =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-pri'
 
+// A faixa "Comece por aqui" some de vez neste navegador quando o jogador dispensa.
+const STARTERS_DISMISSED_KEY = 'aidl:home:starters-dismissed'
+const UNDO_DELETE_MS = 10_000
+
+function startersDismissed() {
+  try {
+    return localStorage.getItem(STARTERS_DISMISSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export default function Home() {
   const toast = useToast()
   const navigate = useNavigate()
@@ -73,6 +94,7 @@ export default function Home() {
   const [worldsError, setWorldsError] = useState(null)
   const [params, setParams] = useSearchParams()
   const scenarioId = params.get('scenario')
+  const publicationId = params.get('publication')
   const [showNew, setShowNew] = useState(false)
   const [showImport, setShowImport] = useState(false)
   const [showGenerate, setShowGenerate] = useState(false)
@@ -86,6 +108,15 @@ export default function Home() {
   const [pubTarget, setPubTarget] = useState(null) // publicação (detalhe com snapshot)
   const [openingPub, setOpeningPub] = useState(null)
   const [startingBlank, setStartingBlank] = useState(false)
+  const [sort, setSort] = useState('recent') // ordem da lista de saves
+  const [query, setQuery] = useState('') // filtro por texto da lista de saves
+  const [trash, setTrash] = useState(null) // aventuras na lixeira
+  const [undo, setUndo] = useState(null) // { id, title } da aventura recém-apagada
+  const [undoing, setUndoing] = useState(false)
+  const [heroes, setHeroes] = useState([])
+  const [stats, setStats] = useState(null)
+  const [starters, setStarters] = useState([])
+  const [hideStarters, setHideStarters] = useState(startersDismissed)
 
   // Atualiza/remove uma aventura na lista local após PATCH/DELETE.
   const patchLocal = (updated) =>
@@ -114,6 +145,58 @@ export default function Home() {
     }
   }, [])
 
+  const loadTrash = useCallback(async () => {
+    try {
+      setTrash(await listTrash())
+    } catch {
+      setTrash([])
+    }
+  }, [])
+
+  const loadHeroes = useCallback(async () => {
+    try {
+      setHeroes(await listHeroes())
+    } catch {
+      setHeroes([])
+    }
+  }, [])
+
+  // Apagar manda para a lixeira: some da lista e abre o aviso com "Desfazer".
+  const afterDelete = (adventure) => {
+    removeLocal(adventure.id)
+    setUndo({ id: adventure.id, title: adventure.title || 'Sem título' })
+    loadTrash()
+  }
+
+  const undoDelete = async () => {
+    if (!undo) return
+    setUndoing(true)
+    try {
+      await restoreAdventure(undo.id)
+      setUndo(null)
+      await Promise.all([load(), loadTrash()])
+    } catch (e) {
+      toast(e.message)
+    } finally {
+      setUndoing(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!undo || undoing) return undefined
+    const timer = setTimeout(() => setUndo(null), UNDO_DELETE_MS)
+    return () => clearTimeout(timer)
+  }, [undo, undoing])
+
+  const dismissStarters = () => {
+    setHideStarters(true)
+    try {
+      localStorage.setItem(STARTERS_DISMISSED_KEY, '1')
+    } catch {
+      // Sem localStorage a faixa só some até recarregar.
+    }
+  }
+
   const loadWorlds = useCallback(async () => {
     setWorldsError(null)
     const [scenarioRes, pubRes] = await Promise.allSettled([api.listScenarios(), listPublications({ limit: 200 })])
@@ -129,8 +212,12 @@ export default function Home() {
   useEffect(() => {
     load()
     loadWorlds()
+    loadTrash()
+    loadHeroes()
+    myStats().then(setStats).catch(() => setStats(null))
+    starterWorlds().then(setStarters).catch(() => setStarters([]))
     api.checkAuth().then(setSession).catch(() => setSession(null))
-  }, [load, loadWorlds])
+  }, [load, loadWorlds, loadTrash, loadHeroes])
 
   // ?scenario=<id> (vindo do estúdio Voyage, por exemplo) abre direto o começo daquele mundo.
   useEffect(() => {
@@ -140,6 +227,13 @@ export default function Home() {
     else toast('Cenário indisponível nesta biblioteca.')
     setParams((prev) => { prev.delete('scenario'); return prev }, { replace: true })
   }, [scenarioId, scenarios, setParams, toast])
+
+  // ?publication=<id> (vindo da busca global) abre o começo daquela publicação.
+  useEffect(() => {
+    if (!publicationId) return
+    setParams((prev) => { prev.delete('publication'); return prev }, { replace: true })
+    getPublication(publicationId).then(setPubTarget).catch((e) => toast(e.message))
+  }, [publicationId, setParams, toast])
 
   const logout = () => {
     clearToken()
@@ -175,7 +269,11 @@ export default function Home() {
   const ordered = adventures ? adventuresByRecent(adventures) : null
   const featured = ordered?.[0] || null
   const others = ordered ? ordered.slice(1) : []
+  // Sem filtro nem ordem própria a lista é "o resto"; com eles, todas as aventuras.
+  const arranging = query.trim() !== '' || sort !== 'recent'
+  const listed = arranging ? arrangeAdventures(adventures || [], { sort, query }) : others
   const worlds = scenarios === null ? null : worldsForHome({ scenarios, publications, session })
+  const firstSteps = adventures?.length === 0 && !hideStarters ? starterStrip(worlds || [], starters) : []
 
   const cardMenu = (a) => (
     <AdventureMenu
@@ -222,16 +320,27 @@ export default function Home() {
 
       <FeaturedAdventure cover={campaignCover(featured, publications)} adventure={featured} session={session} menu={cardMenu(featured)} />
 
-      {others.length > 0 && (
-        <div>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Outras aventuras</h3>
-          <ul className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-3">
-            {others.map((a) => (
-              <li key={a.id} className="w-[78%] shrink-0 snap-start sm:w-auto">
-                <AdventureCard adventure={a} session={session} menu={cardMenu(a)} />
-              </li>
-            ))}
-          </ul>
+      {(others.length > 0 || arranging) && (
+        <div className="flex flex-col gap-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
+            {arranging ? `Todas as aventuras · ${listed.length} de ${ordered.length}` : 'Outras aventuras'}
+          </h3>
+          {(ordered.length > 2 || arranging) && (
+            <SavesToolbar query={query} onQuery={setQuery} sort={sort} onSort={setSort} />
+          )}
+          {listed.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-subtle bg-surface/60 p-4 text-sm text-muted">
+              Nenhuma aventura com “{query.trim()}”.
+            </p>
+          ) : (
+            <ul className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-3">
+              {listed.map((a) => (
+                <li key={a.id} className="w-[78%] shrink-0 snap-start sm:w-auto">
+                  <AdventureCard adventure={a} session={session} menu={cardMenu(a)} />
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </section>
@@ -304,12 +413,21 @@ export default function Home() {
       <div className="mx-auto flex max-w-6xl flex-col gap-10 px-4 pb-12 pt-6 sm:pt-8">
         <header className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight text-primary sm:text-3xl">
-              AI Dungeon <span className="text-accent-pri">Local</span>
+            <h1 className="flex flex-wrap items-baseline gap-x-2 text-xl font-extrabold leading-tight tracking-tight text-primary sm:text-3xl">
+              <span className="whitespace-nowrap">AI Dungeon</span> <span className="text-accent-pri">Local</span>
             </h1>
             <p className="mt-0.5 hidden text-xs text-muted sm:block">Contos interativos no seu servidor — 100% privado, modelo local.</p>
           </div>
           <nav aria-label="Conta e preferências" className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              onClick={() => window.dispatchEvent(new Event(SEARCH_EVENT))}
+              title="Buscar aventuras, mundos e mods (Ctrl+K)"
+              aria-label="Buscar aventuras, mundos e mods"
+              aria-keyshortcuts="Control+K"
+              className={iconBtn}
+            >
+              <Search className="h-4 w-4" />
+            </button>
             <button
               onClick={() => setShowReaderModal(true)}
               title="Tema e tipografia da leitura"
@@ -362,7 +480,10 @@ export default function Home() {
         ) : (
           <>
             {continueSection}
+            <StarterStrip worlds={firstSteps} busyId={openingPub} onPlay={openWorld} onDismiss={dismissStarters} />
             {worldsSection}
+            {(heroes.length > 0 || adventures.length > 0) && <MyHeroes heroes={heroes} onChanged={loadHeroes} />}
+            <ActivityCard stats={stats} />
           </>
         )}
 
@@ -393,13 +514,16 @@ export default function Home() {
             )}
           </div>
         </section>
+
+        <HomeTrash items={trash} onChanged={() => Promise.all([load(), loadTrash()])} />
       </div>
+      <UndoDeleteBar item={undo} busy={undoing} onUndo={undoDelete} onDismiss={() => setUndo(null)} />
 
       {showNew && (
         <NewAdventureModal
           session={session}
           onClose={() => setShowNew(false)}
-          onDeleted={(id) => removeLocal(id)}
+          onDeleted={afterDelete}
           onScenariosChanged={loadWorlds}
         />
       )}
@@ -417,7 +541,7 @@ export default function Home() {
         <RenameModal adventure={renaming} onClose={() => setRenaming(null)} onRenamed={patchLocal} />
       )}
       {deleting && (
-        <DeleteModal adventure={deleting} onClose={() => setDeleting(null)} onDeleted={() => removeLocal(deleting.id)} />
+        <DeleteModal adventure={deleting} onClose={() => setDeleting(null)} onDeleted={() => afterDelete(deleting)} />
       )}
     </div>
   )
@@ -695,7 +819,7 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
     try {
       await api.deleteAdventure(pendingDelete.id)
       setStories((list) => list.filter((item) => item.id !== pendingDelete.id))
-      onDeleted?.(pendingDelete.id)
+      onDeleted?.(pendingDelete)
       setPendingDelete(null)
     } catch (e) {
       toast(e.message)
@@ -751,7 +875,7 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
         setSelected('blank')
         setStartId('')
       }
-      toast('Scenario deleted.', 'success')
+      toast('Cenário apagado.', 'success')
     } catch (err) {
       toast(err.message)
     }
@@ -767,7 +891,7 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
           {stories.length > 0 && (
             <div className="mb-2 rounded-lg border border-subtle p-3">
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                Delete an existing adventure
+                Apagar uma aventura existente
               </div>
               <ul className="max-h-40 space-y-1 overflow-y-auto">
                 {stories.map((story) => (
@@ -785,7 +909,7 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
               </ul>
               {pendingDelete && (
                 <div className="mt-2 rounded border border-danger-900 bg-danger-950/40 p-2 text-sm text-danger-100">
-                  Delete “{pendingDelete.title}” permanently?
+                  Mandar “{pendingDelete.title}” para a lixeira? Ela fica lá por 30 dias.
                   <div className="mt-2 flex justify-end gap-2">
                     <button
                       type="button"
@@ -800,7 +924,7 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
                       disabled={deleting}
                       className="rounded bg-danger-700 px-2 py-1 text-xs font-semibold text-white disabled:opacity-50"
                     >
-                      {deleting ? 'Apagando…' : 'Delete'}
+                      {deleting ? 'Apagando…' : 'Apagar'}
                     </button>
                   </div>
                 </div>
@@ -897,7 +1021,7 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
 
           <div className="mt-3 flex items-center justify-between">
             <Link to="/scenarios/new" className="text-sm text-accent-pri hover:underline" onClick={onClose}>
-              + Create a new scenario
+              + Criar um novo cenário
             </Link>
             <button
               onClick={start}
@@ -1286,8 +1410,8 @@ function RenameModal({ adventure, onClose, onRenamed }) {
 }
 
 // ---------------------------------------------------------------------------
-// Modal de confirmação de Delete: mostra o título, avisa que é irreversível →
-// DELETE /api/adventures/:id → remove da lista local.
+// Modal de confirmação de apagar: mostra o título e avisa que a aventura vai
+// para a lixeira por 30 dias → DELETE /api/adventures/:id → sai da lista local.
 function DeleteModal({ adventure, onClose, onDeleted }) {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -1308,11 +1432,11 @@ function DeleteModal({ adventure, onClose, onDeleted }) {
     <Modal title="Apagar aventura" onClose={onClose}>
       <div className="flex flex-col gap-4">
         <p className="text-sm text-secondary">
-          Delete <span className="font-semibold text-primary">“{adventure.title}”</span>?
+          Apagar <span className="font-semibold text-primary">“{adventure.title}”</span>?
         </p>
-        <p className="rounded-lg border border-danger-900 bg-danger-950/40 p-3 text-sm text-danger-200">
-          This permanently removes the story, its actions, fichas and memories. This action
-          cannot be undone.
+        <p className="rounded-lg border border-warn-800 bg-warn-950/40 p-3 text-sm text-warn-200">
+          A aventura vai para a lixeira com a história, as fichas e as memórias. Você pode restaurar
+          por 30 dias; depois disso ela é apagada de vez.
         </p>
         <div className="flex justify-end gap-2">
           <button onClick={onClose} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-surface">
@@ -1323,7 +1447,7 @@ function DeleteModal({ adventure, onClose, onDeleted }) {
             disabled={busy}
             className="rounded-lg bg-danger-700 px-4 py-2 text-sm font-semibold text-white hover:bg-danger-600 disabled:opacity-50"
           >
-            {busy ? 'Apagando…' : 'Apagar de vez'}
+            {busy ? 'Apagando…' : 'Mover para a lixeira'}
           </button>
         </div>
       </div>
