@@ -8,13 +8,20 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import shutil
+import tempfile
+import urllib.parse
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
-from app import access, auth, db, scenario_store
+from app import access, auth, db, scenario_package, scenario_store
 from app.errors import GameError
+from app.schemas import ScenarioUpdate
 from app.sim import world_ids
 
 log = logging.getLogger("app.scenarios")
@@ -99,7 +106,8 @@ def _revision(conn, scenario_id: str, revision_id: str) -> dict:
 def list_revisions(scenario_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
         managed(conn, scenario_id, info.user)
-        # Gravações feitas por outras telas (mods, LoRAs) entram no histórico aqui.
+        # Toda tela grava a revisão na hora da mudança (scenario_store.recorded).
+        # Isto fica só de rede: mundos gravados antes disso entram no histórico ao abrir.
         scenario_store.record(conn, scenario_id, "")
         rows = scenario_store.list_revisions(conn, scenario_id)
     return {"revisions": rows, "keep": scenario_store.KEEP_REVISIONS}
@@ -178,7 +186,7 @@ def build_package(conn, scenario: dict) -> dict:
     package = {
         "format": PACKAGE_FORMAT, "version": PACKAGE_VERSION, "exported_at": db.utcnow(),
         "scenario": packed, "content_hash": scenario_store._sha(scenario_store._canonical(packed)),
-        # Fichas de cenário não apontam para arquivos de imagem: as imagens são da aventura.
+        # O pacote JSON não leva arquivos: arte, capa, trilha e vozes vão no zip (/package/file).
         "images": {},
         "source": None,
     }
@@ -200,49 +208,78 @@ class PackageBody(BaseModel):
     package: dict[str, Any]
 
 
+@router.get("/{scenario_id}/package/file")
+def export_package_file(scenario_id: str, media: bool = Query(True), voices: bool = Query(True),
+                        info: auth.AuthInfo = Depends(auth.require_auth)) -> FileResponse:
+    """Pacote completo (.zip): o cenário mais a arte das fichas, a capa, a trilha
+    do mundo e as vozes clonadas do dono. `media` e `voices` deixam cada parte de fora."""
+    with db.session() as conn:
+        scenario = managed(conn, scenario_id, info.user)
+        bundle = scenario_package.collect(conn, scenario, recipient=info.user, media=media, voices=voices)
+    path = scenario_package.export_file(bundle)
+    quoted = urllib.parse.quote(f"{scenario['title']}.aidl-cenario.zip")
+    return FileResponse(
+        path, media_type="application/zip",
+        headers={"Content-Disposition":
+                 f"attachment; filename=\"cenario.aidl-cenario.zip\"; filename*=UTF-8''{quoted}"},
+        background=BackgroundTask(path.unlink, missing_ok=True))
+
+
 @router.post("/import-package", status_code=201)
 def import_package(body: PackageBody, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
-    """Cria um cenário novo do usuário a partir de um pacote. Nunca sobrescreve."""
-    from app import voyage_file
-    from app.sim import world
+    """Cria um cenário novo do usuário a partir de um pacote JSON. Nunca sobrescreve."""
     package = body.package
-    packed = package.get("scenario")
-    if package.get("format") != PACKAGE_FORMAT or not isinstance(packed, dict):
+    if package.get("format") != PACKAGE_FORMAT or not isinstance(package.get("scenario"), dict):
         raise GameError(422, "invalid_package", "Este arquivo não é um pacote de cenário.")
-    if type(package.get("version")) is not int or package["version"] > PACKAGE_VERSION:
-        raise GameError(422, "invalid_package", "Pacote de uma versão mais nova que este servidor.")
     if len(json.dumps(package, ensure_ascii=False)) > MAX_PACKAGE_CHARS:
         raise GameError(413, "package_too_large", "Pacote acima do limite.")
-    title = " ".join(str(packed.get("title") or "").split())[:200] or "Cenário importado"
-    cards = [card for card in packed.get("story_cards") or [] if isinstance(card, dict)]
-    config, notes = world.migrate(packed.get("world_config") if isinstance(packed.get("world_config"), dict) else {})
-    if len(json.dumps(config, ensure_ascii=False)) > world.MAX_CHARS:
-        raise GameError(422, "world_too_large", "o JSON do mundo passou do limite")
-    clean, errors, warnings = world.validate(config)
-    if errors:
-        raise GameError(422, "invalid_world", "; ".join(errors[:8]))
-    config = world_ids.prepare_save(config, cards)
-    source = package.get("source") if isinstance(package.get("source"), dict) else None
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        final = voyage_file._unique_title(conn, info.user, title)
-        try:
-            scenario = db.insert_scenario(
-                conn, owner=info.user, title=final,
-                **{key: str(packed.get(key) or "") for key in
-                   ("description", "ai_instructions", "plot_essentials", "authors_note", "image_style")},
-                opening_text=str(packed.get("opening_text") or ""),
-                story_starts=[s for s in packed.get("story_starts") or [] if isinstance(s, dict)],
-                tags=[str(t) for t in packed.get("tags") or [] if isinstance(t, str)][:20],
-                story_cards=cards, third_person=bool(packed.get("third_person")))
-        except ValueError as exc:
-            raise GameError(422, "invalid_package", str(exc)) from exc
-        if config:
-            db.set_scenario_world(conn, scenario["id"], config)
-        if source and isinstance(source.get("document"), dict):
-            scenario_store.save_source(conn, scenario["id"], source["document"],
-                                       format=str(source.get("format") or "voyage-v38")[:40])
-        scenario_store.record(conn, scenario["id"], info.user)
-    log.info("scenarios: %s importou o pacote %r", info.user, final)
-    return {"id": scenario["id"], "title": final, "warnings": notes + warnings,
-            "has_source": bool(source and isinstance(source.get("document"), dict))}
+        made = scenario_package.restore(conn, package, None, user=info.user)
+    log.info("scenarios: %s importou o pacote %r", info.user, made["title"])
+    return made
+
+
+@router.post("/import-package/file", status_code=201)
+def import_package_file(file: UploadFile = File(...),
+                        info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Restaura um pacote .zip: cenário novo, com arte, capa, trilha e vozes próprias."""
+    tmp = tempfile.mkdtemp(prefix="aidl_cenario_")
+    try:
+        path = Path(tmp) / "pacote.zip"
+        scenario_package.copy_upload(file.file, path)
+        with db.session() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            made = scenario_package.restore_zip(conn, path, user=info.user)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    log.info("scenarios: %s restaurou o pacote %r", info.user, made["title"])
+    return made
+
+
+class DuplicateBody(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    # Campos do formulário ainda não salvos: a cópia sai como o autor está vendo.
+    fields: ScenarioUpdate | None = None
+
+
+@router.post("/{scenario_id}/duplicate", status_code=201)
+def duplicate_scenario(scenario_id: str, body: DuplicateBody | None = None,
+                       info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Cópia independente: mundo, documento de origem, arte, capa e trilha.
+    O original não muda; a cópia é de quem duplicou."""
+    fields: dict = {}
+    if body and body.fields:
+        fields = body.fields.model_dump(exclude_unset=True)
+        if body.fields.story_cards is not None:
+            fields["story_cards"] = [card.model_dump(exclude_none=True) for card in body.fields.story_cards]
+            stamp_cards(fields["story_cards"])
+        if body.fields.story_starts is not None:
+            fields["story_starts"] = [start.model_dump() for start in body.fields.story_starts]
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        scenario = managed(conn, scenario_id, info.user)
+        made = scenario_package.duplicate(conn, scenario, user=info.user,
+                                          title=body.title if body else None, fields=fields)
+    log.info("scenarios: %s duplicou o cenário %s em %s", info.user, scenario_id, made["id"])
+    return made

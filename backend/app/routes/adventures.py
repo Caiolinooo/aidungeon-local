@@ -173,6 +173,9 @@ def _copy_publication_assets(conn, adventure_id: str, snapshot: dict) -> None:
     for hook, text in (snapshot.get("scripts") or {}).items():
         if hook in {"input_modifier", "context_modifier", "output_modifier"}:
             db.set_setting(conn, f"script:{adventure_id}:{hook}", str(text or ""))
+    # Faixas que a publicação trouxe do mundo passam a ser da aventura.
+    from app import publication_tracks
+    publication_tracks.install(conn, snapshot, adventure_id=adventure_id)
 
 
 def _enqueue_creation_jobs(adventure_id: str) -> None:
@@ -423,6 +426,9 @@ def create_adventure_from_draft(
             )
         except ValueError as exc:
             raise GameError.bad_request("invalid_story_start", str(exc)) from exc
+        # O cenário criado pelo assistente já nasce com a primeira revisão.
+        from app import scenario_store
+        scenario_store.record(conn, scenario["id"], info.user)
         adv = db.insert_adventure(
             conn, scenario_id=scenario["id"], owner=info.user,
             title=scenario["title"],

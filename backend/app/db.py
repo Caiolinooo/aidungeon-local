@@ -328,6 +328,8 @@ def scenario_to_dict(row: sqlite3.Row) -> dict:
     if "parent_version" in keys:
         version = row["parent_version"]
         data["parent_version"] = int(version) if version is not None else None
+    if "cover_image" in keys:
+        data["cover_image"] = row["cover_image"] or ""
     return data
 
 
