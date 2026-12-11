@@ -130,9 +130,9 @@ def track_path(track: dict) -> Path:
     try:
         path = likeness.stored_image_path(track["file_path"])
     except (OSError, FileNotFoundError):
-        raise GameError.not_found(f"track file for {track['id']} not found") from None
+        raise GameError.not_found("Arquivo da faixa não encontrado.") from None
     if not path.is_file():
-        raise GameError.not_found(f"track file for {track['id']} not found")
+        raise GameError.not_found("Arquivo da faixa não encontrado.")
     return path
 
 
@@ -218,7 +218,7 @@ def update_track(conn, track_id: str, *, name: str | None = None,
                  use: str | None = None) -> dict:
     track = get_track(conn, track_id)
     if not track:
-        raise GameError.not_found(f"track {track_id} not found")
+        raise GameError.not_found("Faixa não encontrada.")
     if name is not None:
         conn.execute("UPDATE soundtrack_tracks SET name=? WHERE id=?",
                      (clean_name(name, track["name"]), track_id))

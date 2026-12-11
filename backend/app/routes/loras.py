@@ -35,7 +35,7 @@ def _target(conn, user: str, adventure_id: str | None, scenario_id: str | None) 
         return "adventure", adventure_id, world.loras(sim_state.load(adventure))
     scenario = db.get_scenario(conn, scenario_id)
     if not scenario:
-        raise GameError.not_found(f"scenario {scenario_id} not found")
+        raise GameError.not_found("Cenário não encontrado.")
     if not access.can_manage(user, scenario["owner"]):
         raise GameError(403, "forbidden", "só o dono ou o admin troca o estilo deste mundo")
     try:

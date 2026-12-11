@@ -1392,7 +1392,7 @@ def set_turnaround(conn, card: dict, reference: dict, *, job_id: str) -> dict:
         job = db.get_job(conn, job_id)
         if job is None or job["status"] != "running":
             raise db.JobCanceled(job_id)
-        raise GameError.not_found(f"card {card['id']} not found")
+        raise GameError.not_found("Ficha não encontrada.")
     return db.get_card(conn, card["adventure_id"], card["id"])
 
 

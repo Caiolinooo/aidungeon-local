@@ -26,7 +26,7 @@ class ConsistencyRepairRequest(BaseModel):
 def _visible_adventure(conn, adventure_id: str, username: str) -> dict:
     adv = db.get_adventure(conn, adventure_id)
     if not adv or not db.can_access_adventure(conn, adv, username):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     return adv
 
 

@@ -184,7 +184,7 @@ def set_players_rule(conn, adventure_id: str, value: str, *, by: str) -> str:
     """A linha de `coop_tables` nasce aqui se a mesa ainda não tinha configuração
     (como em `open_tables.set_flag`); a rodada simultânea continua desligada."""
     if value not in PLAYER_RULES:
-        raise GameError.bad_request("invalid_rule", "players must be off, accounts or public")
+        raise GameError.bad_request("invalid_rule", "players deve ser off, accounts ou public.")
     conn.execute(
         "INSERT INTO coop_tables(adventure_id, scene_share_players, updated_at, updated_by) "
         "VALUES(?,?,?,?) ON CONFLICT(adventure_id) DO UPDATE SET "
@@ -200,7 +200,7 @@ def _visible(conn, adventure_id: str, user: str) -> tuple[dict, bool]:
     adv = db.get_adventure(conn, adventure_id)
     if not adv or adv.get("source") == "character_studio" \
             or not db.can_access_adventure(conn, adv, user):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     return adv, db.is_adventure_owner(adv, user)
 
 
@@ -280,7 +280,7 @@ def _manageable(conn, adventure_id: str, token: str, user: str):
         "SELECT * FROM scene_shares WHERE token=? AND adventure_id=? AND revoked_at IS NULL",
         (token, adventure_id)).fetchone()
     if row is None:
-        raise GameError.not_found("shared scene not found")
+        raise GameError.not_found("Cena compartilhada não encontrada.")
     if not owner and _creator(row) != user:
         raise GameError(403, "forbidden", "só quem criou o link ou o dono da mesa faz isso")
     return adv, owner, row
@@ -398,7 +398,7 @@ def revoke_share(adventure_id: str, token: str,
             "UPDATE scene_shares SET revoked_at=? WHERE token=? AND adventure_id=? "
             "AND revoked_at IS NULL", (db.utcnow(), token, adventure_id))
         if cur.rowcount != 1:
-            raise GameError.not_found("shared scene not found")
+            raise GameError.not_found("Cena compartilhada não encontrada.")
     return {"revoked": True, "token": token}
 
 
@@ -408,17 +408,17 @@ def _open_share(conn, token: str, request: Request) -> tuple:
     apagada e link de jogador fora da regra respondem o mesmo 404."""
     row = conn.execute("SELECT * FROM scene_shares WHERE token=?", (token,)).fetchone()
     if row is None or row["revoked_at"]:
-        raise GameError.not_found("shared scene not found")
+        raise GameError.not_found("Cena compartilhada não encontrada.")
     adv = db.get_adventure(conn, row["adventure_id"])
     if adv is None:
-        raise GameError.not_found("shared scene not found")
+        raise GameError.not_found("Cena compartilhada não encontrada.")
     state = _player_link_state(conn, adv, row)
     if state == "off":
-        raise GameError.not_found("shared scene not found")
+        raise GameError.not_found("Cena compartilhada não encontrada.")
     # Trecho público abre sem login. Os outros pedem uma conta do servidor.
     user = access.user_from_request(request) or ""
     if not user and not _is_public(row, state):
-        raise GameError(401, "unauthorized", "missing or invalid bearer token")
+        raise GameError(401, "unauthorized", "Token de acesso ausente ou inválido.")
     return row, adv, user, state
 
 
@@ -435,7 +435,7 @@ def read_share(token: str, request: Request) -> dict:
                           uploads_of=_uploads_of(row, state))
         except GameError:
             # Os turnos do trecho foram apagados depois: não há o que mostrar.
-            raise GameError.not_found("shared scene not found") from None
+            raise GameError.not_found("Cena compartilhada não encontrada.") from None
     out = {
         "token": row["token"],
         "title": row["title"] or adv["title"],
@@ -461,12 +461,12 @@ def read_share_image(token: str, image_id: str, request: Request) -> FileRespons
     if image is None or (image["kind"] or "scene") not in _IMAGE_KINDS \
             or not str(image["media_type"] or "image/png").startswith("image/") \
             or not _upload_visible(image["uploaded_by"], _uploads_of(row, state)):
-        raise GameError.not_found("image not found")
+        raise GameError.not_found("Imagem não encontrada.")
     try:
         path = likeness.stored_image_path(image["file_path"])
     except OSError:
-        raise GameError.not_found("image not found") from None
+        raise GameError.not_found("Imagem não encontrada.") from None
     if not path.is_file():
-        raise GameError.not_found("image not found")
+        raise GameError.not_found("Imagem não encontrada.")
     return FileResponse(path, media_type="image/png",
                         headers={"Cache-Control": "private, max-age=3600"})

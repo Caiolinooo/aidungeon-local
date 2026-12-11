@@ -178,7 +178,7 @@ def run_tick(adventure_id: str, minutes: int | None = None, *,
             BASE_TICK_MINUTES * playback["speed"] if minutes is None else int(minutes)
         )
         if selected_minutes < 1:
-            raise ValueError("minutes must be positive")
+            raise ValueError("minutes deve ser positivo.")
         cur = conn.execute(
             """UPDATE sim_runtime SET
                  tick_seq=CASE WHEN active_tick_id='' THEN tick_seq+1 ELSE tick_seq END,

@@ -18,10 +18,10 @@ router = APIRouter()
 def _card_or_404(adventure_id: str, card_id: str) -> dict:
     with db.session() as conn:
         if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         card = db.get_card(conn, adventure_id, card_id)
     if not card:
-        raise GameError.not_found(f"card {card_id} not found")
+        raise GameError.not_found("Ficha não encontrada.")
     return card
 
 
@@ -39,13 +39,13 @@ def get_reference(adventure_id: str, card_id: str,
     """Devolve a foto de referência salva (upload manual ou Wikipedia)."""
     card = _card_or_404(adventure_id, card_id)
     if likeness.is_minor(card):
-        raise GameError.not_found("reference not found")
+        raise GameError.not_found("Referência não encontrada.")
     blobs = likeness.visual_reference_images(card)
     if not blobs and likeness.is_real_person(card):
         single = likeness.reference_bytes(card)
         blobs = [single] if single else []
     if not blobs or index >= len(blobs):
-        raise GameError.not_found("reference not found")
+        raise GameError.not_found("Referência não encontrada.")
     content = blobs[index]
     return Response(
         content=content,

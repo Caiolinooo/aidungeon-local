@@ -39,7 +39,7 @@ def ask_the_narrator(adventure_id: str, body: AskRequest,
     with db.session() as conn:
         adventure = db.get_adventure(conn, adventure_id)
         if not adventure or not db.can_access_adventure(conn, adventure, info.user):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         cfg = settings_store.effective_llm_settings(conn)
         messages = ask_narrator.build_messages(
             conn, adventure, info.user, question,

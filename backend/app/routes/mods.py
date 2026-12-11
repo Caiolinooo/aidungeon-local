@@ -73,10 +73,10 @@ def _managed_adventure(conn, adventure_id: str, username: str) -> dict:
     """Dono ou admin. Aventura legada sem dono continua editável por quem a vê."""
     adv = db.get_adventure(conn, adventure_id)
     if not adv or not db.can_access_adventure(conn, adv, username):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     owner = adv.get("owner") or ""
     if not (is_admin(username) or owner in ("", username)):
-        raise GameError(403, "forbidden", "only the owner can change this adventure")
+        raise GameError(403, "forbidden", "Só o dono pode alterar esta aventura.")
     return adv
 
 
@@ -129,8 +129,8 @@ def _reject_package(exc: Exception) -> GameError:
     if isinstance(exc, scripting.SecurityViolation):
         return GameError(422, "script_rejected", str(exc))
     if isinstance(exc, SyntaxError):
-        detail = exc.msg or "invalid syntax"
-        return GameError(422, "script_rejected", f"syntax error: {detail}")
+        detail = exc.msg or "sintaxe inválida"
+        return GameError(422, "script_rejected", f"Erro de sintaxe: {detail}")
     if isinstance(exc, ValueError):
         return GameError.bad_request("invalid_package", str(exc))
     return GameError.bad_request("invalid_package", str(exc))
@@ -322,7 +322,7 @@ def post_apply(adventure_id: str, body: ModApplyBody,
                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     version_id = (body.mod_version_id or "").strip()
     if not version_id:
-        raise GameError.bad_request("invalid_package", "mod_version_id is required")
+        raise GameError.bad_request("invalid_package", "mod_version_id é obrigatório.")
     with db.session() as conn:
         _managed_adventure(conn, adventure_id, info.user)
         return apply_version(conn, adventure_id, version_id, info.user)
@@ -389,7 +389,7 @@ def post_rollback(adventure_id: str, version_id: str,
             "SELECT previous_version_id FROM adventure_mods WHERE adventure_id=? AND mod_version_id=?",
             (adventure_id, version_id)).fetchone()
         if row is None:
-            raise GameError.not_found("applied mod not found")
+            raise GameError.not_found("Mod aplicado não encontrado.")
         if not row["previous_version_id"]:
             raise GameError(409, "no_previous_version", "este mod não tem versão anterior para voltar")
         return mod_catalog.update_applied(conn, adventure_id, version_id, info.user,
@@ -408,9 +408,9 @@ def get_overrides(adventure_id: str, version_id: str,
 def _managed_scenario(conn, scenario_id: str, username: str) -> dict:
     scenario = db.get_scenario(conn, scenario_id)
     if not scenario:
-        raise GameError.not_found(f"scenario {scenario_id} not found")
+        raise GameError.not_found("Cenário não encontrado.")
     if not access.can_manage(username, scenario.get("owner")):
-        raise GameError(403, "forbidden", "only the owner can change this scenario")
+        raise GameError(403, "forbidden", "Só o dono pode alterar este cenário.")
     return scenario
 
 
@@ -501,13 +501,13 @@ def _swap_scenario_version(conn, scenario: dict, version_id: str, target_id: str
     rows = _scenario_mods(scenario)
     current = next((row for row in rows if row.get("version_id") == version_id), None)
     if current is None:
-        raise GameError.not_found("mod not linked to this scenario")
+        raise GameError.not_found("Este mod não está ligado a este cenário.")
     if target_id is None:
         latest = conn.execute(
             "SELECT v2.id FROM mod_versions v JOIN mod_versions v2 ON v2.mod_id=v.mod_id "
             "WHERE v.id=? ORDER BY v2.version DESC LIMIT 1", (version_id,)).fetchone()
         if latest is None:
-            raise GameError.not_found("mod version not found")
+            raise GameError.not_found("Versão do mod não encontrada.")
         target_id = latest["id"]
     if target_id == version_id:
         return {"mods": mod_catalog.world_mods_view(conn, rows)}
@@ -515,7 +515,7 @@ def _swap_scenario_version(conn, scenario: dict, version_id: str, target_id: str
         found = conn.execute("SELECT v.id, v.mod_id, m.title FROM mod_versions v JOIN mods m ON m.id=v.mod_id "
                              "WHERE v.id=?", (target_id,)).fetchone()
         if found is None:
-            raise GameError.not_found("mod version not found")
+            raise GameError.not_found("Versão do mod não encontrada.")
         entry = {"version_id": found["id"], "mod_id": found["mod_id"], "title": found["title"] or ""}
     else:
         entry = mod_catalog.world_mod_entry(conn, target_id, username)
@@ -541,7 +541,7 @@ def post_scenario_rollback(scenario_id: str, version_id: str,
         scenario = _managed_scenario(conn, scenario_id, info.user)
         current = next((row for row in _scenario_mods(scenario) if row.get("version_id") == version_id), None)
         if current is None:
-            raise GameError.not_found("mod not linked to this scenario")
+            raise GameError.not_found("Este mod não está ligado a este cenário.")
         if not current.get("previous_version_id"):
             raise GameError(409, "no_previous_version", "este mod não tem versão anterior para voltar")
         return _swap_scenario_version(conn, scenario, version_id, current["previous_version_id"], info.user)

@@ -113,12 +113,12 @@ def publish(conn, *, actor: str, kind: str, source_id: str,
     kind = (kind or "").strip()
     source_id = (source_id or "").strip()
     if kind not in _KINDS:
-        raise GameError.bad_request("invalid_kind", "kind must be scenario or adventure")
+        raise GameError.bad_request("invalid_kind", "kind deve ser scenario ou adventure.")
     if not source_id:
-        raise GameError.bad_request("invalid_source", "source_id is required")
+        raise GameError.bad_request("invalid_source", "source_id é obrigatório.")
     source, snapshot = _load_source(conn, kind, source_id)
     if not access.can_manage(actor, source.get("owner") or ""):
-        raise GameError(403, "forbidden", "only the owner or admin can publish this")
+        raise GameError(403, "forbidden", "Só o dono ou um administrador pode publicar isto.")
     if kind == "scenario":
         # Publicar recusa o que a conferência da etapa "publish" marca como bloqueio.
         from app import studio_checks
@@ -217,7 +217,7 @@ def list_publications(conn, *, q: str | None = None, tag: str | None = None,
     """
     ensure_schema(conn)
     if sort not in SORTS:
-        raise GameError.bad_request("invalid_sort", "sort must be new, likes, plays or updated")
+        raise GameError.bad_request("invalid_sort", "sort deve ser new, likes, plays ou updated.")
     wanted_ratings = _rating_filter(rating)
     limit = max(1, min(int(limit or 100), 200))
     viewer = viewer or ""
@@ -302,7 +302,7 @@ def _split(value: str | None) -> list[str]:
 def _rating_filter(value: str | None) -> set[str]:
     wanted = set(_split(value))
     if wanted - set(RATINGS):
-        raise GameError.bad_request("invalid_rating", "rating must be livre, 12, 16 or 18")
+        raise GameError.bad_request("invalid_rating", "rating deve ser livre, 12, 16 ou 18.")
     return wanted
 
 
@@ -325,7 +325,7 @@ def require_visible(conn, publication_id: str, viewer: str):
     """Linha da publicação, ou o mesmo 404 de um id que não existe."""
     row = _require_publication(conn, publication_id)
     if not can_view(row, viewer):
-        raise GameError.not_found(f"publication {publication_id} not found")
+        raise GameError.not_found("Publicação não encontrada.")
     return row
 
 
@@ -335,20 +335,20 @@ def get_publication(conn, publication_id: str, *, viewer: str = "",
     row = require_visible(conn, publication_id, viewer)
     chosen = int(row["latest_version"] if version is None else version)
     if chosen < 1:
-        raise GameError.bad_request("invalid_version", "version must be >= 1")
+        raise GameError.bad_request("invalid_version", "version deve ser >= 1.")
     vrow = conn.execute(
         "SELECT version, snapshot, content_hash, cover_image, created_at "
         "FROM publication_versions WHERE publication_id=? AND version=?",
         (publication_id, chosen),
     ).fetchone()
     if not vrow:
-        raise GameError.not_found(f"publication {publication_id} version {chosen} not found")
+        raise GameError.not_found(f"Versão {chosen} da publicação não encontrada.")
     try:
         snapshot = json.loads(vrow["snapshot"])
     except (TypeError, ValueError) as exc:
-        raise GameError.bad_request("invalid_snapshot", "stored snapshot is not valid JSON") from exc
+        raise GameError.bad_request("invalid_snapshot", "O conteúdo guardado da publicação não é um JSON válido.") from exc
     if not isinstance(snapshot, dict):
-        raise GameError.bad_request("invalid_snapshot", "stored snapshot is not an object")
+        raise GameError.bad_request("invalid_snapshot", "O conteúdo guardado da publicação não é um objeto.")
     versions = [
         {
             "version": int(item["version"]),
@@ -404,8 +404,8 @@ def update_publication(conn, publication_id: str, *, actor: str, changes: dict) 
     row = _require_publication(conn, publication_id)
     if not access.can_manage(actor, row["owner"] or ""):
         if not can_view(row, actor):
-            raise GameError.not_found(f"publication {publication_id} not found")
-        raise GameError(403, "forbidden", "only the owner or admin can edit this publication")
+            raise GameError.not_found("Publicação não encontrada.")
+        raise GameError(403, "forbidden", "Só o dono ou um administrador pode editar esta publicação.")
     _apply_controls(conn, publication_id, changes)
     return get_publication(conn, publication_id, viewer=actor)
 
@@ -433,8 +433,8 @@ def delete_publication(conn, publication_id: str, *, actor: str) -> None:
     row = _require_publication(conn, publication_id)
     if not access.can_manage(actor, row["owner"] or ""):
         if not can_view(row, actor):
-            raise GameError.not_found(f"publication {publication_id} not found")
-        raise GameError(403, "forbidden", "only the owner or admin can delete this publication")
+            raise GameError.not_found("Publicação não encontrada.")
+        raise GameError(403, "forbidden", "Só o dono ou um administrador pode apagar esta publicação.")
     conn.execute(
         "UPDATE scenarios SET parent_publication_id=NULL, parent_version=NULL "
         "WHERE parent_publication_id=?",
@@ -498,7 +498,7 @@ def remix(conn, publication_id: str, *, actor: str,
     else:
         new_title = " ".join(str(title).split())
         if not new_title:
-            raise GameError.bad_request("invalid_title", "title is required")
+            raise GameError.bad_request("invalid_title", "O título é obrigatório.")
     try:
         scenario = db.insert_scenario(
             conn,
@@ -559,11 +559,11 @@ def _load_source(conn, kind: str, source_id: str) -> tuple[dict, dict]:
     if kind == "scenario":
         source = db.get_scenario(conn, source_id)
         if not source:
-            raise GameError.not_found(f"scenario {source_id} not found")
+            raise GameError.not_found("Cenário não encontrado.")
         return source, _snapshot_scenario(source)
     source = db.get_adventure(conn, source_id)
     if not source or source.get("source") == "character_studio":
-        raise GameError.not_found(f"adventure {source_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     return source, _snapshot_adventure(conn, source)
 
 
@@ -866,14 +866,14 @@ def _apply_controls(conn, publication_id: str, changes: dict | None) -> None:
             continue
         if key == "status":
             if value not in STATUSES:
-                raise GameError.bad_request("invalid_status", "status must be published or unpublished")
+                raise GameError.bad_request("invalid_status", "status deve ser published ou unpublished.")
         elif key == "visibility":
             if value not in VISIBILITIES:
                 raise GameError.bad_request(
-                    "invalid_visibility", "visibility must be public, unlisted or private")
+                    "invalid_visibility", "visibility deve ser public, unlisted ou private.")
         elif key == "content_rating":
             if value not in RATINGS:
-                raise GameError.bad_request("invalid_rating", "rating must be livre, 12, 16 or 18")
+                raise GameError.bad_request("invalid_rating", "rating deve ser livre, 12, 16 ou 18.")
         elif key in ("remixable", "pinned"):
             value = int(bool(value))
         elif key == "long_description":
@@ -881,7 +881,7 @@ def _apply_controls(conn, publication_id: str, changes: dict | None) -> None:
             if len(value) > _LONG_DESCRIPTION_MAX:
                 raise GameError.bad_request(
                     "invalid_long_description",
-                    f"long_description must have at most {_LONG_DESCRIPTION_MAX} characters")
+                    f"long_description pode ter no máximo {_LONG_DESCRIPTION_MAX} caracteres.")
         else:
             continue
         sets.append(f"{key}=?")
@@ -916,7 +916,7 @@ def _require_publication(conn, publication_id: str):
         (publication_id,),
     ).fetchone()
     if not row:
-        raise GameError.not_found(f"publication {publication_id} not found")
+        raise GameError.not_found("Publicação não encontrada.")
     return row
 
 
@@ -934,7 +934,7 @@ def _like_state(conn, publication_id: str, actor: str) -> dict:
 
 def _require_actor(actor: str) -> None:
     if not str(actor or "").strip():
-        raise GameError(401, "unauthorized", "missing or invalid bearer token")
+        raise GameError(401, "unauthorized", "Token de acesso ausente ou inválido.")
 
 
 def _starts(raw) -> list[dict]:
@@ -1011,7 +1011,7 @@ def _title(value) -> str:
 def _clean_cover(value: str) -> str:
     text = "".join(ch for ch in str(value or "") if ch >= " " or ch == "\t").strip()
     if len(text) > 2000:
-        raise GameError.bad_request("invalid_cover", "cover_image is too long")
+        raise GameError.bad_request("invalid_cover", "cover_image é longo demais.")
     return text
 
 

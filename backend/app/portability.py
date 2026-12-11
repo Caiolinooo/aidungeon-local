@@ -304,7 +304,7 @@ def build_bundle(adventure_id: str, *, media: bool = True, voices: bool = True,
         conn.execute("BEGIN")  # leitura consistente com um turno em andamento
         row = conn.execute("SELECT * FROM adventures WHERE id=?", (adventure_id,)).fetchone()
         if row is None:
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         adventure = dict(row)
         if adventure.get("source") == "character_studio":
             raise GameError.bad_request("not_portable", "O estúdio de personagens não é uma aventura.")
@@ -634,7 +634,7 @@ def _new_voice_id(conn) -> str:
         candidate = "cv_" + uuid.uuid4().hex[:8]
         if conn.execute("SELECT 1 FROM cloned_voices WHERE id=?", (candidate,)).fetchone() is None:
             return candidate
-    raise GameError(500, "error", "could not allocate voice id")
+    raise GameError(500, "error", "Não foi possível reservar um id de voz.")
 
 
 def _voice_name(conn, owner: str, name: str) -> str:

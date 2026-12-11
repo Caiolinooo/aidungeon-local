@@ -383,18 +383,18 @@ def apply_role_groups(conn: sqlite3.Connection, update: dict) -> dict:
     current = role_groups(conn)
     for group, spec in (update or {}).items():
         if group not in ROLE_GROUPS or not isinstance(spec, dict):
-            raise ValueError(f"unknown role group: {group}")
+            raise ValueError(f"Grupo de papéis desconhecido: {group}")
         item = current[group]
         for key in ("base_url", "model_alias"):
             if spec.get(key) is not None:
                 text = str(spec[key]).strip()
                 if len(text) > 300 or not text.isascii() or not (text.isprintable() or not text):
-                    raise ValueError(f"{key} must be plain text of up to 300 characters")
+                    raise ValueError(f"{key} deve ser texto simples de até 300 caracteres.")
                 item[key] = text
         if spec.get("profile_id") is not None:
             profile_id = str(spec["profile_id"]).strip()
             if profile_id and provider_profiles.get_raw_profile(conn, profile_id) is None:
-                raise ValueError("unknown provider profile")
+                raise ValueError("Perfil de provedor desconhecido.")
             item["profile_id"] = profile_id
         if item["profile_id"]:
             # O perfil dá o endereço e a chave; os da função ficam vazios.
@@ -402,7 +402,7 @@ def apply_role_groups(conn: sqlite3.Connection, update: dict) -> dict:
             item["api_key"] = ""
             continue
         if item["base_url"] and not item["base_url"].startswith(("http://", "https://")):
-            raise ValueError("base_url must start with http:// or https://")
+            raise ValueError("base_url deve começar com http:// ou https://.")
         key = spec.get("api_key")
         if key == "":
             item["api_key"] = ""
@@ -1103,7 +1103,7 @@ def _active_placements(config: dict) -> dict[str, str]:
             or llm == comfy):
         raise GameError.bad_request(
             "validation_error",
-            "hybrid requires one local placement and one colab placement")
+            "hybrid exige um placement local e um placement colab.")
     return {"llm": llm, "comfyui": comfy}
 
 
@@ -1111,7 +1111,7 @@ def _public_runtime(raw: dict, fallback: dict) -> dict:
     """Só o contrato público. Descarta nota, hash, URL de download e segredo."""
     mode = raw.get("mode", fallback["mode"])
     if mode not in _RUNTIME_MODES:
-        raise GameError.bad_request("validation_error", "mode must be local, hybrid, or colab")
+        raise GameError.bad_request("validation_error", "mode deve ser local, hybrid ou colab.")
     raw_placements = raw.get("placements") if isinstance(raw.get("placements"), dict) else {}
     raw_models = raw.get("models") if isinstance(raw.get("models"), dict) else {}
     raw_endpoints = raw.get("endpoints") if isinstance(raw.get("endpoints"), dict) else {}
@@ -1399,7 +1399,7 @@ def _require_catalog_entry(catalog: dict, kind: str, model_id: str) -> dict:
     entry = _catalog_models(catalog, kind).get(model_id)
     if not isinstance(entry, dict):
         raise GameError.bad_request(
-            "validation_error", f"unknown {kind} model: {model_id}")
+            "validation_error", f"Modelo {kind} desconhecido: {model_id}")
     return entry
 
 
@@ -1416,17 +1416,17 @@ def _apply_selected_models(conn: sqlite3.Connection, config: dict, catalog: dict
             and not in_use_here):
         raise GameError.bad_request(
             "validation_error",
-            "fallback llm model requires colab placement or dedicated endpoint")
+            "O modelo LLM de reserva exige placement colab ou endpoint dedicado.")
     alias = str(llm_entry.get("model_alias") or "").strip()
     if not alias:
         raise GameError.bad_request(
-            "validation_error", "catalog llm entry is missing model_alias")
+            "validation_error", "A entrada LLM do catálogo está sem model_alias.")
     _set_override(conn, "llm.model_alias", alias)
 
     engine = str(image_entry.get("engine") or "").strip().lower()
     if not engine:
         raise GameError.bad_request(
-            "validation_error", "catalog image entry is missing engine")
+            "validation_error", "A entrada de imagem do catálogo está sem engine.")
     _set_override(conn, "image.comfyui_engine", engine)
     loras = [
         {"name": str(item["name"]), "strength": float(item.get("strength", 1.0))}
@@ -1485,7 +1485,7 @@ def _apply_selected_models(conn: sqlite3.Connection, config: dict, catalog: dict
         video_entry.get("engine") or video_overlay.get("engine") or "").strip().lower()
     if not video_engine:
         raise GameError.bad_request(
-            "validation_error", "catalog video entry is missing engine")
+            "validation_error", "A entrada de vídeo do catálogo está sem engine.")
     if video_engine == "custom":
         video_overlay["graph"] = video_entry["custom"]["graph"]
     video_overlay["engine"] = video_engine
@@ -1532,7 +1532,7 @@ def apply_runtime_update(conn: sqlite3.Connection, update: dict) -> dict:
     except ValueError as exc:
         raise GameError.bad_request("validation_error", str(exc)) from exc
     if not isinstance(normalized, dict):
-        raise GameError.bad_request("validation_error", "runtime config was rejected")
+        raise GameError.bad_request("validation_error", "A configuração do runtime foi recusada.")
     config = _public_runtime(normalized, merged)
     _persist_runtime(conn, config)
     _apply_routing(conn, config)
@@ -1571,7 +1571,7 @@ def apply_runtime_registration(conn: sqlite3.Connection, report: dict) -> dict:
            for kind in _RUNTIME_MODEL_KINDS):
         raise GameError.conflict(
             "model_mismatch",
-            "reported models do not match the selected runtime models")
+            "Os modelos informados não batem com os modelos escolhidos no runtime.")
     incoming = report.get("endpoints") if isinstance(report.get("endpoints"), dict) else {}
     colab_llm = "" if incoming.get("llm") is None else str(incoming.get("llm")).strip()
     colab_comfy = "" if incoming.get("comfyui") is None else str(incoming.get("comfyui")).strip()
@@ -1591,10 +1591,10 @@ def apply_runtime_registration(conn: sqlite3.Connection, report: dict) -> dict:
     placements = _active_placements(current)
     if placements["llm"] == "colab" and not colab_llm:
         raise GameError.bad_request(
-            "validation_error", "colab llm endpoint is required when llm placement is colab")
+            "validation_error", "O endpoint LLM do Colab é obrigatório quando o placement do LLM é colab.")
     if placements["comfyui"] == "colab" and not colab_comfy:
         raise GameError.bad_request(
-            "validation_error", "colab comfyui endpoint is required when comfyui placement is colab")
+            "validation_error", "O endpoint ComfyUI do Colab é obrigatório quando o placement do ComfyUI é colab.")
     _set_override(conn, "runtime.registration.endpoints",
                   {"llm": colab_llm, "comfyui": colab_comfy})
     from app import notify
@@ -1727,9 +1727,9 @@ def apply_game_update(conn: sqlite3.Connection, update: dict) -> dict:
         if update.get(key) is not None:
             values[key] = update[key]
     if values.get("memory_depth") is not None and values["memory_depth"] not in MEMORY_DEPTHS:
-        raise ValueError("memory_depth must be standard, enhanced or max")
+        raise ValueError("memory_depth deve ser standard, enhanced ou max.")
     if values.get("image_relevance") is not None and values["image_relevance"] not in IMAGE_RELEVANCE:
-        raise ValueError("image_relevance must be standard, high or max")
+        raise ValueError("image_relevance deve ser standard, high ou max.")
     for key, value in values.items():
         _set_override(conn, "game." + key, bool(value) if key.startswith("item_") else value)
     if update.get("auto_lora") is not None:

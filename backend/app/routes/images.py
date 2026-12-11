@@ -838,7 +838,7 @@ def get_image_health(transport: Any = Depends(get_http_transport)) -> dict:
     except Exception as exc:
         log.warning("image health: configuração indisponível (%s)", type(exc).__name__)
         return {"enabled": None, "provider": None, "status": "error",
-                "detail": "image settings could not be loaded"}
+                "detail": "Não foi possível carregar as configurações de imagem."}
     return image_client.health(cfg, transport)
 
 
@@ -853,7 +853,7 @@ def cancel_image_job(job_id: str,
         job = db.get_job(conn, job_id)
         adventure = db.get_adventure(conn, job["adventure_id"]) if job else None
         if not job or not db.is_adventure_owner(adventure, info.user):
-            raise GameError.not_found(f"job {job_id} not found")
+            raise GameError.not_found("Tarefa não encontrada.")
         if job["status"] in ("preparing", "pending", "running"):
             running = job["status"] == "running"
             canceled = jobs.cancel(conn, job_id)
@@ -861,11 +861,11 @@ def cancel_image_job(job_id: str,
                 current = db.get_job(conn, job_id)
                 if current and current["status"] == "canceled":
                     return current
-                raise GameError(409, "job_not_cancelable", "job already finished")
+                raise GameError(409, "job_not_cancelable", "A tarefa já terminou.")
             job = canceled
         elif job["status"] in ("done", "error"):
             raise GameError(409, "job_not_cancelable",
-                            f"job already finished with status '{job['status']}'")
+                            f"A tarefa já terminou com status '{job['status']}'.")
     if running:
         jobs.interrupt_image(job, transport)
     return job
@@ -1523,7 +1523,7 @@ def _refuse_known_frame(adventure_id: str, body: SeeRequest) -> None:
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         if not adv:
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         actions = db.list_actions(conn, adventure_id)
         cards = list(db.list_cards(conn, adventure_id))
     moment = current_moment(actions, body.action_seq)
@@ -1542,7 +1542,7 @@ def _plan_see(adventure_id: str, body: SeeRequest, transport: Any,
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         if not adv:
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         jobs.ensure_player_card(conn, adv)
         actions = db.list_actions(conn, adventure_id)
         cards = [npc_assets.ensure_portrait_prompt(conn, card)
@@ -1620,11 +1620,11 @@ def post_see(adventure_id: str, body: SeeRequest,
     espera o ImageResult na resposta."""
     with db.session() as conn:
         if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         img_cfg = image_client.effective_settings(conn, adventure_id)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
-                        "image generation is disabled (settings.image.enabled)")
+                        "A geração de imagens está desligada nas configurações.")
     _refuse_known_frame(adventure_id, body)
 
     if respond_async or "respond-async" in prefer.lower():
@@ -1700,13 +1700,13 @@ def _clip_source_bytes(image: dict) -> bytes:
     """PNG raster desta aventura. Vídeo, outro MIME ou arquivo ilegível não servem."""
     media = str(image.get("media_type") or "image/png").split(";", 1)[0].strip().lower()
     if media not in ("image/png", "image/x-png"):
-        raise GameError.not_found(f"image {image.get('id')} not found")
+        raise GameError.not_found("Imagem não encontrada.")
     try:
         raw = likeness.read_stored_image_bytes(image)
     except (OSError, FileNotFoundError) as exc:
-        raise GameError.not_found(f"image {image.get('id')} not found") from exc
+        raise GameError.not_found("Imagem não encontrada.") from exc
     if not raw.startswith(_PNG_MAGIC):
-        raise GameError.not_found(f"image {image.get('id')} not found")
+        raise GameError.not_found("Imagem não encontrada.")
     return raw
 
 
@@ -1716,18 +1716,18 @@ def post_clip(adventure_id: str, body: ClipRequest,
     """Enfileira scene_clip. Não gera aqui e não chama narrador nem voz."""
     prompt = " ".join(body.prompt.split())
     if not prompt:
-        raise GameError.bad_request("validation_error", "prompt is required")
+        raise GameError.bad_request("validation_error", "O prompt é obrigatório.")
     with db.session() as conn:
         adventure = db.get_adventure(conn, adventure_id)
         if not adventure or not access.can_see(info.user, adventure.get("owner")):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         img_cfg = image_client.effective_settings(conn)
         if not img_cfg["enabled"]:
             raise GameError(503, "image_disabled",
-                            "image generation is disabled (settings.image.enabled)")
+                            "A geração de imagens está desligada nas configurações.")
         source = db.get_image(conn, body.image_id)
         if not source or source["adventure_id"] != adventure_id:
-            raise GameError.not_found(f"image {body.image_id} not found")
+            raise GameError.not_found("Imagem não encontrada.")
         raw = _clip_source_bytes(source)
         job = jobs.enqueue_scene_clip(
             conn, adventure_id, source["id"], prompt,
@@ -1753,13 +1753,13 @@ def get_image(image_id: str, download: bool = Query(default=False)) -> FileRespo
     with db.session() as conn:
         image = db.get_image(conn, image_id)
     if not image:
-        raise GameError.not_found(f"image {image_id} not found")
+        raise GameError.not_found("Imagem não encontrada.")
     try:
         path = likeness.stored_image_path(image["file_path"])
     except OSError:
-        raise GameError.not_found(f"image file for {image_id} not found")
+        raise GameError.not_found("Arquivo da imagem não encontrado.")
     if not path.is_file():
-        raise GameError.not_found(f"image file for {image_id} not found")
+        raise GameError.not_found("Arquivo da imagem não encontrado.")
     media = _served_media_type(image)
     return FileResponse(path, media_type=media, filename=path.name if download else None)
 
@@ -1774,7 +1774,7 @@ class SceneArtChoice(BaseModel):
 def _scene_art_ref(conn, adventure_id: str, signature: str) -> str:
     from app import scene_art
     if not db.get_adventure(conn, adventure_id):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     return scene_art.scene_ref(adventure_id, signature)
 
 
@@ -1794,7 +1794,7 @@ def post_scene_art_generate(adventure_id: str, signature: str) -> dict:
         ref = _scene_art_ref(conn, adventure_id, signature)
         if not image_client.effective_settings(conn, adventure_id)["enabled"]:
             raise GameError(503, "image_disabled",
-                            "image generation is disabled (settings.image.enabled)")
+                            "A geração de imagens está desligada nas configurações.")
         job = scene_art.request_variation(conn, adventure_id, ref)
         return {"job_id": job["id"], **scene_art.state(conn, adventure_id, ref)}
 
@@ -1858,7 +1858,7 @@ def _inventory_item(conn, adventure_id: str, username: str, name: str) -> tuple[
     from app.sim import gear, packs, state as sim_state
     adventure = db.get_adventure(conn, adventure_id)
     if not adventure or not db.can_access_adventure(conn, adventure, username):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     sim = sim_state.load(adventure)
     actor = (sim.get("actors") or {}).get(sim_state.actor_key(username))
     pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
@@ -1866,7 +1866,7 @@ def _inventory_item(conn, adventure_id: str, username: str, name: str) -> tuple[
     for item in gear.public_items(sim, actor if isinstance(actor, dict) else None, pack):
         if wanted and item_meta.key_of(item.get("name") or "") == wanted:
             return adventure, item
-    raise GameError.not_found(f"item {name} not found")
+    raise GameError.not_found(f"Item não encontrado: {name}")
 
 
 @router.post("/adventures/{adventure_id}/sim/items/{name}/image")
@@ -1879,7 +1879,7 @@ def post_item_image(adventure_id: str, name: str,
     imagem da galeria. A arte anterior continua guardada na galeria."""
     from app import item_meta, media_store
     if mode not in ("generate", "upload", "image_id"):
-        raise GameError.bad_request("validation_error", "mode must be generate, upload or image_id")
+        raise GameError.bad_request("validation_error", "mode deve ser generate, upload ou image_id.")
     content = file.file.read(media_store.MAX_UPLOAD_BYTES + 1) if mode == "upload" and file else b""
     with db.session() as conn:
         adventure, item = _inventory_item(conn, adventure_id, info.user, name)
@@ -1887,7 +1887,7 @@ def post_item_image(adventure_id: str, name: str,
         if mode == "generate":
             if not image_client.effective_settings(conn, adventure_id)["enabled"]:
                 raise GameError(503, "image_disabled",
-                                "image generation is disabled (settings.image.enabled)")
+                                "A geração de imagens está desligada nas configurações.")
             item_meta._upsert(conn, adventure_id, item["name"])
             job = jobs.enqueue(
                 conn, "item_image", adventure_id, key,
@@ -1903,7 +1903,7 @@ def post_item_image(adventure_id: str, name: str,
                 width=width, height=height, uploaded_by=info.user)
         else:
             if not image_id.strip():
-                raise GameError.bad_request("validation_error", "image_id is required")
+                raise GameError.bad_request("validation_error", "image_id é obrigatório.")
             image = media_store.copy_into_adventure(
                 conn, info.user, image_id.strip(), adventure_id, kind="item", ref_id=key)
         item_meta.attach_image(conn, adventure_id, item["name"], image["id"])
@@ -1923,7 +1923,7 @@ def put_card_art(adventure_id: str, card_id: str, body: GalleryImageChoice,
     with db.session() as conn:
         card = db.get_card(conn, adventure_id, card_id)
         if not card:
-            raise GameError.not_found(f"card {card_id} not found")
+            raise GameError.not_found("Ficha não encontrada.")
         kind = "location" if (card.get("type") or "") == "location" else "portrait"
         image = media_store.copy_into_adventure(
             conn, info.user, body.image_id, adventure_id, kind=kind, ref_id=card_id)

@@ -25,7 +25,7 @@ _ACTIVE = ("preparing", "pending", "running")
 def scene_ref(adventure_id: str, signature: str) -> str:
     signature = str(signature or "").strip().lower()
     if not _SIGNATURE.match(signature):
-        raise GameError.not_found("scene not found")
+        raise GameError.not_found("Cena não encontrada.")
     return f"{adventure_id}:{signature}"
 
 
@@ -103,7 +103,7 @@ def choose(conn, adventure_id: str, ref: str, image_id: str) -> None:
     """Marca uma versão como a atual; a que estava vira a anterior."""
     rows = versions(conn, adventure_id, ref)
     if image_id not in {image["id"] for image in rows}:
-        raise GameError.not_found(f"image {image_id} not found")
+        raise GameError.not_found("Imagem não encontrada.")
     current = _current_id(conn, adventure_id, ref, rows)
     if current == image_id:
         return

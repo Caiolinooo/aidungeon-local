@@ -450,7 +450,7 @@ def probe_models(cfg: dict, transport: httpx.BaseTransport | None = None) -> lis
         with _make_client(cfg, transport, timeout) as client:
             resp = client.get(f"{base}/models", headers=_headers(cfg))
     except httpx.TransportError as exc:
-        raise LlmUnreachable(f"llm unreachable: {type(exc).__name__}") from exc
+        raise LlmUnreachable(f"IA fora do ar: {type(exc).__name__}") from exc
     if resp.status_code in (401, 403):
         raise LlmAuthError(f"auth_error: HTTP {resp.status_code} em /models")
     if resp.status_code != 200:
@@ -586,7 +586,7 @@ def normalize_role(role: str | None) -> str:
     if role == "aux" or not role:
         return "assistant"
     if role not in ROLES:
-        raise ValueError(f"unknown llm role: {role}")
+        raise ValueError(f"Papel de LLM desconhecido: {role}")
     return role
 
 
@@ -740,7 +740,7 @@ def probe_slot_roles(cfg: dict, transport: httpx.BaseTransport | None = None) ->
         with _make_client(cfg, transport, timeout) as client:
             resp = client.get(f"{base}/props", headers=_headers(cfg))
     except httpx.TransportError as exc:
-        raise LlmUnreachable(f"slot probe unreachable: {type(exc).__name__}") from exc
+        raise LlmUnreachable(f"Sonda de slots sem resposta: {type(exc).__name__}") from exc
     if resp.status_code in (401, 403):
         raise LlmAuthError(f"auth_error: HTTP {resp.status_code} em /props")
     if resp.status_code == 404:
@@ -960,12 +960,12 @@ class _CallGuard:
 
     def error(self) -> LlmError:
         if self.reason == "cancel":
-            return LlmCancelled("llm call cancelled")
+            return LlmCancelled("Chamada à IA cancelada.")
         if self.reason == "preempt":
-            return LlmPreempted("llm call preempted by the narrative fallback")
+            return LlmPreempted("Chamada à IA interrompida para dar vez à narrativa.")
         if self.reason == "stall":
-            return LlmStalled("narrative stalled: no token and no prompt progress")
-        return LlmTimeout("llm call timed out")
+            return LlmStalled("A narrativa parou: sem token e sem avanço no prompt.")
+        return LlmTimeout("A IA demorou demais para responder.")
 
     def stop(self) -> None:
         self._done.set()
@@ -1218,12 +1218,12 @@ def _iter_content(cfg: dict, payload: dict, *, transport: httpx.BaseTransport | 
     except httpx.TimeoutException as exc:
         if guard.reason:
             raise guard.error() from exc
-        raise LlmTimeout(f"llm call timed out: {type(exc).__name__}") from exc
+        raise LlmTimeout(f"A IA demorou demais para responder: {type(exc).__name__}") from exc
     except httpx.TransportError as exc:
         if guard.reason:
             raise guard.error() from exc
         _forget_slots(cfg)
-        raise LlmUnreachable(f"llm unreachable: {type(exc).__name__}") from exc
+        raise LlmUnreachable(f"IA fora do ar: {type(exc).__name__}") from exc
 
     if not saw_content and saw_reasoning:
         # Fallback defensivo: Qwen3.x respondeu só com reasoning_content —
@@ -1257,7 +1257,7 @@ def _stream_attempt(cfg: dict, payload: dict, *, role: str,
     except LlmStalled:
         if yielded:
             outcome = "timeout"
-            raise LlmTimeout("llm stream stalled after the first token") from None
+            raise LlmTimeout("A IA parou de escrever depois do primeiro token.") from None
         outcome = "stalled"
     except GeneratorExit:
         outcome = "aborted"
@@ -1286,7 +1286,7 @@ def _narrative_fallback(cfg: dict, payload: dict, *, role: str,
     _write_stall_hint(cfg, stuck)
     slot = _fallback_slot(cfg, transport)
     if slot is None or slot == stuck:
-        raise LlmStalled("narrative stalled and there is no fallback slot")
+        raise LlmStalled("A narrativa parou e não há slot de reserva.")
     llm_scheduler.note_outcome("stalled")
     log.warning("narrativa parada no slot %s; repetindo no slot %s sem cache", stuck, slot)
     retry = dict(payload, id_slot=slot, cache_prompt=False)
@@ -1300,7 +1300,7 @@ def _narrative_fallback(cfg: dict, payload: dict, *, role: str,
             cfg, retry, role=role, transport=transport, read_timeout=read_timeout,
             deadline=deadline, cancel=cancel, preempt=None, stall=stall, state=state)
     if outcome == "stalled":
-        raise LlmStalled("narrative stalled on the fallback slot too")
+        raise LlmStalled("A narrativa parou também no slot de reserva.")
     return outcome
 
 

@@ -24,7 +24,7 @@ by_id = APIRouter()
 def _job_or_404(conn, adventure_id: str, job_id: str) -> dict:
     job = db.get_job(conn, job_id)
     if not job or job["adventure_id"] != adventure_id:
-        raise GameError.not_found(f"job {job_id} not found")
+        raise GameError.not_found("Tarefa não encontrada.")
     return job
 
 
@@ -32,7 +32,7 @@ def _job_or_404(conn, adventure_id: str, job_id: str) -> dict:
 def enqueue_all_portraits(adventure_id: str) -> dict:
     with db.session() as conn:
         if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         return {"jobs": jobs.enqueue_all_portraits(conn, adventure_id)}
 
 
@@ -43,7 +43,7 @@ def enqueue_portrait(adventure_id: str, card_id: str,
     with db.session() as conn:
         card = db.get_card(conn, adventure_id, card_id)
         if not card:
-            raise GameError.not_found(f"card {card_id} not found")
+            raise GameError.not_found("Ficha não encontrada.")
         if source == "reference":
             if not likeness.has_reference_image(card):
                 raise GameError(422, "reference_required",
@@ -61,11 +61,11 @@ def enqueue_turnaround(adventure_id: str, card_id: str,
     with db.session() as conn:
         card = db.get_card(conn, adventure_id, card_id)
         if not card:
-            raise GameError.not_found(f"card {card_id} not found")
+            raise GameError.not_found("Ficha não encontrada.")
         img_cfg = image_client.effective_settings(conn)
         if not img_cfg["enabled"]:
             raise GameError(503, "image_disabled",
-                            "image generation is disabled (settings.image.enabled)")
+                            "A geração de imagens está desligada nas configurações.")
         source_id = likeness.reference_image_id(card)
         source = db.get_image(conn, source_id) if source_id else None
         try:
@@ -85,7 +85,7 @@ def list_jobs(adventure_id: str,
               status: str | None = Query(default=None)) -> list[dict]:
     with db.session() as conn:
         if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         return db.list_jobs(conn, adventure_id, status=status)
 
 
@@ -103,12 +103,12 @@ def cancel_job(adventure_id: str, job_id: str) -> dict:
             job = jobs.cancel(conn, job_id) or db.get_job(conn, job_id)
         elif job["status"] in ("done", "error", "canceled"):
             raise GameError(409, "job_not_cancelable",
-                            f"job already finished with status '{job['status']}'")
+                            f"A tarefa já terminou com status '{job['status']}'.")
         elif job["type"] in ("turnaround_clip", "scene_clip"):
             # Vídeo em andamento leva minutos (o giro 360°, até 9): o pedido
             # cancela de verdade. O worker vê o status entre os polls e
             # interrompe o ComfyUI; nada é publicado depois disso.
-            job = jobs.cancel(conn, job_id, reason="canceled by request") \
+            job = jobs.cancel(conn, job_id, reason="Cancelada a pedido.") \
                 or db.get_job(conn, job_id)
         # demais running: devolve como está (cancelamento cooperativo — v1)
         return job
@@ -121,5 +121,5 @@ def get_job_by_id(job_id: str,
     with db.session() as conn:
         job = db.get_job(conn, job_id)
         if not job or not access.adventure_visible(conn, info.user, job["adventure_id"]):
-            raise GameError.not_found(f"job {job_id} not found")
+            raise GameError.not_found("Tarefa não encontrada.")
         return job

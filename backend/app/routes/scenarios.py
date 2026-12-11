@@ -54,9 +54,9 @@ def validate_world(body: WorldBody, info: auth.AuthInfo = Depends(auth.require_a
 def _managed(conn, scenario_id: str, user: str) -> dict:
     scenario = db.get_scenario(conn, scenario_id)
     if not scenario:
-        raise GameError.not_found(f"scenario {scenario_id} not found")
+        raise GameError.not_found("Cenário não encontrado.")
     if not access.can_manage(user, scenario["owner"]):
-        raise GameError(403, "forbidden", "only the owner or admin can change this scenario")
+        raise GameError(403, "forbidden", "Só o dono ou um administrador pode alterar este cenário.")
     return scenario
 
 
@@ -178,7 +178,7 @@ def get_scenario(scenario_id: str) -> dict:
     with db.session() as conn:
         scenario = db.get_scenario(conn, scenario_id)
     if not scenario:
-        raise GameError.not_found(f"scenario {scenario_id} not found")
+        raise GameError.not_found("Cenário não encontrado.")
     return _public(scenario)
 
 
@@ -199,9 +199,9 @@ def patch_scenario(scenario_id: str, body: ScenarioUpdate,
         with db.session() as conn:
             scenario = db.get_scenario(conn, scenario_id)
             if not scenario:
-                raise GameError.not_found(f"scenario {scenario_id} not found")
+                raise GameError.not_found("Cenário não encontrado.")
             if not access.can_manage(info.user, scenario["owner"]):
-                raise GameError(403, "forbidden", "only the owner or admin can change this scenario")
+                raise GameError(403, "forbidden", "Só o dono ou um administrador pode alterar este cenário.")
             updated = db.update_scenario(conn, scenario_id, **fields)
             return _public(scenario_drafts.saved(conn, scenario, updated, info.user))
     except ValueError as exc:
@@ -214,9 +214,9 @@ def delete_scenario(scenario_id: str,
     with db.session() as conn:
         scenario = db.get_scenario(conn, scenario_id)
         if not scenario:
-            raise GameError.not_found(f"scenario {scenario_id} not found")
+            raise GameError.not_found("Cenário não encontrado.")
         if not access.can_manage(info.user, scenario["owner"]):
-            raise GameError(403, "forbidden", "only the owner or admin can delete this scenario")
+            raise GameError(403, "forbidden", "Só o dono ou um administrador pode apagar este cenário.")
         # Vai para a lixeira: dá para restaurar por 30 dias (scenario_drafts).
         scenario_store.trash(conn, scenario_id)
         scenario_store.purge_trash(conn)

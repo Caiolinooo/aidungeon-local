@@ -62,7 +62,7 @@ def _my_adventure(conn, adventure_id: str, username: str) -> dict:
     adventure = db.get_adventure(conn, adventure_id)
     if not adventure or not access.adventure_visible(conn, username, adventure_id) \
             or adventure_id not in gallery.my_adventure_ids(conn, username):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     return adventure
 
 
@@ -82,6 +82,6 @@ def post_missing_portraits(adventure_id: str,
         _my_adventure(conn, adventure_id, info.user)
         if not image_client.effective_settings(conn, adventure_id)["enabled"]:
             raise GameError(503, "image_disabled",
-                            "image generation is disabled (settings.image.enabled)")
+                            "A geração de imagens está desligada nas configurações.")
         queued = jobs.enqueue_all_portraits(conn, adventure_id)
         return {"queued": len(queued), **gallery.portrait_progress(conn, adventure_id)}

@@ -119,7 +119,7 @@ def store_upload(conn, adventure_id: str, card: dict, content: bytes) -> dict:
     # Trabalho de retrato em fila publicaria por cima do que o jogador acabou de enviar.
     active = db.find_active_job(conn, "character_portrait", card["id"])
     if active:
-        db.cancel_job(conn, active["id"], reason="replaced by an uploaded portrait")
+        db.cancel_job(conn, active["id"], reason="Substituída por um retrato enviado.")
     db.set_card_portrait(conn, card["id"], image_id)
     return image
 

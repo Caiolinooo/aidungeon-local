@@ -131,7 +131,7 @@ def status(adventure_id: str, user: str) -> dict:
     with db.session() as conn:
         adventure = db.get_adventure(conn, adventure_id)
         if not adventure or not db.can_access_adventure(conn, adventure, user):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         allowed = may_redo(conn, adventure, user)
         ready = available(conn, adventure_id)
         if not ready:
@@ -149,13 +149,13 @@ def handle_redo(adventure_id: str, user: str) -> dict:
         with game_engine.appending(adventure_id) as conn:
             adventure = db.get_adventure(conn, adventure_id)
             if not adventure or not db.can_access_adventure(conn, adventure, user):
-                raise GameError.not_found(f"adventure {adventure_id} not found")
+                raise GameError.not_found("Aventura não encontrada.")
             if not may_redo(conn, adventure, user):
                 raise GameError(403, "forbidden", "Só o dono da mesa pode refazer.")
             restored = apply(conn, adventure_id)
             if restored:
                 from app import jobs as image_jobs
-                image_jobs.cancel_adventure_jobs(conn, adventure_id, "superseded by redo")
+                image_jobs.cancel_adventure_jobs(conn, adventure_id, "Cancelada: a ação foi refeita.")
                 choices_service.cancel(adventure_id)
                 remaining = db.list_actions(conn, adventure_id)
                 last = restored[-1]

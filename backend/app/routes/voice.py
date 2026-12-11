@@ -121,7 +121,7 @@ def put_voice_settings(body: VoiceSettingsUpdate,
             if not in_incoming and not _known_voice(conn, narrator):
                 raise GameError.bad_request(
                     "invalid_voice",
-                    f"unknown narrator_voice {narrator!r}")
+                    f"Voz do narrador desconhecida: {narrator!r}")
         from app import provider_profiles
         moved = provider_profiles.key_for_new_address(conn, "voice", update)
         settings_store.apply_voice_update(conn, update)
@@ -313,25 +313,25 @@ async def _prepare_tts(request: Request, body: TtsRequest,
         cfg = settings_store.effective_voice_settings(conn)
     if not cfg["enabled"]:
         raise GameError.bad_request("voice_disabled",
-                                    "voice is disabled (settings.voice.enabled)")
+                                    "A voz está desligada nas configurações.")
     text = body.text.strip()
     if not text:
-        raise GameError.bad_request("invalid_payload", "text must not be empty")
+        raise GameError.bad_request("invalid_payload", "O texto não pode ficar vazio.")
     if len(text) > int(cfg["max_text_chars"]):
         raise GameError.bad_request(
             "text_too_long",
-            f"text exceeds max_text_chars ({cfg['max_text_chars']})")
+            f"O texto passa do limite de {cfg['max_text_chars']} caracteres.")
     voice = cfg["narrator_voice"] if body.voice is None else body.voice
     adventure_id = (body.adventure_id or "").strip()
     narrator = cfg["narrator_voice"] or ""
     with db.session() as conn:
         if not voice or not _known_voice(conn, voice):
             raise GameError.bad_request(
-                "invalid_voice", f"unknown voice {body.voice!r}")
+                "invalid_voice", f"Voz desconhecida: {body.voice!r}")
         cloned = db.get_cloned_voice(conn, voice) if voice.startswith("cv_") else None
         if cloned is not None and not _may_use_clone(
                 conn, info.user, cloned, adventure_id, narrator):
-            raise GameError(404, "voice_not_found", f"voice {voice} not found")
+            raise GameError(404, "voice_not_found", "Voz não encontrada.")
     await _ensure_clone(request, cfg, voice, cloned, transport)
     npc_emotion = None
     if adventure_id:
@@ -441,23 +441,23 @@ async def post_stt(request: Request, file: UploadFile | None = File(None),
         cfg = settings_store.effective_voice_settings(conn)
     if not cfg["enabled"]:
         raise GameError.bad_request("voice_disabled",
-                                    "voice is disabled (settings.voice.enabled)")
+                                    "A voz está desligada nas configurações.")
     if file is None:
         raise GameError.bad_request("invalid_payload",
-                                    "multipart field 'file' is required")
+                                    "Envie o áudio no campo 'file'.")
     max_bytes = int(cfg["stt_max_bytes"])
     content_length = request.headers.get("content-length")
     if content_length:
         try:
             if int(content_length) > max_bytes:
                 raise GameError(413, "audio_too_large",
-                                f"audio exceeds stt_max_bytes ({max_bytes})")
+                                f"O áudio passa do limite de {max_bytes} bytes.")
         except ValueError:
             pass  # Content-Length malformado — o tamanho real é checado abaixo
     data = await file.read()
     if len(data) > max_bytes:
         raise GameError(413, "audio_too_large",
-                        f"audio exceeds stt_max_bytes ({max_bytes})")
+                        f"O áudio passa do limite de {max_bytes} bytes.")
     lang = (language or "").strip().lower().split("-")[0]
     if len(lang) != 2 or not lang.isalpha():
         lang = None
@@ -493,12 +493,12 @@ async def post_clone(request: Request,
     """Grava uma voz clonada. Sem ref_text, o Whisper preenche o que foi dito."""
     clean_name = (name or "").strip()
     if not clean_name or len(clean_name) > 40:
-        raise GameError.bad_request("invalid_payload", "name must be 1-40 characters")
+        raise GameError.bad_request("invalid_payload", "O nome deve ter de 1 a 40 caracteres.")
     if file is None:
-        raise GameError.bad_request("invalid_audio", "multipart field 'file' is required")
+        raise GameError.bad_request("invalid_audio", "Envie o áudio no campo 'file'.")
     data = await file.read()
     if not data or len(data) > CLONE_MAX_BYTES:
-        raise GameError.bad_request("invalid_audio", "audio is empty or larger than 15 MiB")
+        raise GameError.bad_request("invalid_audio", "O áudio está vazio ou passa de 15 MiB.")
     with db.session() as conn:
         cfg = settings_store.effective_voice_settings(conn)
         taken = any(
@@ -509,7 +509,7 @@ async def post_clone(request: Request,
         raise GameError.conflict("voice_name_taken", "Já existe uma voz com esse nome.")
     if not cfg["enabled"]:
         raise GameError.bad_request("voice_disabled",
-                                    "voice is disabled (settings.voice.enabled)")
+                                    "A voz está desligada nas configurações.")
     transcript = (ref_text or "").strip()
     if not transcript:
         try:
@@ -534,7 +534,7 @@ async def post_clone(request: Request,
                 voice_id = candidate
                 break
     if voice_id is None:
-        raise GameError(500, "error", "could not allocate voice id")
+        raise GameError(500, "error", "Não foi possível reservar um id de voz.")
     try:
         remote = await _await_until_disconnect(
             request,
@@ -570,9 +570,9 @@ def delete_voice(voice_id: str,
     with db.session() as conn:
         row = db.get_cloned_voice(conn, voice_id)
         if row is None:
-            raise GameError(404, "voice_not_found", f"voice {voice_id} not found")
+            raise GameError(404, "voice_not_found", "Voz não encontrada.")
         if not access.can_manage(info.user, row["owner"]):
-            raise GameError(404, "voice_not_found", f"voice {voice_id} not found")
+            raise GameError(404, "voice_not_found", "Voz não encontrada.")
         db.delete_cloned_voice(conn, voice_id)
         db.clear_card_voice(conn, voice_id)
         cfg = settings_store.effective_voice_settings(conn)

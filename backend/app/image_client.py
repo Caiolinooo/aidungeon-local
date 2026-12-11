@@ -91,7 +91,7 @@ def _post_json(client: httpx.Client, url: str, payload: dict,
     try:
         resp = client.post(url, json=payload, headers=headers)
     except httpx.TransportError as exc:
-        raise ImageUnreachable(f"image provider unreachable: {type(exc).__name__}") from exc
+        raise ImageUnreachable(f"Servidor de imagens fora do ar: {type(exc).__name__}") from exc
     if resp.status_code in (401, 403):
         raise ImageAuthError(f"auth_error: HTTP {resp.status_code} em {what}")
     if resp.status_code != 200:
@@ -142,7 +142,7 @@ def _get_json(client: httpx.Client, url: str,
     try:
         resp = client.get(url, headers=headers)
     except httpx.TransportError as exc:
-        raise ImageUnreachable(f"image provider unreachable: {type(exc).__name__}") from exc
+        raise ImageUnreachable(f"Servidor de imagens fora do ar: {type(exc).__name__}") from exc
     if resp.status_code in (401, 403):
         raise ImageAuthError(f"auth_error: HTTP {resp.status_code} em {what}")
     if resp.status_code != 200:
@@ -171,7 +171,7 @@ def _download(client: httpx.Client, url: str, headers: dict[str, str],
             resp = client.send(request, follow_redirects=False)
         except httpx.TransportError as exc:
             raise ImageUnreachable(
-                f"image provider unreachable: {type(exc).__name__}") from exc
+                f"Servidor de imagens fora do ar: {type(exc).__name__}") from exc
         location = resp.headers.get("location")
         if not resp.is_redirect or not location:
             break
@@ -1084,7 +1084,7 @@ def _comfy_upload(client: httpx.Client, base: str, content: bytes,
         )
     except httpx.TransportError as exc:
         raise ImageUnreachable(
-            f"image provider unreachable: {type(exc).__name__}") from exc
+            f"Servidor de imagens fora do ar: {type(exc).__name__}") from exc
     if resp.status_code in (401, 403):
         raise ImageAuthError(f"auth_error: HTTP {resp.status_code} em upload/image")
     if resp.status_code != 200:
@@ -1119,7 +1119,7 @@ def _comfy_view(client: httpx.Client, base: str, item: dict) -> bytes:
         resp = client.get(f"{base}/view", params=params)
     except httpx.TransportError as exc:
         raise ImageUnreachable(
-            f"image provider unreachable: {type(exc).__name__}") from exc
+            f"Servidor de imagens fora do ar: {type(exc).__name__}") from exc
     if resp.status_code in (401, 403):
         raise ImageAuthError(f"auth_error: HTTP {resp.status_code} em view")
     if resp.status_code != 200:
@@ -1187,7 +1187,7 @@ def _comfy_run(cfg: dict, client: httpx.Client, graph: dict, *,
             resp = client.get(f"{base}/history/{prompt_id}")
         except httpx.TransportError as exc:
             raise ImageUnreachable(
-                f"image provider unreachable: {type(exc).__name__}") from exc
+                f"Servidor de imagens fora do ar: {type(exc).__name__}") from exc
         if resp.status_code in (401, 403):
             raise ImageAuthError(f"auth_error: HTTP {resp.status_code} em history")
         if resp.status_code != 200:
@@ -1677,17 +1677,17 @@ def _h3_gguf_rejected(message: str) -> bool:
 
 
 _H3_GGUF_ERROR = (
-    "config_error: h3 gguf was rejected; ComfyUI-H3-Multishot v2.7.2 is required"
+    "config_error: o h3 gguf foi recusado; é preciso o ComfyUI-H3-Multishot v2.7.2"
 )
 
 
 def _png_size(content: bytes) -> tuple[int, int]:
     if len(content) < 24 or not content.startswith(_PNG_MAGIC) or content[12:16] != b"IHDR":
-        raise ImageError("source image must be a PNG")
+        raise ImageError("A imagem de origem precisa ser PNG.")
     width = int.from_bytes(content[16:20], "big")
     height = int.from_bytes(content[20:24], "big")
     if width <= 0 or height <= 0:
-        raise ImageError("source image must be a PNG")
+        raise ImageError("A imagem de origem precisa ser PNG.")
     return width, height
 
 
@@ -1724,7 +1724,7 @@ def _comfy_free(client: httpx.Client, base: str) -> None:
         )
     except httpx.TransportError as exc:
         raise ImageUnreachable(
-            f"image provider unreachable: {type(exc).__name__}") from exc
+            f"Servidor de imagens fora do ar: {type(exc).__name__}") from exc
     if resp.status_code in (401, 403):
         raise ImageAuthError(f"auth_error: HTTP {resp.status_code} em free")
     if resp.status_code != 200:
@@ -1765,7 +1765,7 @@ def _unload_local_forge(cfg: dict, transport: httpx.BaseTransport | None) -> Non
             if "refused" in str(exc).lower():
                 return
             raise ImageUnreachable(
-                f"image provider unreachable: {type(exc).__name__}") from exc
+                f"Servidor de imagens fora do ar: {type(exc).__name__}") from exc
         if resp.status_code in (401, 403):
             raise ImageAuthError(
                 f"auth_error: HTTP {resp.status_code} em unload-checkpoint")
@@ -2076,11 +2076,11 @@ def generate_clip(cfg: dict, prompt: str, *, adventure_id: str, image_id: str,
     """
     prompt = " ".join(str(prompt or "").split())
     if not prompt:
-        raise ImageError("clip prompt is required")
+        raise ImageError("O clipe precisa de um prompt.")
     if not source_png:
-        raise ImageError("source image is required")
+        raise ImageError("O clipe precisa de uma imagem de origem.")
     if not source_png.startswith(_PNG_MAGIC):
-        raise ImageError("source image must be a PNG")
+        raise ImageError("A imagem de origem precisa ser PNG.")
     video = {**video_settings(cfg), **(video_overrides or {})}
     frames = int(video["frames"])
     fps = float(video["fps"])
@@ -2167,7 +2167,7 @@ def interrupt_comfy(cfg: dict, transport: httpx.BaseTransport | None = None) -> 
                 headers={"Accept": "application/json"})
         except httpx.TransportError as exc:
             interrupt_error = ImageUnreachable(
-                f"image provider unreachable: {type(exc).__name__}")
+                f"Servidor de imagens fora do ar: {type(exc).__name__}")
             resp = None
         if interrupt_error is None and resp is not None:
             if resp.status_code in (401, 403):
@@ -2221,7 +2221,7 @@ def generate_image(cfg: dict, prompt: str, *, adventure_id: str, image_id: str,
     with _make_client(transport, timeout) as client:
         refs = [raw for raw in (reference_images or []) if raw][:_MAX_REFERENCES]
         if refs and provider not in ("comfyui", "sdwebui"):
-            raise ImageError("config_error: visual references require ComfyUI or SDWebUI")
+            raise ImageError("config_error: referências visuais exigem ComfyUI ou SDWebUI")
         denoise = float(denoising_strength if denoising_strength is not None else 0.35)
         if provider == "comfyui":
             content, width, height = _generate_comfyui(
@@ -2245,7 +2245,7 @@ def generate_image(cfg: dict, prompt: str, *, adventure_id: str, image_id: str,
                     cfg, client, prompt, init_image, width, height, denoise, refs)
             else:
                 raise ImageError(
-                    "cannot keep the same face: this image provider has no img2img")
+                    "Não dá para manter o mesmo rosto: este provedor de imagem não tem img2img.")
         elif provider == "sdwebui":
             content, width, height = _generate_sdwebui(
                 cfg, client, prompt, width, height, references=refs,
@@ -2342,7 +2342,7 @@ def health(cfg: dict, transport: httpx.BaseTransport | None = None) -> dict:
               "provider": provider, "status": "ok"}
     if not result["enabled"]:
         result["status"] = "disabled"
-        result["detail"] = "image generation is disabled"
+        result["detail"] = "A geração de imagens está desligada nas configurações."
         return result
     try:
         timeout = min(float(cfg.get("timeout_seconds", 300)), 10.0)
@@ -2384,7 +2384,7 @@ def health(cfg: dict, transport: httpx.BaseTransport | None = None) -> dict:
                     resp = client.get(f"{base}/models", headers=headers)
                 except httpx.TransportError as exc:
                     raise ImageUnreachable(
-                        f"image provider unreachable: {type(exc).__name__}") from exc
+                        f"Servidor de imagens fora do ar: {type(exc).__name__}") from exc
                 if resp.status_code in (401, 403):
                     raise ImageAuthError(f"auth_error: HTTP {resp.status_code} em models")
                 if resp.status_code != 200:
@@ -2425,7 +2425,7 @@ def health(cfg: dict, transport: httpx.BaseTransport | None = None) -> dict:
     except Exception as exc:
         log.warning("image health: falha inesperada (%s)", type(exc).__name__)
         result["status"] = "error"
-        result["detail"] = "image health check failed"
+        result["detail"] = "A checagem do servidor de imagens falhou."
     return result
 
 
@@ -2441,7 +2441,7 @@ def interrupt_sdwebui(cfg: dict, transport: httpx.BaseTransport | None = None) -
             resp = client.post(url, json={}, headers={"Accept": "application/json"})
         except httpx.TransportError as exc:
             raise ImageUnreachable(
-                f"image provider unreachable: {type(exc).__name__}") from exc
+                f"Servidor de imagens fora do ar: {type(exc).__name__}") from exc
         if resp.status_code in (401, 403):
             raise ImageAuthError(f"auth_error: HTTP {resp.status_code} em interrupt")
         if resp.status_code != 200:

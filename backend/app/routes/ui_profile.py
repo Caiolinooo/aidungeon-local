@@ -233,7 +233,7 @@ def get_ui_profile(adventure_id: str,
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         if not adv:
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         # Perfis antigos gravaram abas em inglês; normalizar na leitura corrige
         # o que já está no banco sem migration.
         stored = adv["ui_profile"] if isinstance(adv["ui_profile"], dict) else None
@@ -262,11 +262,11 @@ def put_ui_state(adventure_id: str, body: UiStateIn,
     serialized = json.dumps(state, ensure_ascii=False)
     if len(serialized.encode("utf-8")) > _MAX_STATE_BYTES:
         raise GameError(413, "state_too_large",
-                        f"ui state exceeds {_MAX_STATE_BYTES} bytes")
+                        f"O estado da interface passou de {_MAX_STATE_BYTES} bytes.")
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         if not adv:
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         stored = adv.get("ui_state") if isinstance(adv.get("ui_state"), dict) else {}
         # O que o servidor grava no meio do caminho não pode ser apagado nem
         # voltar a uma versão antiga por esse PUT.
@@ -285,7 +285,7 @@ def post_ui_profile(adventure_id: str,
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         if not adv:
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         if not cfg["enabled"]:
             return {
                 "profile": None,
@@ -333,7 +333,7 @@ def post_ui_profile(adventure_id: str,
     except (ValueError, TypeError) as exc:
         log.warning("ui_profile: resposta do LLM não parseável: %s", exc)
         raise GameError(503, "generation_failed",
-                        "LLM returned an unparseable ui profile") from exc
+                        "A IA devolveu um perfil de interface ilegível. Tente novamente.") from exc
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         db.update_adventure_ui_profile(conn, adventure_id, profile)

@@ -171,7 +171,7 @@ def test_comfyui_portrait_edit_uses_encoder_latent(tmp_path):
 
 
 def test_openai_provider_rejects_visual_references(tmp_path):
-    with pytest.raises(image_client.ImageError, match="require ComfyUI or SDWebUI"):
+    with pytest.raises(image_client.ImageError, match="config_error: .*exigem ComfyUI ou SDWebUI"):
         image_client.generate_image(
             _cfg(tmp_path, provider="openai_compatible"), "same person",
             adventure_id="adv-1", image_id="img-4",
@@ -795,8 +795,8 @@ def test_h3_gguf_rejection_names_the_required_pack(tmp_path):
                 {}, error="Unexpected architecture type 'not-minimax'"),
         )
     assert caught.value.message == (
-        "config_error: h3 gguf was rejected; "
-        "ComfyUI-H3-Multishot v2.7.2 is required")
+        "config_error: o h3 gguf foi recusado; "
+        "é preciso o ComfyUI-H3-Multishot v2.7.2")
 
 
 def test_custom_video_graph_receives_the_clip_and_sampling_markers(tmp_path):

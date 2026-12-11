@@ -280,6 +280,6 @@ class TestDefectCardsLlmLeakForensics:
             assert resp.status_code == 503
             data = resp.json()
             assert data["error"]["code"] == "llm_unreachable"
-            assert "LLM service unavailable" in data["error"]["message"]
+            assert "IA está indisponível" in data["error"]["message"]
         finally:
             client.app.dependency_overrides.pop(deps.get_http_transport, None)

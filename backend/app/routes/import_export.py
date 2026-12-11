@@ -28,7 +28,7 @@ def import_aidungeon(file: UploadFile = File(...),
     opcional) para merge/validação.
     """
     if not file.filename or not file.filename.lower().endswith(".zip"):
-        raise GameError.bad_request("invalid_backup", "expected a .zip backup file")
+        raise GameError.bad_request("invalid_backup", "Envie um arquivo .zip de backup.")
 
     tmp = tempfile.mkdtemp(prefix="aidungeon_upload_")
     try:
@@ -42,7 +42,7 @@ def import_aidungeon(file: UploadFile = File(...),
                 cards_payload = json.loads(cards_file.file.read().decode("utf-8"))
             except (ValueError, UnicodeDecodeError) as exc:
                 raise GameError.bad_request("invalid_backup",
-                                            "cards_file is not valid JSON") from exc
+                                            "cards_file não é um JSON válido.") from exc
         try:
             return importer.import_zip(zip_path, cards_payload=cards_payload,
                                         owner=info.user)
@@ -80,7 +80,7 @@ def _owned_adventure(adventure_id: str, user: str) -> dict:
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
     if not adv:
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     if not db.is_adventure_owner(adv, user):
         raise GameError(403, "forbidden", "só o dono pode salvar ou duplicar esta aventura")
     return adv
@@ -129,7 +129,7 @@ def import_package(file: UploadFile = File(...),
                    info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     """Restaura um pacote nativo. Um ZIP do AI Dungeon cai no importador legado."""
     if not file.filename or not file.filename.lower().endswith(".zip"):
-        raise GameError.bad_request("invalid_backup", "expected a .zip file")
+        raise GameError.bad_request("invalid_backup", "Envie um arquivo .zip.")
     tmp = tempfile.mkdtemp(prefix="aidl_restore_")
     try:
         zip_path = Path(tmp) / "package.zip"

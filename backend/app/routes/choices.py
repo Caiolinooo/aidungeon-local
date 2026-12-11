@@ -25,7 +25,7 @@ def post_choices(adventure_id: str,
                  transport: Any = Depends(get_http_transport)) -> dict:
     with db.session() as conn:
         if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
     try:
         choices = choices_service.get(adventure_id, transport=transport)
     except choices_service.ChoicesPending as exc:

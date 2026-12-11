@@ -64,6 +64,21 @@ def _travel_guards(adventure_id: str, info: auth.AuthInfo) -> tuple[dict, bool]:
     return adventure, dm_guest
 
 
+# O mapa levanta ValueError com um código; o jogador lê a frase.
+_MAP_TEXT = {
+    "location_not_found": "Local não encontrado.",
+    "location_not_connected": "Não há caminho conhecido daqui até esse lugar.",
+    "no_current_location": "A aventura ainda não tem um local atual.",
+    "invalid_world_type": "Tipo de mundo inválido.",
+    "adventure_not_found": "Aventura não encontrada.",
+}
+
+
+def _map_text(exc: ValueError) -> str:
+    code = str(exc)
+    return _MAP_TEXT.get(code, code)
+
+
 def _travel_error(exc: ValueError, *, fog: bool = False) -> GameError:
     code = str(exc)
     if code == "realm_unknown":
@@ -74,7 +89,7 @@ def _travel_error(exc: ValueError, *, fog: bool = False) -> GameError:
         return GameError(409, "travel_not_allowed", "Essa saída não parte daqui.")
     if code == "location_not_connected":
         return GameError(409, "travel_not_allowed", "Não há caminho conhecido daqui até esse lugar.")
-    return GameError(409, "travel_not_allowed", code)
+    return GameError(409, "travel_not_allowed", _map_text(exc))
 
 
 class TravelTurnRequest(BaseModel):
@@ -113,7 +128,7 @@ async def post_travel_turn(adventure_id: str, body: TravelTurnRequest,
         game_engine._refuse_if_ended(adventure)
         if game_engine.is_generation_active(adventure_id):
             raise GameError.conflict("generation_in_progress",
-                                     "a generation is already running for this adventure")
+                                     "Já há uma geração em andamento nesta aventura.")
         with game_engine.appending(adventure_id) as conn:
             # Foto de antes de sair: desfazer este turno devolve o grupo ao lugar de origem.
             before = canon.logical_view(conn, adventure_id)
@@ -157,7 +172,7 @@ def post_travel(adventure_id: str, card_id: str,
         except ValueError as exc:
             if str(exc) == "realm_unknown":
                 raise GameError(409, "realm_unknown", "Esse lugar fica num reino que você ainda não conhece.") from exc
-            raise GameError(409, "travel_not_allowed", str(exc)) from exc
+            raise GameError(409, "travel_not_allowed", _map_text(exc)) from exc
         if result.get("travelled"):
             events.record(conn, adventure_id, "travel_completed", {"from": result["from"]["id"], "to": card_id},
                           entity_id=card_id, actor=info.user)
@@ -203,7 +218,7 @@ def post_area(adventure_id: str, body: AreaRequest,
         except quests.QuestError as exc:
             raise GameError(404, exc.code, exc.message) from exc
         except ValueError as exc:
-            raise GameError(409, "area_not_allowed", str(exc)) from exc
+            raise GameError(409, "area_not_allowed", _map_text(exc)) from exc
         events.record(conn, adventure_id, "area_changed", {"area": result["area"]}, actor=info.user)
         return {**world_map.map_payload(conn, adventure_id, viewer=info.user), "note": result["note"]}
 
@@ -218,8 +233,8 @@ def post_reveal(adventure_id: str, card_id: str,
         except ValueError as exc:
             code = str(exc)
             if code == "location_not_found":
-                raise GameError.not_found("location not found") from exc
-            raise GameError(409, "reveal_not_allowed", code) from exc
+                raise GameError.not_found("Local não encontrado.") from exc
+            raise GameError(409, "reveal_not_allowed", _map_text(exc)) from exc
         events.record(conn, adventure_id, "location_revealed", {"card_id": card_id}, entity_id=card_id, actor=info.user)
         return world_map.map_payload(conn, adventure_id, viewer=info.user)
 
@@ -236,7 +251,7 @@ def post_world_type(adventure_id: str, body: WorldTypeRequest,
         try:
             world_map.set_world_type(conn, adventure_id, body.world_type)
         except ValueError as exc:
-            raise GameError(422, "invalid_world_type", str(exc)) from exc
+            raise GameError(422, "invalid_world_type", _map_text(exc)) from exc
         return {"world_type": body.world_type}
 
 
@@ -253,7 +268,7 @@ def post_generate_location(adventure_id: str, body: LocationGenerateRequest,
                 llm_cfg=llm_cfg, transport=transport, web_search=body.web_search,
             )
         except ValueError as exc:
-            raise GameError(422, "location_generation_failed", str(exc)) from exc
+            raise GameError(422, "location_generation_failed", _map_text(exc)) from exc
         return result
 
 
@@ -267,15 +282,15 @@ def post_location_image(adventure_id: str, card_id: str,
         adventure = _visible_adventure(conn, adventure_id, info.user)
         card = db.get_card(conn, adventure_id, card_id)
         if not adventure or not card or (card.get("type") or "") != "location":
-            raise GameError.not_found("location not found")
+            raise GameError.not_found("Local não encontrado.")
         if not world_map.location_visible(conn, adventure_id, card_id):
-            raise GameError.not_found("location not found")
+            raise GameError.not_found("Local não encontrado.")
         prompt = world_map.generate_location_prompt(conn, adventure_id, card, adventure)
         if body.reference.strip():
             prompt = f"{prompt}, visual reference: {body.reference.strip()}"[:1400]
         img_cfg = image_client.effective_settings(conn, adventure_id)
         if not img_cfg["enabled"]:
-            raise GameError(503, "image_generation_disabled", "Image generation is disabled")
+            raise GameError(503, "image_generation_disabled", "A geração de imagens está desligada nas configurações.")
         cache_key = image_client.request_key(img_cfg, prompt, width=1344, height=768)
         cached = db.find_cached_image(conn, adventure_id, kind="location", ref_id=card_id,
                                       cache_key=cache_key)

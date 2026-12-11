@@ -366,7 +366,7 @@ def _apply(kind: str, target_id: str, entry: dict) -> None:
         with game_engine.appending(target_id) as conn:
             adventure = db.get_adventure(conn, target_id)
             if not adventure:
-                raise GameError.not_found("aventura não encontrada")
+                raise GameError.not_found("Aventura não encontrada.")
             sim = sim_state.load(adventure)
             sim["world"] = {**world.raw(sim), "image_loras": _attach(world.loras(sim), entry)}
             db.set_sim_state(conn, target_id, sim)
@@ -374,7 +374,7 @@ def _apply(kind: str, target_id: str, entry: dict) -> None:
     with db.session() as conn:
         scenario = db.get_scenario(conn, target_id)
         if not scenario:
-            raise GameError.not_found("cenário não encontrado")
+            raise GameError.not_found("Cenário não encontrado.")
         config = dict(scenario.get("world_config") or {})
         try:
             current = world.clean_loras(config.get("image_loras") or [])

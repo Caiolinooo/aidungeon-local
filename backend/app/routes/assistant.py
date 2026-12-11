@@ -176,7 +176,7 @@ def post_assistant_sync_plot(body: AssistantSyncPlotRequest, request: Request,
         viewer = access.user_from_request(request) or ""
         adv = db.get_adventure(conn, body.adventure_id)
         if not adv or not access.adventure_visible(conn, viewer, body.adventure_id):
-            raise GameError.not_found(f"adventure {body.adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         actions = db.list_actions(conn, body.adventure_id)
         llm_cfg = settings_store.effective_llm_settings(conn)
     try:

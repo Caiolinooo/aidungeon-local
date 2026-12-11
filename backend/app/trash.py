@@ -63,7 +63,7 @@ def soft_delete(conn, adventure_id: str) -> str | None:
     if db.get_adventure(conn, adventure_id) is None:
         return None
     from app import jobs
-    jobs.cancel_adventure_jobs(conn, adventure_id, "adventure moved to trash")
+    jobs.cancel_adventure_jobs(conn, adventure_id, "Cancelada: a aventura foi para a lixeira.")
     now = db.utcnow()
     conn.execute("UPDATE adventures SET deleted_at=? WHERE id=?", (now, adventure_id))
     conn.execute("DELETE FROM redo_stash WHERE adventure_id=?", (adventure_id,))

@@ -110,24 +110,24 @@ class SandboxASTValidator(ast.NodeVisitor):
     """AST validator to reject imports, dangerous builtins, and dunder access."""
 
     def visit_Import(self, node: ast.Import) -> None:
-        raise SecurityViolation("import statement is disallowed in sandboxed scripts")
+        raise SecurityViolation("import não é permitido em scripts.")
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        raise SecurityViolation("import from statement is disallowed in sandboxed scripts")
+        raise SecurityViolation("from ... import não é permitido em scripts.")
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if node.attr.startswith("__") or node.attr in DANGEROUS_ATTRIBUTES:
-            raise SecurityViolation(f"access to attribute '{node.attr}' is disallowed")
+            raise SecurityViolation(f"O acesso ao atributo '{node.attr}' não é permitido.")
         self.generic_visit(node)
 
     def visit_Name(self, node: ast.Name) -> None:
         if node.id.startswith("__") or node.id in DANGEROUS_NAMES:
-            raise SecurityViolation(f"access to identifier '{node.id}' is disallowed")
+            raise SecurityViolation(f"O acesso ao identificador '{node.id}' não é permitido.")
         self.generic_visit(node)
 
     def visit_Constant(self, node: ast.Constant) -> None:
         if isinstance(node.value, str) and (node.value.startswith("__") or node.value in DANGEROUS_ATTRIBUTES):
-            raise SecurityViolation(f"string constant '{node.value}' is disallowed")
+            raise SecurityViolation(f"O texto '{node.value}' não é permitido.")
         self.generic_visit(node)
 
 
@@ -609,7 +609,7 @@ def save_adventure_scripts(adventure_id: str, update: dict) -> dict:
             continue
         value = update[hook]
         if not isinstance(value, str):
-            raise ValueError(f"{hook} must be a string")
+            raise ValueError(f"{hook} deve ser texto.")
         if value.strip():
             validate_script_ast(value)
         pending[hook] = value

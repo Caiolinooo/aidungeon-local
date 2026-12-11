@@ -32,7 +32,7 @@ def get_adventure_voices(adventure_id: str,
     with db.session() as conn:
         adventure = db.get_adventure(conn, adventure_id)
         if not adventure or not db.can_access_adventure(conn, adventure, info.user):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         world = sim_state.load(adventure).get("world")
         return _payload(world_voices.of_config(world))
 
@@ -43,9 +43,9 @@ def get_scenario_voices(scenario_id: str,
     with db.session() as conn:
         scenario = db.get_scenario(conn, scenario_id)
         if not scenario:
-            raise GameError.not_found(f"scenario {scenario_id} not found")
+            raise GameError.not_found("Cenário não encontrado.")
         if not access.can_manage(info.user, scenario["owner"]):
-            raise GameError(403, "forbidden", "only the owner or admin can read this scenario's voices")
+            raise GameError(403, "forbidden", "Só o dono ou um administrador pode ver as vozes deste cenário.")
         voices = world_voices.of_config(scenario.get("world_config"))
         return {**_payload(voices), "unknown_voices": _unknown(conn, info.user, voices)}
 
@@ -86,9 +86,9 @@ def put_scenario_voices(scenario_id: str, body: WorldVoicesBody,
         conn.execute("BEGIN IMMEDIATE")
         scenario = db.get_scenario(conn, scenario_id)
         if not scenario:
-            raise GameError.not_found(f"scenario {scenario_id} not found")
+            raise GameError.not_found("Cenário não encontrado.")
         if not access.can_manage(info.user, scenario["owner"]):
-            raise GameError(403, "forbidden", "only the owner or admin can change this scenario's voices")
+            raise GameError(403, "forbidden", "Só o dono ou um administrador pode alterar as vozes deste cenário.")
         current = scenario.get("world_config") or {}
         before = {row["id"]: row for row in world_voices.of_config(current)}
         changed = [row for row in voices

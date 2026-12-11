@@ -29,9 +29,9 @@ public_router = APIRouter()
 def _managed_scenario(conn, scenario_id: str, username: str) -> dict:
     scenario = db.get_scenario(conn, scenario_id)
     if not scenario:
-        raise GameError.not_found(f"scenario {scenario_id} not found")
+        raise GameError.not_found("Cenário não encontrado.")
     if not access.can_manage(username, scenario["owner"]):
-        raise GameError(403, "forbidden", "only the owner or admin can change this scenario")
+        raise GameError(403, "forbidden", "Só o dono ou um administrador pode alterar este cenário.")
     return scenario
 
 
@@ -47,7 +47,7 @@ def post_card_media(scenario_id: str,
                     info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     """Arte de uma ficha de personagem ou de lugar, pelo título da ficha."""
     if mode not in ("generate", "upload", "image_id"):
-        raise GameError.bad_request("validation_error", "mode must be generate, upload or image_id")
+        raise GameError.bad_request("validation_error", "mode deve ser generate, upload ou image_id.")
     content = file.file.read(media_store.MAX_UPLOAD_BYTES + 1) if mode == "upload" and file else b""
     with db.session() as conn:
         scenario = _managed_scenario(conn, scenario_id, info.user)
@@ -56,7 +56,7 @@ def post_card_media(scenario_id: str,
         if mode == "generate":
             if not image_client.effective_settings(conn)["enabled"]:
                 raise GameError(503, "image_disabled",
-                                "image generation is disabled (settings.image.enabled)")
+                                "A geração de imagens está desligada nas configurações.")
             job = world_media.request_generation(
                 conn, scenario, owner=info.user, title=title, card_type=card_type,
                 entry=entry, prompt=prompt)
@@ -66,7 +66,7 @@ def post_card_media(scenario_id: str,
             provider, source_prompt = "upload", ""
         else:
             if not image_id.strip():
-                raise GameError.bad_request("validation_error", "image_id is required")
+                raise GameError.bad_request("validation_error", "image_id é obrigatório.")
             source, png, width, height = media_store.gallery_image_bytes(
                 conn, info.user, image_id.strip())
             provider, source_prompt = "gallery", source.get("prompt") or ""
@@ -92,7 +92,7 @@ def cancel_media_job(scenario_id: str, job_id: str,
         _managed_scenario(conn, scenario_id, info.user)
         job = media_jobs.get(conn, job_id)
         if not job or job["scenario_id"] != scenario_id:
-            raise GameError.not_found(f"job {job_id} not found")
+            raise GameError.not_found("Tarefa não encontrada.")
         return media_jobs.cancel(conn, job_id)
 
 
@@ -102,7 +102,7 @@ def get_media_image(image_id: str) -> FileResponse:
     with db.session() as conn:
         image = media_store.get_media_image(conn, image_id)
     if not image:
-        raise GameError.not_found(f"image {image_id} not found")
+        raise GameError.not_found("Imagem não encontrada.")
     return FileResponse(media_store.media_image_path(image), media_type="image/png")
 
 
@@ -112,9 +112,9 @@ def delete_media_image(image_id: str,
     with db.session() as conn:
         image = media_store.get_media_image(conn, image_id)
         if not image:
-            raise GameError.not_found(f"image {image_id} not found")
+            raise GameError.not_found("Imagem não encontrada.")
         if not access.can_manage(info.user, image["owner"]):
-            raise GameError(403, "forbidden", "only the owner or admin can delete this image")
+            raise GameError(403, "forbidden", "Só o dono ou um administrador pode apagar esta imagem.")
         media_store.delete_media_image(conn, image_id)
 
 
@@ -128,17 +128,17 @@ def post_location_illustration(adventure_id: str, card_id: str,
     uma imagem da própria galeria. A ilustração anterior continua na galeria."""
     from app import events, world_map
     if mode not in ("upload", "image_id"):
-        raise GameError.bad_request("validation_error", "mode must be upload or image_id")
+        raise GameError.bad_request("validation_error", "mode deve ser upload ou image_id.")
     content = file.file.read(media_store.MAX_UPLOAD_BYTES + 1) if mode == "upload" and file else b""
     with db.session() as conn:
         adventure = db.get_adventure(conn, adventure_id)
         if not adventure or not db.can_access_adventure(conn, adventure, info.user):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         if not db.is_adventure_owner(adventure, info.user):
             raise GameError(403, "forbidden", "Só o dono da aventura escolhe a ilustração do lugar.")
         card = db.get_card(conn, adventure_id, card_id)
         if not card or (card.get("type") or "") != "location":
-            raise GameError.not_found("location not found")
+            raise GameError.not_found("Local não encontrado.")
         if mode == "upload":
             png, width, height = media_store.png_from_upload(content)
             image = media_store.save_adventure_image(
@@ -146,7 +146,7 @@ def post_location_illustration(adventure_id: str, card_id: str,
                 width=width, height=height, uploaded_by=info.user)
         else:
             if not image_id.strip():
-                raise GameError.bad_request("validation_error", "image_id is required")
+                raise GameError.bad_request("validation_error", "image_id é obrigatório.")
             image = media_store.copy_into_adventure(
                 conn, info.user, image_id.strip(), adventure_id, kind="location", ref_id=card_id)
         world_map.attach_location_image(conn, adventure_id, card_id, image["id"],
@@ -176,6 +176,6 @@ def get_cover(image_id: str) -> FileResponse:
     with db.session() as conn:
         image = media_store.get_media_image(conn, image_id)
     if not image or image["scope"] != "cover":
-        raise GameError.not_found(f"cover {image_id} not found")
+        raise GameError.not_found("Capa não encontrada.")
     return FileResponse(media_store.media_image_path(image), media_type="image/png",
                         headers={"Cache-Control": "public, max-age=86400"})

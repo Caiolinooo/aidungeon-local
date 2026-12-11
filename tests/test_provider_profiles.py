@@ -384,3 +384,17 @@ def test_delete_profile_clears_active_reference(client):
     body = deleted.json()
     assert body["profiles"] == []
     assert body["active"]["llm"] is None
+
+
+def test_unknown_profile_answers_404_in_portuguese(client):
+    """Perfil que não existe: 404 com código estável, não um erro interno."""
+    for call in (
+        lambda: client.post("/api/settings/profiles/nao-existe/activate", json={}),
+        lambda: client.put("/api/settings/profiles/nao-existe", json={"name": "Outro"}),
+        lambda: client.delete("/api/settings/profiles/nao-existe"),
+    ):
+        res = call()
+        assert res.status_code == 404, res.text
+        error = res.json()["error"]
+        assert error["code"] == "profile_not_found"
+        assert "não encontrado" in error["message"]

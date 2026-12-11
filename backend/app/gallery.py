@@ -102,7 +102,7 @@ def search(conn, username: str, *, adventure_id: str = "", kind: str = "", q: st
     where, params = _visible_filter(username, ids)
     if kind:
         if kind not in KINDS:
-            raise GameError.bad_request("validation_error", f"kind must be one of {', '.join(KINDS)}")
+            raise GameError.bad_request("validation_error", f"kind deve ser um destes: {', '.join(KINDS)}.")
         where += " AND i.kind=?"
         params.append(kind)
     needle = " ".join(str(q or "").split())
@@ -168,7 +168,7 @@ def visible_image(conn, username: str, image_id: str) -> dict:
     where, params = _visible_filter(username, my_adventure_ids(conn, username))
     row = conn.execute(f"{_SELECT}{where} AND i.id=?", (*params, image_id)).fetchone()
     if row is None:
-        raise GameError.not_found(f"image {image_id} not found")
+        raise GameError.not_found("Imagem não encontrada.")
     return row
 
 
@@ -192,7 +192,7 @@ def mark(conn, username: str, image_id: str, collection: str, on: bool) -> list[
 def rename_collection(conn, username: str, name: str, new_name: str) -> None:
     old, new = clean_collection(name), clean_collection(new_name)
     if not old or not new:
-        raise GameError.bad_request("validation_error", "collection name is required")
+        raise GameError.bad_request("validation_error", "A coleção precisa de um nome.")
     if old == new:
         return
     # Imagem que já está nas duas fica uma vez só.
@@ -207,7 +207,7 @@ def rename_collection(conn, username: str, name: str, new_name: str) -> None:
 def delete_collection(conn, username: str, name: str) -> int:
     old = clean_collection(name)
     if not old:
-        raise GameError.bad_request("validation_error", "collection name is required")
+        raise GameError.bad_request("validation_error", "A coleção precisa de um nome.")
     return conn.execute("DELETE FROM image_favorites WHERE username=? AND collection=?",
                         (username, old)).rowcount
 

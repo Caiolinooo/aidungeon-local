@@ -1006,7 +1006,7 @@ def test_whitespace_post_and_patch_returns_400_invalid_payload(client):
     assert res_post.status_code == 400
     err_post = res_post.json()
     assert err_post["error"]["code"] == "invalid_payload"
-    assert "cannot be empty" in err_post["error"]["message"]
+    assert "não pode ficar vazio" in err_post["error"]["message"]
 
     # Create valid memory
     res_create = client.post(f"/api/adventures/{aid}/memories", json={"text": "Initial fact."})
@@ -1018,7 +1018,7 @@ def test_whitespace_post_and_patch_returns_400_invalid_payload(client):
     assert res_patch.status_code == 400
     err_patch = res_patch.json()
     assert err_patch["error"]["code"] == "invalid_payload"
-    assert "cannot be empty" in err_patch["error"]["message"]
+    assert "não pode ficar vazio" in err_patch["error"]["message"]
 
 
 def test_patch_text_with_offline_embeddings_clears_stale_embedding(client, tmp_db):

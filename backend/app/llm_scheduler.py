@@ -194,7 +194,7 @@ class Scheduler:
             while not ticket.admitted:
                 if cancel is not None and cancel.is_set():
                     self._drop_locked(ticket)
-                    raise Cancelled("llm call cancelled while queued")
+                    raise Cancelled("Chamada à IA cancelada na fila.")
                 if self._is_open_locked():
                     self._drop_locked(ticket)
                     raise Degraded(self._degraded_message())
@@ -203,7 +203,7 @@ class Scheduler:
                     remaining = deadline - self._clock()
                     if remaining <= 0:
                         self._drop_locked(ticket)
-                        raise QueueTimeout(f"llm queue wait timed out after {max_wait:.0f}s")
+                        raise QueueTimeout(f"A fila da IA passou de {max_wait:.0f}s de espera.")
                     wait = min(wait, remaining)
                 self._cond.wait(wait)
             return ticket

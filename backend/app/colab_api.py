@@ -253,11 +253,11 @@ def runtime_notebook(conn: sqlite3.Connection, project_url: str) -> dict:
     except ValueError as exc:
         raise GameError.bad_request("validation_error", str(exc)) from exc
     if not isinstance(normalized, dict):
-        raise GameError.bad_request("validation_error", "runtime config was rejected")
+        raise GameError.bad_request("validation_error", "A configuração do runtime foi recusada.")
     public = settings_store.scrub_public(normalized, conn)
     if not public.get("project_url"):
         raise GameError.bad_request(
-            "validation_error", "project_url is required so Colab can reach this server")
+            "validation_error", "project_url é obrigatório para o Colab alcançar este servidor.")
     # As chaves de download entram depois da limpeza: o notebook precisa delas.
     return prov.generate_notebook(
         public, catalog,

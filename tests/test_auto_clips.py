@@ -509,14 +509,14 @@ def test_queued_still_cancels_running_auto_clip_after_commit(tmp_db, monkeypatch
     assert interrupted == []
     canceled = next(job for job in _jobs_of("scene_clip") if job["id"] == auto["id"])
     assert canceled["status"] == "canceled"
-    assert canceled["error"] == "preempted by queued image"
+    assert canceled["error"] == "Cancelada para dar vez a uma imagem na fila."
     assert "heartbeat_at" not in canceled
     manual_row = next(job for job in _jobs_of("scene_clip") if job["id"] == manual["id"])
     waiting_row = next(job for job in _jobs_of("scene_clip") if job["id"] == waiting["id"])
     assert manual_row["status"] == "pending"
     assert not manual_row.get("error")
     assert waiting_row["status"] == "pending"
-    assert waiting_row["error"] != "preempted by queued image"
+    assert waiting_row["error"] != "Cancelada para dar vez a uma imagem na fila."
     with db.session() as conn:
         assert db.get_job(conn, still["id"])["status"] == "pending"
 
@@ -528,7 +528,7 @@ def test_queued_still_cancels_running_auto_clip_after_commit(tmp_db, monkeypatch
             conn, auto["id"], "done", result={"image": {"id": "late"}}) is False
         final = db.get_job(conn, auto["id"])
     assert final["status"] == "canceled"
-    assert final["error"] == "preempted by queued image"
+    assert final["error"] == "Cancelada para dar vez a uma imagem na fila."
 
 
 def test_backdrop_enqueue_does_not_preempt_running_auto_clip(tmp_db):
@@ -608,6 +608,6 @@ def test_scene_clip_progress_interrupts_only_after_the_still_commits(
     jobs._run_job(claimed, make_llm_transport())
     stored = next(job for job in _jobs_of("scene_clip") if job["id"] == auto["id"])
     assert stored["status"] == "canceled"
-    assert stored["error"] == "preempted by queued image"
+    assert stored["error"] == "Cancelada para dar vez a uma imagem na fila."
     backdrops = _jobs_of("location_image")
     assert len(backdrops) == 1 and backdrops[0]["status"] == "pending"

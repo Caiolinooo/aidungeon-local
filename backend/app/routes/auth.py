@@ -80,12 +80,12 @@ def login(body: LoginRequest, request: Request) -> dict:
     _prune_attempts(now)
     if _locked(host, now):
         raise GameError(429, "rate_limited",
-                        "too many failed attempts — wait 60 seconds and try again")
+                        "Muitas tentativas erradas. Espere 60 segundos e tente de novo.")
 
     cfg = auth.auth_config()
     if cfg is None:
         raise GameError(503, "auth_not_configured",
-                        "authentication is not configured on this server")
+                        "A autenticação não está configurada neste servidor.")
 
     with db.session() as conn:
         users.ensure_seed(conn, cfg)
@@ -101,7 +101,7 @@ def login(body: LoginRequest, request: Request) -> dict:
             pw_ok = users.password_matches(body.password, cfg["password_hash"])
     if not (user_ok and pw_ok):
         _record_failure(host, now)
-        raise GameError(401, "invalid_credentials", "invalid username or password")
+        raise GameError(401, "invalid_credentials", "Usuário ou senha inválidos.")
 
     _attempts.pop(host, None)
     token = auth.make_token(body.username, cfg["secret"], cfg["ttl_hours"])
@@ -127,13 +127,13 @@ def change_password(body: PasswordChange,
     cfg = auth.auth_config()
     if cfg is None:
         raise GameError(503, "auth_not_configured",
-                        "authentication is not configured on this server")
+                        "A autenticação não está configurada neste servidor.")
     with db.session() as conn:
         users.ensure_seed(conn, cfg)
         account = users.get_user(conn, info.user)
         if account is None or not users.password_matches(body.current_password,
                                                          account["password_hash"]):
-            raise GameError(401, "invalid_credentials", "invalid username or password")
+            raise GameError(401, "invalid_credentials", "Usuário ou senha inválidos.")
         try:
             users.set_password(conn, info.user, body.new_password)
         except ValueError as exc:

@@ -126,7 +126,7 @@ def _execute_card_image(job: dict, transport: Any) -> dict:
     kind = payload.get("kind") or "portrait"
     scenario_id = job.get("scenario_id") or ""
     if not prompt or not scenario_id:
-        raise GameError(500, "generation_failed", "card image job has no prompt")
+        raise GameError(500, "generation_failed", "A tarefa de imagem da ficha ficou sem prompt.")
     with db.session() as conn:
         # Com os LoRAs de estilo do mundo, como a arte dentro do jogo.
         img_cfg = scenario_image_settings(conn, db.get_scenario(conn, scenario_id))

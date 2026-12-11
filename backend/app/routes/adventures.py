@@ -52,16 +52,16 @@ def _may_manage(adv: dict, username: str) -> bool:
 def _visible_adventure(conn, adventure_id: str, username: str) -> dict:
     adv = db.get_adventure(conn, adventure_id)
     if not adv or not db.can_access_adventure(conn, adv, username):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     return adv
 
 
 def _managed_adventure(conn, adventure_id: str, username: str) -> dict:
     adv = _visible_adventure(conn, adventure_id, username)
     if adv.get("source") == "character_studio":
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     if not _may_manage(adv, username):
-        raise GameError(403, "forbidden", "only the owner can change this adventure")
+        raise GameError(403, "forbidden", "Só o dono pode alterar esta aventura.")
     return adv
 
 
@@ -70,9 +70,9 @@ def _trashed_adventure(conn, adventure_id: str, username: str) -> dict:
     adv = trash_bin.get(conn, adventure_id)
     if (not adv or adv.get("source") == "character_studio"
             or not db.can_access_adventure(conn, adv, username)):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     if not _may_manage(adv, username):
-        raise GameError(403, "forbidden", "only the owner can change this adventure")
+        raise GameError(403, "forbidden", "Só o dono pode alterar esta aventura.")
     return adv
 
 
@@ -193,12 +193,12 @@ def _bind_ruleset(conn, adventure_id: str, ruleset_id: str, username: str) -> No
     """Mesma cópia de regras que POST /adventures/{id}/rulesets/apply (mode=replace)."""
     ruleset = db.get_ruleset(conn, ruleset_id)
     if ruleset is None:
-        raise GameError.not_found(f"ruleset {ruleset_id} not found")
+        raise GameError.not_found("Ruleset não encontrado.")
     incoming = ruleset.get("rules") or ""
     updated = db.update_adventure(
         conn, adventure_id, character_rules=incoming[:_RULES_CAP])
     if updated is None:
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     from app.sim import packs, rules as sim_rules, state as sim_state
     pack_id = packs.pack_for_ruleset(ruleset_id)
     sim = sim_state.load(updated)
@@ -319,7 +319,7 @@ def create_adventure(body: AdventureCreate,
         if body.publication_id:
             if body.scenario_id:
                 raise GameError.bad_request(
-                    "invalid_source", "choose scenario_id or publication_id, not both")
+                    "invalid_source", "Escolha scenario_id ou publication_id, não os dois.")
             publication = publications.get_publication(
                 conn, body.publication_id, viewer=info.user,
                 version=body.publication_version)
@@ -327,7 +327,7 @@ def create_adventure(body: AdventureCreate,
         elif body.scenario_id:
             sc = db.get_scenario(conn, body.scenario_id)
             if not sc:
-                raise GameError.not_found(f"scenario {body.scenario_id} not found")
+                raise GameError.not_found("Cenário não encontrado.")
         if sc is not None:
             rules = body.character_rules
             if rules is None:
@@ -352,7 +352,7 @@ def create_adventure(body: AdventureCreate,
                 try:
                     start_text = db.resolve_start_text(sc, body.start_id)
                 except ValueError as exc:
-                    raise GameError.bad_request("unknown_start", "story start not found") from exc
+                    raise GameError.bad_request("unknown_start", "Começo da história não encontrado.") from exc
             db.insert_action(conn, adv["id"], 0, "start", start_text)
             if publication:
                 _copy_publication_assets(conn, adv["id"], sc)
@@ -446,7 +446,7 @@ def create_adventure_from_draft(
         try:
             start_text = db.resolve_start_text(scenario, body.start_id)
         except ValueError as exc:
-            raise GameError.bad_request("unknown_start", "story start not found") from exc
+            raise GameError.bad_request("unknown_start", "Começo da história não encontrado.") from exc
         db.insert_action(conn, adv["id"], 0, "start", start_text)
         _copy_scenario_cards(conn, adv["id"], scenario["story_cards"])
         if body.character is not None:
@@ -525,7 +525,7 @@ def get_adventure(adventure_id: str,
         _visible_adventure(conn, adventure_id, info.user)
         state = db.adventure_state(conn, adventure_id, viewer=info.user)
     if not state:
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     return state
 
 
@@ -541,7 +541,7 @@ def patch_adventure(adventure_id: str, body: AdventureUpdate,
         adv = _managed_adventure(conn, adventure_id, info.user)
         updated = db.update_adventure(conn, adventure_id, **fields)
         if not updated:
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         if turn_mode is not None:
             db.set_turn_mode(conn, adventure_id, bool(turn_mode), adv.get("owner") or "")
         if dm_mode is not None:
@@ -570,7 +570,7 @@ def delete_adventure(adventure_id: str, purge: bool = False,
                     "not_in_trash", "Mande a aventura para a lixeira antes de apagar de vez.")
             stamp = trash_bin.soft_delete(conn, adventure_id)
             if not stamp:
-                raise GameError.not_found(f"adventure {adventure_id} not found")
+                raise GameError.not_found("Aventura não encontrada.")
             result = {"deleted": True, "id": adventure_id, "purged": False,
                       "deleted_at": stamp, "purge_at": trash_bin.purge_at(stamp)}
     game_engine.forget_adventure(adventure_id)
@@ -585,7 +585,7 @@ def restore_adventure(adventure_id: str,
         _trashed_adventure(conn, adventure_id, info.user)
         restored = trash_bin.restore(conn, adventure_id)
         if not restored:
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
     return {"restored": True, "id": adventure_id, "title": restored["title"]}
 
 
@@ -595,7 +595,7 @@ def get_intents(adventure_id: str, status: str = "pending",
     """Dono vê a fila inteira. Jogador só as próprias."""
     if status not in ("pending", "approved", "rejected", "all"):
         raise GameError.bad_request(
-            "invalid_status", "status must be pending, approved, rejected or all")
+            "invalid_status", "status deve ser pending, approved, rejected ou all.")
     with db.session() as conn:
         adv = _visible_adventure(conn, adventure_id, info.user)
         username = None if _may_manage(adv, info.user) else info.user
@@ -616,9 +616,9 @@ async def approve_intent(adventure_id: str, intent_id: str,
         adv = _managed_adventure(conn, adventure_id, info.user)
         intent = db.get_intent(conn, intent_id)
         if not intent or intent["adventure_id"] != adventure_id:
-            raise GameError.not_found("intent not found")
+            raise GameError.not_found("Pedido não encontrado.")
         if intent["status"] != "pending":
-            raise GameError.conflict("intent_not_pending", "intent is not pending")
+            raise GameError.conflict("intent_not_pending", "O pedido não está mais pendente.")
         if adv.get("turn_mode") and (adv.get("turn_user") or "") != intent["username"]:
             raise GameError(
                 409, "not_your_turn", f"vez de {adv.get('turn_user') or ''}")
@@ -632,7 +632,7 @@ async def approve_intent(adventure_id: str, intent_id: str,
             current = db.get_intent(conn, intent_id)
             if (not current or current["status"] != "pending"
                     or current["adventure_id"] != adventure_id):
-                raise GameError.conflict("intent_not_pending", "intent is not pending")
+                raise GameError.conflict("intent_not_pending", "O pedido não está mais pendente.")
             last = db.max_seq(conn, adventure_id)
             before = -1 if last is None else int(last)
         iterator = game_engine.handle_action(
@@ -662,13 +662,13 @@ def reject_intent(adventure_id: str, intent_id: str,
         _managed_adventure(conn, adventure_id, info.user)
         intent = db.get_intent(conn, intent_id)
         if not intent or intent["adventure_id"] != adventure_id:
-            raise GameError.not_found("intent not found")
+            raise GameError.not_found("Pedido não encontrado.")
         if intent["status"] != "pending":
-            raise GameError.conflict("intent_not_pending", "intent is not pending")
+            raise GameError.conflict("intent_not_pending", "O pedido não está mais pendente.")
         resolved = db.resolve_intent(
             conn, intent_id, status="rejected", resolved_by=info.user)
         if not resolved:
-            raise GameError.conflict("intent_not_pending", "intent is not pending")
+            raise GameError.conflict("intent_not_pending", "O pedido não está mais pendente.")
         events.record(conn, adventure_id, "intent_rejected", resolved, actor=info.user)
     return {"intent": resolved}
 
@@ -689,9 +689,9 @@ def post_sharing(adventure_id: str, body: AdventureShareCreate,
         username = body.username.strip()
         if username == (adv.get("owner") or ""):
             raise GameError.bad_request("cannot_share_owner",
-                                        "cannot share the adventure with its owner")
+                                        "Não dá para compartilhar a aventura com o próprio dono.")
         if get_user(conn, username) is None:
-            raise GameError(404, "user_not_found", f"user {username} not found")
+            raise GameError(404, "user_not_found", "Usuário não encontrado.")
         if username not in db.list_shares(conn, adventure_id):
             from app import coop
             coop.require_seat(conn, adv)
@@ -699,7 +699,7 @@ def post_sharing(adventure_id: str, body: AdventureShareCreate,
             db.share_adventure(conn, adventure_id, username)
         except sqlite3.IntegrityError:
             raise GameError.conflict("already_shared",
-                                     f"{username} already has access") from None
+                                     f"{username} já tem acesso.") from None
         events.record(conn, adventure_id, "sharing_changed", {"username": username, "shared": True}, actor=info.user)
         return _sharing_view(conn, adventure_id)
 
@@ -778,7 +778,7 @@ def put_character(adventure_id: str, body: PlayerCharacterUpsert,
     """Cria ou atualiza o personagem de quem está logado. Preserva id e retrato."""
     title = body.title.strip()
     if not title or len(title) > 80:
-        raise GameError.bad_request("invalid_title", "title must be 1–80 characters")
+        raise GameError.bad_request("invalid_title", "O título deve ter de 1 a 80 caracteres.")
     sheet = json.dumps(
         _complete_player_sheet(body.sheet.model_dump(by_alias=True)),
         ensure_ascii=False,
@@ -841,7 +841,7 @@ def _portrait_card(conn, adventure_id: str, card_id: str, username: str) -> dict
     adv = _visible_adventure(conn, adventure_id, username)
     card = db.get_card(conn, adventure_id, card_id)
     if not card:
-        raise GameError.not_found(f"card {card_id} not found")
+        raise GameError.not_found("Ficha não encontrada.")
     mine = (card.get("player_username") or "") == username
     if not mine and not db.is_adventure_owner(adv, username):
         raise GameError(403, "forbidden", "Só o dono da aventura troca o retrato de outro personagem.")
@@ -861,7 +861,7 @@ def get_portrait_history(adventure_id: str, card_id: str,
         _visible_adventure(conn, adventure_id, info.user)
         card = db.get_card(conn, adventure_id, card_id)
         if not card:
-            raise GameError.not_found(f"card {card_id} not found")
+            raise GameError.not_found("Ficha não encontrada.")
         return _portrait_view(conn, card)
 
 

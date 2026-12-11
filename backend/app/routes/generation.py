@@ -34,7 +34,7 @@ def _begin(adventure_id: str) -> threading.Event:
     with _active_guard:
         if adventure_id in _active:
             raise GameError.conflict(
-                "generation_in_progress", "a generation is already running for this adventure")
+                "generation_in_progress", "Já há uma geração em andamento nesta aventura.")
         cancel = threading.Event()
         _active[adventure_id] = cancel
         return cancel
@@ -79,7 +79,7 @@ def _require_turn(adventure_id: str, info: auth.AuthInfo, *,
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         if not adv or not db.can_access_adventure(conn, adv, info.user):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         if (dm_narration and adv.get("dm_mode")
                 and not db.is_adventure_owner(adv, info.user)):
             raise GameError(403, "forbidden",
@@ -136,7 +136,7 @@ async def post_action(adventure_id: str, body: ActionRequest,
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         if not adv or not db.can_access_adventure(conn, adv, info.user):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         if coop.enabled(conn, adventure_id):
             raise GameError.conflict(
                 "coop_round", "a mesa está em rodada simultânea: envie sua intenção da rodada")
@@ -177,7 +177,7 @@ def post_cancel(adventure_id: str,
     with _active_guard:
         cancel = _active.get(adventure_id)
     if cancel is None or not game_engine.is_generation_active(adventure_id):
-        raise GameError.conflict("no_generation_in_progress", "no generation is running")
+        raise GameError.conflict("no_generation_in_progress", "Não há geração em andamento.")
     cancel.set()
     deadline = time.monotonic() + 5.0
     while game_engine.is_generation_active(adventure_id) and time.monotonic() < deadline:

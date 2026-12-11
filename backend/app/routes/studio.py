@@ -46,18 +46,18 @@ def _managed_adventure(conn, adventure_id: str, username: str) -> dict:
     adventure = db.get_adventure(conn, adventure_id)
     if not adventure or adventure.get("source") == "character_studio" \
             or not db.can_access_adventure(conn, adventure, username):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     if not (is_admin(username) or (adventure.get("owner") or "") in ("", username)):
-        raise GameError(403, "forbidden", "only the owner can change this adventure")
+        raise GameError(403, "forbidden", "Só o dono pode alterar esta aventura.")
     return adventure
 
 
 def _managed_scenario(conn, scenario_id: str, username: str) -> dict:
     scenario = db.get_scenario(conn, scenario_id)
     if not scenario:
-        raise GameError.not_found(f"scenario {scenario_id} not found")
+        raise GameError.not_found("Cenário não encontrado.")
     if not access.can_manage(username, scenario.get("owner")):
-        raise GameError(403, "forbidden", "only the owner or admin can change this scenario")
+        raise GameError(403, "forbidden", "Só o dono ou um administrador pode alterar este cenário.")
     return scenario
 
 
@@ -119,9 +119,9 @@ def _playtest_of(conn, scenario_id: str, adventure_id: str, username: str) -> di
     _managed_scenario(conn, scenario_id, username)
     adventure = db.get_adventure(conn, adventure_id)
     if not playtest.is_playtest(adventure) or (adventure.get("scenario_id") or "") != scenario_id:
-        raise GameError.not_found(f"playtest {adventure_id} not found")
+        raise GameError.not_found("Playtest não encontrado.")
     if not (is_admin(username) or (adventure.get("owner") or "") in ("", username)):
-        raise GameError.not_found(f"playtest {adventure_id} not found")
+        raise GameError.not_found("Playtest não encontrado.")
     return adventure
 
 
