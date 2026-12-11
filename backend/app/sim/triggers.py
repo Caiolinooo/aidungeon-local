@@ -11,7 +11,7 @@ log = logging.getLogger("app.sim.triggers")
 
 # Chaves que um gatilho pode mudar; voltam ao que eram se um efeito falha.
 _TOUCHED = ("quests", "flags", "story_queue", "events", "arcs", "factions", "actors", "party", "ended",
-            "realms_known")
+            "realms_known", "music")
 
 _OPS = {
     "eq": lambda left, right: left == right,
@@ -396,6 +396,9 @@ def apply_effect(sim: dict, effect: dict, actor_key: str = "") -> str:
     if kind == "realm_reveal":
         from app.sim import realms
         return realms.reveal(sim, effect.get("name") or "")
+    if kind == "music":
+        from app import soundtrack
+        return soundtrack.apply_effect(sim, effect)
     if kind == "end_game":
         from app.sim import ending
         return ending.finish(sim, effect.get("result") or "end", effect.get("text") or "")

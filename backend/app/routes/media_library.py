@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.routes import gallery, world_media
+from app.routes import gallery, soundtrack, world_media, world_voices
 
 router = APIRouter()
 public_router = APIRouter()
 
 router.include_router(gallery.router)
 router.include_router(world_media.router)
+router.include_router(soundtrack.router)
+router.include_router(world_voices.router)
 public_router.include_router(world_media.public_router)

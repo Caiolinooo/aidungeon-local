@@ -175,4 +175,4 @@ def process_pending(transport: Any = None, *, limit: int | None = None) -> int:
 
 
 # Os executores se registram ao importar os módulos donos de cada tipo.
-from app import world_media  # noqa: E402,F401
+from app import music_gen, world_media  # noqa: E402,F401

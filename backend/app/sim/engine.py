@@ -214,6 +214,9 @@ def run_turn(adventure_id: str, adventure: dict, player_action: dict,
         except Exception:
             log.warning("efeitos do turno falharam", exc_info=True)
             payload["effects"] = []
+        # Gatilho `music` deste turno: a trilha troca sem esperar outra leitura.
+        if loaded.get("music") != before.get("music"):
+            payload["music"] = loaded.get("music") or {"clear": True}
         db.set_sim_state(conn, adventure_id, loaded)
         if mechanics:
             db.set_action_rules(conn, int(player_action["id"]), {

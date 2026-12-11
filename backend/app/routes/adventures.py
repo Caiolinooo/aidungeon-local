@@ -320,6 +320,9 @@ def create_adventure(body: AdventureCreate,
         adventure_id = adv["id"]
         if body.initial_mode or body.premade_name or body.character_name:
             _configure_start(conn, adventure_id, info.user, body)
+        # Vozes do mundo: `voice_id` de fichas e personagens prontos vira `card.voice`.
+        from app import world_voices
+        world_voices.apply_to_adventure(conn, adventure_id, sc)
     if body.scenario_id or body.publication_id:
         _enqueue_creation_jobs(adventure_id)
         try:
