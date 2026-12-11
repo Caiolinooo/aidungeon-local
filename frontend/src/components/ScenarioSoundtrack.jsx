@@ -4,7 +4,7 @@ import SoundtrackLibrary from './soundtrack/SoundtrackLibrary.jsx'
 
 export default function ScenarioSoundtrack({ scenarioId }) {
   return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-4" data-testid="scenario-soundtrack">
+    <section className="mt-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4" data-testid="scenario-soundtrack">
       <h2 className="text-sm font-semibold">Trilha do mundo</h2>
       <p className="mb-3 mt-1 text-xs text-zinc-500">
         Envie faixas e escolha quando cada uma toca: exploração, combate, cidade, tensão, criação de personagem

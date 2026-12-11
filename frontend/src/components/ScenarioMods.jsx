@@ -47,7 +47,7 @@ export default function ScenarioMods({ scenarioId, onChange }) {
   }
 
   return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-4" data-testid="scenario-mods">
+    <section className="mt-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4" data-testid="scenario-mods">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-semibold">Mods deste mundo{mods ? ` (${mods.length})` : ''}</h2>
         <Link to="/catalog/mods" className="text-sm text-emerald-400 hover:underline">Adicionar mods →</Link>

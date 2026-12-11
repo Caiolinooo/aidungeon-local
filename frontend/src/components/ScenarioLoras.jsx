@@ -60,7 +60,7 @@ export default function ScenarioLoras({ scenarioId, onChange }) {
 
   const missing = (file) => installed.known && !installed.loras.includes(file)
   return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-4" data-testid="scenario-loras">
+    <section className="mt-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4" data-testid="scenario-loras">
       <h2 className="text-sm font-semibold">Estilo das imagens (LoRA){rows ? ` (${rows.length})` : ''}</h2>
       <p className="mt-1 text-xs text-zinc-500">
         Todas as imagens das aventuras deste mundo usam estes LoRAs, além dos do modelo de imagem.

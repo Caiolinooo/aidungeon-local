@@ -256,7 +256,7 @@ export default function ScenarioEditor() {
         story_cards: Array.isArray(draft.story_cards) ? draft.story_cards : [],
         third_person: !!draft.third_person || form.third_person,
       })
-      toast('Scenario regenerated.', 'ok')
+      toast('Cenário regerado.', 'ok')
     } catch (e) {
       toast(e.message)
     } finally {
@@ -396,12 +396,12 @@ export default function ScenarioEditor() {
     try {
       if (isEdit) {
         await api.updateScenario(id, payload())
-        toast('Scenario saved.', 'ok')
+        toast('Cenário salvo.', 'ok')
         opRef.current = false
         setPending(null)
       } else {
         await api.createScenario(payload())
-        toast('Scenario created.', 'ok')
+        toast('Cenário criado.', 'ok')
         navigate('/')
       }
     } catch (e) {
@@ -422,7 +422,7 @@ export default function ScenarioEditor() {
     setPending('copy')
     try {
       const created = await api.createScenario({ ...payload(), title: `${form.title.trim()} (copy)` })
-      toast('Scenario duplicated.', 'ok')
+      toast('Cenário duplicado.', 'ok')
       navigate(`/scenarios/${created.id}/edit`)
     } catch (e) {
       toast(e.message)
@@ -472,7 +472,7 @@ export default function ScenarioEditor() {
       title="Regerar este campo sem perder a coerência com o resto do cenário"
       className={miniBtnCls}
     >
-      {regen === field ? '… gerando' : '↻ Regenerate'}
+      {regen === field ? '… gerando' : '↻ Regerar'}
     </button>
   )
 
@@ -527,10 +527,10 @@ export default function ScenarioEditor() {
       {bar}
       <header className="mb-6">
         <Link to="/" className="text-xs text-zinc-500 hover:text-zinc-300">
-          ← Home
+          ← Início
         </Link>
-        <div className="mt-1 flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-bold text-zinc-100">
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h1 className="min-w-0 flex-1 basis-full break-words text-2xl font-bold text-zinc-100 sm:basis-0">
             {isEdit ? (form.title || 'Editar cenário') : 'Novo cenário'}
           </h1>
           <button type="button" onClick={generateWorld} disabled={busy || !form.title.trim()}
@@ -541,7 +541,7 @@ export default function ScenarioEditor() {
             disabled={busy}
             className="shrink-0 rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
           >
-            {pending === 'all' ? '… gerando' : '🎲 Regenerate everything'}
+            {pending === 'all' ? '… gerando' : '🎲 Regerar tudo'}
           </button>
         </div>
       </header>
@@ -557,7 +557,7 @@ export default function ScenarioEditor() {
         </label>
 
         <label className="block">
-          {fieldHeader('description', 'Description')}
+          {fieldHeader('description', 'Descrição')}
           <textarea
             value={form.description}
             onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
@@ -567,7 +567,7 @@ export default function ScenarioEditor() {
         </label>
 
         <label className="block">
-          {fieldHeader('ai_instructions', 'AI Instructions', 'Instruções de estilo para o narrador (topo do contexto).')}
+          {fieldHeader('ai_instructions', 'Instruções da IA', 'Instruções de estilo para o narrador (topo do contexto).')}
           <textarea
             value={form.ai_instructions}
             onChange={(e) => setForm((f) => ({ ...f, ai_instructions: e.target.value }))}
@@ -587,7 +587,7 @@ export default function ScenarioEditor() {
         </label>
 
         <label className="block">
-          {fieldHeader('authors_note', "Author's Note", 'Nota de tom injetada perto do fim do contexto.')}
+          {fieldHeader('authors_note', 'Nota do autor', 'Nota de tom injetada perto do fim do contexto.')}
           <textarea
             value={form.authors_note}
             onChange={(e) => setForm((f) => ({ ...f, authors_note: e.target.value }))}
@@ -696,7 +696,7 @@ export default function ScenarioEditor() {
             onChange={(e) => setForm((f) => ({ ...f, third_person: e.target.checked }))}
             className="accent-emerald-600"
           />
-          Third person narration (default is 2nd person, like AI Dungeon)
+          Narrar em terceira pessoa (o padrão é segunda pessoa: “você”)
         </label>
       </fieldset>
 
@@ -718,7 +718,7 @@ export default function ScenarioEditor() {
             disabled={busy}
             className="rounded-lg border border-red-900 px-4 py-2 text-sm text-red-400 hover:bg-red-950 disabled:opacity-50"
           >
-            {pending === 'delete' ? 'Apagando…' : 'Delete'}
+            {pending === 'delete' ? 'Apagando…' : 'Apagar'}
           </button>
           <button
             type="button"
@@ -726,7 +726,7 @@ export default function ScenarioEditor() {
             disabled={busy}
             className="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
           >
-            {pending === 'copy' ? 'Duplicating…' : 'Duplicate'}
+            {pending === 'copy' ? 'Duplicando…' : 'Duplicar'}
           </button>
           <button
             type="button"

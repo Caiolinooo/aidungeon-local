@@ -124,10 +124,11 @@ _CONTENT_KEYS = ("factions", "arcs", "events", "quests", "triggers", "flags")
 # Só na criação da aventura (routes/adventures._install_world): não viram tabela.
 _SETUP_KEYS = ("rules", "map", "mods")
 # Formato e autoria (world_ids.py, voyage_creator.py). As de _RUNTIME_KEYS
-# também são copiadas para a aventura.
-_RUNTIME_KEYS = ("quest_guidance", "replacements", "voices", "ai_tasks")
+# também são copiadas para a aventura ("voices" e "ai_tasks" já estão em _TABLE_KEYS).
+_RUNTIME_KEYS = ("quest_guidance", "replacements")
 _AUTHORING_KEYS = ("format_version", "_unknown", "start_setups", "random_names", "archetypes", "author_seeds", "tips")
 KNOWN_KEYS = _TABLE_KEYS + _CONTENT_KEYS + _SETUP_KEYS + _RUNTIME_KEYS + _AUTHORING_KEYS
+assert len(set(KNOWN_KEYS)) == len(KNOWN_KEYS), "chave de mundo repetida"
 # Um mundo grande importado (200 itens, 120 gatilhos, 60 missões) passa de 120 mil.
 MAX_CHARS = 1_000_000
 START_VIEWS = ("cena", "historia")

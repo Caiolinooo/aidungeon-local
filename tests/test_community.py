@@ -171,7 +171,7 @@ def test_publish_overrides_enter_the_snapshot(client):
 
 # ------------------------------------------------------------ 2. descoberta
 def test_bookmarks_counts_sorts_and_filters(client, people):
-    world = {"rules": "d20", "mods": [{"mod_id": "m1", "version": 1, "title": "Clima"}]}
+    world = {"rules": "d20", "mods": [{"mod_id": "m1", "version_id": "v1", "version": 1, "title": "Clima"}]}
     sea = _publish(client, _scenario("Mar Alto", tags=["mar", "vela"])["id"])
     town = _publish(client, _scenario("Vila Baixa", tags=["vila"],
                                       description="feira e sinos")["id"], content_rating="16")

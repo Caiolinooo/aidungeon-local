@@ -98,7 +98,7 @@ export default function PlaytestPanel({ scenarioId }) {
   const auto = (id) => act(() => runPlaytest(scenarioId, id, { turns: Number(turns) || 4, script: scriptLines(script) }))
 
   return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-4" data-testid="playtest-panel">
+    <section className="mt-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4" data-testid="playtest-panel">
       <h2 className="text-sm font-semibold">Testar sem mexer na campanha</h2>
       <p className="mt-1 text-xs text-zinc-500">
         A partida de teste é uma cópia: nada do que acontece nela chega aos seus saves. Salve o rascunho antes de testar.
