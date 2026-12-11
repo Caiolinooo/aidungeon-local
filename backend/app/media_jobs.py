@@ -98,7 +98,7 @@ def list_jobs(conn, *, scenario_id: str | None = None, adventure_id: str | None 
 def cancel(conn, job_id: str) -> dict | None:
     """Cancela pendente ou em curso; o worker descarta o que estava fazendo."""
     conn.execute(
-        "UPDATE media_jobs SET status='canceled', error='canceled by request', finished_at=?"
+        "UPDATE media_jobs SET status='canceled', error='Cancelada a pedido.', finished_at=?"
         " WHERE id=? AND status IN ('pending','running')", (db.utcnow(), job_id))
     return get(conn, job_id)
 
@@ -156,7 +156,7 @@ def process_pending(transport: Any = None, *, limit: int | None = None) -> int:
         run = _EXECUTORS.get(job["type"])
         try:
             if run is None:
-                raise GameError(500, "generation_failed", f"unknown media job type {job['type']}")
+                raise GameError(500, "generation_failed", f"Tipo de tarefa de mídia desconhecido: {job['type']}")
             result = run(job, transport)
         except Canceled:
             log.info("media job %s (%s): cancelado, resultado descartado", job["id"], job["type"])
@@ -168,7 +168,7 @@ def process_pending(transport: Any = None, *, limit: int | None = None) -> int:
         except Exception:
             log.exception("media job %s (%s) erro inesperado", job["id"], job["type"])
             _finish(job["id"], "error", result={"code": "generation_failed"},
-                    error="unexpected internal error")
+                    error="Erro interno inesperado.")
         else:
             _finish(job["id"], "done", result=result)
     return done

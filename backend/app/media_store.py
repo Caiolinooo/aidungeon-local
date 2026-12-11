@@ -53,7 +53,7 @@ def _png_bytes(image: dict) -> tuple[bytes, int | None, int | None]:
     try:
         raw = likeness.read_stored_image_bytes(image)
     except (OSError, FileNotFoundError):
-        raise GameError.not_found(f"image file for {image.get('id')} not found") from None
+        raise GameError.not_found("Arquivo da imagem não encontrado.") from None
     if raw.startswith(b"\x89PNG\r\n\x1a\n"):
         return raw, image.get("width"), image.get("height")
     return png_from_upload(raw)
@@ -139,9 +139,9 @@ def media_image_path(image: dict):
     try:
         path = likeness.stored_image_path(image["file_path"])
     except (OSError, FileNotFoundError):
-        raise GameError.not_found(f"image file for {image['id']} not found") from None
+        raise GameError.not_found("Arquivo da imagem não encontrado.") from None
     if not path.is_file():
-        raise GameError.not_found(f"image file for {image['id']} not found")
+        raise GameError.not_found("Arquivo da imagem não encontrado.")
     return path
 
 

@@ -44,14 +44,14 @@ class StoryStart(BaseModel):
         if value is None:
             return value
         if not isinstance(value, str):
-            raise ValueError("must be a string")
+            raise ValueError("deve ser texto")
         return value.strip()
 
     @field_validator("title", "text")
     @classmethod
     def _nonempty(cls, value: str) -> str:
         if not value.strip():
-            raise ValueError("must not be blank")
+            raise ValueError("não pode ficar em branco")
         return value.strip()
 
     @field_validator("id")
@@ -67,10 +67,10 @@ def _unique_story_starts(starts: list[StoryStart] | None) -> list[StoryStart] | 
     if not starts:
         return starts
     if len(starts) > 30:
-        raise ValueError("too many story starts")
+        raise ValueError("Começos da história demais.")
     ids = [item.id for item in starts if item.id]
     if len(ids) != len(set(ids)):
-        raise ValueError("duplicate story start id")
+        raise ValueError("Começo da história com id repetido.")
     return starts
 
 

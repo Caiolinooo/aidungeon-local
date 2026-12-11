@@ -47,7 +47,7 @@ def can_manage(username: str, owner: str | None) -> bool:
 
 def require_admin(info: auth.AuthInfo = Depends(auth.require_auth)) -> auth.AuthInfo:
     if not is_admin(info.user):
-        raise GameError(403, "forbidden", "only the admin can change global settings")
+        raise GameError(403, "forbidden", "Só o administrador pode alterar as configurações globais.")
     return info
 
 

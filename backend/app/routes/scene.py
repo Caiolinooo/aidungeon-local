@@ -22,6 +22,6 @@ def post_scene(adventure_id: str, body: SceneSyncRequest | None = None,
     retry = bool(body and body.retry)
     with db.session() as conn:
         if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         return scene.sync_scene(
             conn, adventure_id, retry=retry, viewer=info.user)

@@ -26,8 +26,8 @@ def _reject(exc: Exception) -> GameError:
     if isinstance(exc, scripting.SecurityViolation):
         return GameError(422, "script_rejected", str(exc))
     if isinstance(exc, SyntaxError):
-        detail = exc.msg or "invalid syntax"
-        return GameError(422, "script_rejected", f"syntax error: {detail}")
+        detail = exc.msg or "sintaxe inválida"
+        return GameError(422, "script_rejected", f"Erro de sintaxe: {detail}")
     return GameError(422, "script_rejected", str(exc))
 
 

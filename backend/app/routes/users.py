@@ -16,7 +16,7 @@ router = APIRouter()
 
 def _admin(info: auth.AuthInfo) -> None:
     if not users.is_admin(info.user):
-        raise GameError(403, "forbidden", "only the admin can manage users")
+        raise GameError(403, "forbidden", "Só o administrador pode gerenciar usuários.")
 
 
 @router.get("/users")
@@ -34,7 +34,7 @@ def post_user(body: UserCreate,
         with db.session() as conn:
             return users.create_user(conn, body.username, body.password)
     except ValueError as exc:
-        code = "user_exists" if "exists" in str(exc) or "reserved" in str(exc) else "invalid_user"
+        code = "user_exists" if "já existe" in str(exc) or "reservado" in str(exc) else "invalid_user"
         status = 409 if code == "user_exists" else 400
         raise GameError(status, code, str(exc)) from exc
 
@@ -47,9 +47,9 @@ def remove_user(username: str,
         with db.session() as conn:
             users.delete_user(conn, username)
     except PermissionError as exc:
-        raise GameError(403, "forbidden", "the admin account cannot be deleted") from exc
+        raise GameError(403, "forbidden", "A conta do administrador não pode ser apagada.") from exc
     except KeyError as exc:
-        raise GameError.not_found(f"user {username} not found") from exc
+        raise GameError.not_found("Usuário não encontrado.") from exc
     return {"deleted": True, "username": username}
 
 
@@ -61,7 +61,7 @@ def reset_password(username: str, body: UserPassword,
         with db.session() as conn:
             users.set_password(conn, username, body.password)
     except KeyError as exc:
-        raise GameError.not_found(f"user {username} not found") from exc
+        raise GameError.not_found("Usuário não encontrado.") from exc
     except ValueError as exc:
         raise GameError.bad_request("invalid_password", str(exc)) from exc
     return {"ok": True, "username": username}

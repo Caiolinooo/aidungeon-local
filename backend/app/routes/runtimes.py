@@ -36,7 +36,7 @@ def _provisioning():
 def _catalog(conn) -> dict:
     catalog = settings_store.runtime_catalog(conn)
     if not isinstance(catalog, dict):
-        raise GameError.bad_request("validation_error", "runtime catalog is unavailable")
+        raise GameError.bad_request("validation_error", "O catálogo de runtimes está indisponível.")
     return settings_store.strip_secrets(catalog)
 
 

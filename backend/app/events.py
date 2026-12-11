@@ -319,7 +319,7 @@ def record(conn: sqlite3.Connection, adventure_id: str, type: str,
     idempotency_key.
     """
     if not type or not isinstance(type, str):
-        raise ValueError("event type is required")
+        raise ValueError("O tipo do evento é obrigatório.")
     payload = dict(data or {})
     idempotency_key = metadata.get("idempotency_key")
     if idempotency_key is not None:
@@ -360,7 +360,7 @@ def record(conn: sqlite3.Connection, adventure_id: str, type: str,
 
     sim_time = metadata.get("sim_time") or {}
     if not isinstance(sim_time, dict):
-        raise ValueError("sim_time must be an object with day and minute")
+        raise ValueError("sim_time deve ser um objeto com day e minute.")
     created_at = metadata.get("created_at")
     if created_at is None:
         from app import db

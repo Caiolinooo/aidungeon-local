@@ -69,7 +69,7 @@ def _image(png: bytes) -> Image.Image:
         with Image.open(BytesIO(png)) as source:
             return ImageOps.exif_transpose(source).convert("RGB")
     except Exception as exc:
-        raise TurnaroundExtractionError("could not read the image") from exc
+        raise TurnaroundExtractionError("Não foi possível ler a imagem.") from exc
 
 
 def _save(image: Image.Image, path: str | Path) -> None:
@@ -260,7 +260,7 @@ def _cell(png: bytes, size: tuple[int, int] = CELL) -> Image.Image:
 def compose_reference_sheet(view_pngs: list[bytes], path: str | Path) -> tuple[int, int]:
     """Folha 2×2 fixa: frente, perfil / costas, close-up. Devolve a célula."""
     if len(view_pngs) != 4:
-        raise ValueError("the reference sheet needs exactly four views")
+        raise ValueError("A folha de referência precisa de exatamente quatro vistas.")
     width, height = CELL
     grid = Image.new("RGB", (width * 2, height * 2))
     for index, png in enumerate(view_pngs):
@@ -273,7 +273,7 @@ def compose_design_sheet(master_png: bytes, view_pngs: list[bytes],
                          path: str | Path) -> tuple[int, int]:
     """Ficha 1×4 fixa: mestre, perfil, costas, close-up. Devolve o tamanho."""
     if len(view_pngs) != 4:
-        raise ValueError("the design sheet needs the four views")
+        raise ValueError("A folha de design precisa das quatro vistas.")
     width, height = CELL
     panels = [master_png, view_pngs[1], view_pngs[2], view_pngs[3]]
     sheet = Image.new("RGB", (width * len(panels), height))
@@ -292,7 +292,7 @@ def build_master_frame(master_png: bytes, output_path: str | Path, *,
     frames. Agora é recorte central da proporção, sem moldura.
     """
     if not master_png:
-        raise TurnaroundExtractionError("frame requires the master PNG")
+        raise TurnaroundExtractionError("O quadro precisa do PNG mestre.")
     _save(_cell(master_png, size), output_path)
     return size
 
@@ -317,7 +317,7 @@ def _encode(frames, output_path: str | Path, size: tuple[int, int], fps: float) 
             process = subprocess.Popen(command, stdin=subprocess.PIPE,
                                        stdout=subprocess.DEVNULL, stderr=error_log)
         except OSError as exc:
-            raise TurnaroundExtractionError("ffmpeg is not available") from exc
+            raise TurnaroundExtractionError("O ffmpeg não está disponível.") from exc
         try:
             for frame in frames:
                 data = frame.tobytes() if isinstance(frame, Image.Image) else \
@@ -329,11 +329,11 @@ def _encode(frames, output_path: str | Path, size: tuple[int, int], fps: float) 
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             process.kill()
             process.wait()
-            raise TurnaroundExtractionError("ffmpeg failed to encode the clip") from exc
+            raise TurnaroundExtractionError("O ffmpeg não conseguiu codificar o clipe.") from exc
         if returncode != 0:
             error_log.seek(0)
             raise TurnaroundExtractionError(
-                f"ffmpeg failed: {error_log.read(200).decode(errors='replace')}")
+                f"O ffmpeg falhou: {error_log.read(200).decode(errors='replace')}")
     return count
 
 
@@ -347,7 +347,7 @@ def build_view_cycle(view_pngs: list[bytes], output_path: str | Path, *,
     Devolve a duração em ms.
     """
     if len(view_pngs) < 3:
-        raise TurnaroundExtractionError("the view cycle needs front, profile and back")
+        raise TurnaroundExtractionError("O giro precisa das vistas de frente, perfil e costas.")
     front, profile, back = (_cell(png, size) for png in view_pngs[:3])
     keys = [front, profile, back, ImageOps.mirror(profile)]
     hold = max(1, round(hold_s * fps))
@@ -659,7 +659,7 @@ def finalize_loop(source_path: str | Path, output_path: str | Path, end: int) ->
     """
     frames, fps = _read_frames(source_path)
     if not frames or end < 2:
-        raise TurnaroundExtractionError("clip has no frames to keep")
+        raise TurnaroundExtractionError("O clipe ficou sem quadros.")
     kept = frames[:end]
     height, width = kept[0].shape[:2]
     fps = fps or 24.0

@@ -100,15 +100,15 @@ def is_admin(username: str) -> bool:
 def validate_username(username: str) -> str:
     name = (username or "").strip()
     if not _NAME.fullmatch(name):
-        raise ValueError("username must be 2–32 letters, digits, _ or -")
+        raise ValueError("O nome de usuário deve ter de 2 a 32 letras, dígitos, _ ou -.")
     if name.casefold() == ADMIN_USERNAME.casefold() and name != ADMIN_USERNAME:
-        raise ValueError("that name is reserved")
+        raise ValueError("Este nome é reservado.")
     return name
 
 
 def validate_password(password: str) -> str:
     if len(password or "") < MIN_PASSWORD:
-        raise ValueError(f"password must be at least {MIN_PASSWORD} characters")
+        raise ValueError(f"A senha deve ter pelo menos {MIN_PASSWORD} caracteres.")
     return password
 
 
@@ -178,12 +178,12 @@ def create_user(conn, username: str, password: str) -> dict:
     name = validate_username(username)
     secret = validate_password(password)
     if name == ADMIN_USERNAME or get_user(conn, name):
-        raise ValueError("user already exists")
+        raise ValueError("Este usuário já existe.")
     taken = conn.execute(
         "SELECT username FROM users WHERE username=? COLLATE NOCASE", (name,)
     ).fetchone()
     if taken:
-        raise ValueError("user already exists")
+        raise ValueError("Este usuário já existe.")
     conn.execute(
         "INSERT INTO users(username, password_hash, role, created_at) VALUES(?,?,?,?)",
         (name, password_hash(secret), "user", db.utcnow()),

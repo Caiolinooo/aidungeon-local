@@ -555,7 +555,7 @@ def test_scene_poll_stops_after_cuda_oom_until_backoff_and_cap(client, stack):
     with db.session() as conn:
         assert jobs.enqueue_portrait(conn, adv["id"], ada) is None
         held = jobs.cuda_oom_hold(conn, "character_portrait", ada)
-    assert held and "retry waits" in held
+    assert held and "a nova tentativa espera" in held
     blocked = client.post(f"/api/adventures/{adv['id']}/cards/{ada}/portrait")
     assert blocked.status_code == 429
     assert blocked.json()["error"]["code"] == "cuda_oom_backoff"
@@ -584,7 +584,7 @@ def test_scene_poll_stops_after_cuda_oom_until_backoff_and_cap(client, stack):
     with db.session() as conn:
         capped = jobs.cuda_oom_hold(conn, "character_portrait", ada)
         assert jobs.enqueue_portrait(conn, adv["id"], ada) is None
-    assert capped and "capped" in capped
+    assert capped and "as tentativas automáticas pararam" in capped
     before = len(_portrait_jobs(adv["id"]))
     assert client.post(f"/api/adventures/{adv['id']}/scene", json={}).status_code == 200
     assert len(_portrait_jobs(adv["id"])) == before

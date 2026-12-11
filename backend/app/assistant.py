@@ -305,7 +305,7 @@ def _generation_failed(detail: str) -> GameError:
     log.warning("assistant: falha ao interpretar resposta do LLM: %s", detail)
     return GameError(
         503, "generation_failed",
-        "LLM returned an unparseable response; try again",
+        "A IA devolveu uma resposta ilegível. Tente novamente.",
         hint=detail,
     )
 

@@ -311,7 +311,7 @@ def test_retry_failure_preserves_old_answer(adventure):
     events = _collect(game_engine.handle_retry(
         adventure["id"], transport=make_llm_transport(fail="connect")))
     assert events[-1]["event"] == "error"
-    assert "unreachable" in events[-1]["data"]["message"]
+    assert "fora do ar" in events[-1]["data"]["message"]
     with db.session() as conn:
         after = db.list_actions(conn, adventure["id"])
     assert [a["id"] for a in after] == [a["id"] for a in before]
@@ -458,7 +458,7 @@ def test_reply_made_only_of_context_notes_saves_nothing(adventure):
     events = _collect(game_engine.handle_action(
         adventure["id"], "story", "Clara enters the suite.", transport=transport))
     assert events[-1] == {"event": "error", "data": {
-        "message": "the narrator returned no story text; nothing was saved, try again"}}
+        "message": "O narrador não devolveu texto; nada foi salvo. Tente novamente."}}
     with db.session() as conn:
         actions = db.list_actions(conn, adventure["id"])
     assert [a["type"] for a in actions] == ["start", "story"]

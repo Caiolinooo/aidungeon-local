@@ -170,7 +170,7 @@ def _adventure_or_404(adventure_id: str) -> dict:
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
     if not adv:
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     return adv
 
 
@@ -1239,7 +1239,7 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
             rules_block = ""
             closing = ""
             if cancel is not None and cancel.is_set():
-                raise llm_client.LlmCancelled("llm call cancelled")
+                raise llm_client.LlmCancelled("Chamada à IA cancelada.")
             with db.session() as conn:
                 adventure = db.get_adventure(conn, adventure_id)
                 actions = db.list_actions(conn, adventure_id)
@@ -1311,7 +1311,7 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
                 rules_block = closing or rules_block
 
             if cancel is not None and cancel.is_set():
-                raise llm_client.LlmCancelled("llm call cancelled")
+                raise llm_client.LlmCancelled("Chamada à IA cancelada.")
             if web_search and raw_query_text.strip():
                 research = web_search_mod.research_context(
                     raw_query_text,
@@ -1500,7 +1500,7 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
                     _discard_pending_canon(adventure_id, generation_id)
                 source = player_action or retry_of or {}
                 payload = {
-                    "message": "the narrator returned no story text; nothing was saved, try again",
+                    "message": "O narrador não devolveu texto; nada foi salvo. Tente novamente.",
                 }
                 events_bus.publish(
                     adventure_id, "generation_failed", payload,
@@ -1511,7 +1511,7 @@ def _stream_generation(adventure_id: str, *, player_action: dict | None,
                 return
 
             if cancel is not None and cancel.is_set():
-                raise llm_client.LlmCancelled("llm call cancelled")
+                raise llm_client.LlmCancelled("Chamada à IA cancelada.")
             with appending(adventure_id) as conn:
                 if retry_of is not None:
                     # O mundo da narração descartada (salto de "na manhã seguinte", comer
@@ -1695,14 +1695,14 @@ def handle_action(adventure_id: str, type_: str, text: str,
     """
     adventure = _adventure_or_404(adventure_id)
     if type_ not in db.PLAYER_TYPES:
-        raise GameError.conflict("invalid_action_type", f"type must be one of {db.PLAYER_TYPES}")
+        raise GameError.conflict("invalid_action_type", f"type deve ser um destes: {db.PLAYER_TYPES}")
     cmd = meta_commands.match(text, type_)
     if cmd is not None:
         return _meta_command_events(adventure_id, cmd, transport)
     _refuse_if_ended(adventure)
     if not acquire_generation_lock(adventure_id):
         raise GameError.conflict("generation_in_progress",
-                                 "a generation is already running for this adventure")
+                                 "Já há uma geração em andamento nesta aventura.")
     generation_id = db.new_id()
     try:
         _preempt_automatic_clips(adventure_id, transport)
@@ -1753,7 +1753,7 @@ def handle_continue(adventure_id: str, transport: Any = None, *,
     _refuse_if_ended(_adventure_or_404(adventure_id))
     if not acquire_generation_lock(adventure_id):
         raise GameError.conflict("generation_in_progress",
-                                 "a generation is already running for this adventure")
+                                 "Já há uma geração em andamento nesta aventura.")
     # O finally do gerador não roda se o preparo estourar antes do return.
     try:
         _preempt_automatic_clips(adventure_id, transport)
@@ -1778,11 +1778,11 @@ def handle_retry(adventure_id: str, transport: Any = None, *,
         actions = db.list_actions(conn, adventure_id)
     if not actions or actions[-1]["type"] != "continue":
         raise GameError.conflict("not_regenerable",
-                                 "last action is not an AI response (continue)")
+                                 "A última ação não é uma resposta da IA.")
     old = actions[-1]
     if not acquire_generation_lock(adventure_id):
         raise GameError.conflict("generation_in_progress",
-                                 "a generation is already running for this adventure")
+                                 "Já há uma geração em andamento nesta aventura.")
     # O finally do gerador não roda se o preparo estourar antes do return.
     try:
         _preempt_automatic_clips(adventure_id, transport)
@@ -1791,7 +1791,7 @@ def handle_retry(adventure_id: str, transport: Any = None, *,
         with appending(adventure_id) as conn:
             _restore_body_from_action(conn, adventure_id, old)
             from app import jobs as image_jobs
-            image_jobs.cancel_adventure_jobs(conn, adventure_id, "superseded by retry")
+            image_jobs.cancel_adventure_jobs(conn, adventure_id, "Cancelada: a resposta foi refeita.")
         key = (adventure_id, int(old["seq"]))
         if retry_count is None:
             _retry_counts[key] = _retry_counts.get(key, 0) + 1
@@ -1857,13 +1857,13 @@ def handle_undo(adventure_id: str) -> dict:
     stop_post_turn(adventure_id)
     with appending(adventure_id) as conn:
         if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         actions = db.list_actions(conn, adventure_id)
         if not actions:
-            raise GameError.conflict("nothing_to_undo", "adventure has no actions")
+            raise GameError.conflict("nothing_to_undo", "A aventura ainda não tem ações.")
         last = actions[-1]
         if last["type"] == "start":
-            raise GameError.conflict("nothing_to_undo", "cannot undo the opening action")
+            raise GameError.conflict("nothing_to_undo", "Não dá para desfazer a abertura da aventura.")
 
         removed: list[dict] = []
         if last["type"] == "continue":
@@ -1901,7 +1901,7 @@ def handle_undo(adventure_id: str) -> dict:
 
         # Work started against the removed canon must never publish into it.
         from app import jobs as image_jobs
-        image_jobs.cancel_adventure_jobs(conn, adventure_id, "superseded by undo")
+        image_jobs.cancel_adventure_jobs(conn, adventure_id, "Cancelada: a ação foi desfeita.")
 
         removed.sort(key=lambda a: a["seq"])
         db.touch_adventure(conn, adventure_id)
@@ -1928,7 +1928,7 @@ def handle_edit(action_id: int, text: str) -> dict:
     with db.session() as conn:
         action = db.get_action(conn, action_id)
         if not action:
-            raise GameError.not_found(f"action {action_id} not found")
+            raise GameError.not_found("Ação não encontrada.")
         db.update_action_text(conn, action_id, text)
         db.touch_adventure(conn, action["adventure_id"])
         edited = db.get_action(conn, action_id)

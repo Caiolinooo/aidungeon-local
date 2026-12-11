@@ -751,7 +751,7 @@ paths:
         Em falha do LLM, o stream termina com:
         ```
         event: error
-        data: {"message": "llm unreachable"}
+        data: {"message": "IA fora do ar: ConnectError"}
         ```
         O evento `done` traz a action `continue` persistida (em `action`) e a
         ação do jogador persistida (em `player_action`).
@@ -7020,7 +7020,7 @@ components:
               example: not_found
             message:
               type: string
-              example: adventure 3f2a... not found
+              example: Aventura não encontrada.
             hint:
               type: string
               description: |

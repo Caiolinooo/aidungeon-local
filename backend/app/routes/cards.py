@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 def _adventure_or_404(adventure_id: str) -> None:
     with db.session() as conn:
         if not db.get_adventure(conn, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
 
 
 def _sheet_str(sheet: dict | None) -> str:
@@ -112,7 +112,7 @@ def bulk_cards(adventure_id: str, body: CardBulkAction,
     _adventure_or_404(adventure_id)
     if body.action == "retype":
         if not body.new_type or not body.new_type.strip():
-            raise GameError.bad_request("invalid_payload", "new_type is required for retype action")
+            raise GameError.bad_request("invalid_payload", "new_type é obrigatório na ação retype.")
     with db.session() as conn:
         new_type = body.new_type.strip() if body.new_type else None
         if body.action == "delete":
@@ -146,7 +146,7 @@ def get_card(adventure_id: str, card_id: str,
             else:
                 db.attach_portrait(conn, card)
     if not card:
-        raise GameError.not_found(f"card {card_id} not found")
+        raise GameError.not_found("Ficha não encontrada.")
     return card
 
 
@@ -179,7 +179,7 @@ def update_card(adventure_id: str, card_id: str, body: StoryCardUpsert,
             events.record(conn, adventure_id, "card_updated", {"card_id": card_id}, entity_id=card_id)
             _queue_profile(conn, adventure_id, card)
     if not card:
-        raise GameError.not_found(f"card {card_id} not found")
+        raise GameError.not_found("Ficha não encontrada.")
     _publish_card(adventure_id, card_id, "updated")
     return card
 
@@ -187,10 +187,10 @@ def update_card(adventure_id: str, card_id: str, body: StoryCardUpsert,
 def _card_or_404(conn, adventure_id: str, card_id: str) -> tuple[dict, dict]:
     adv = db.get_adventure(conn, adventure_id)
     if not adv:
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     card = db.get_card(conn, adventure_id, card_id)
     if not card:
-        raise GameError.not_found(f"card {card_id} not found")
+        raise GameError.not_found("Ficha não encontrada.")
     return adv, card
 
 
@@ -207,7 +207,7 @@ def regenerate_card(adventure_id: str, card_id: str, body: CardRegenerateRequest
                 overwrite=body.overwrite, transport=transport,
             )
         except llm_client.LlmError as exc:
-            raise GameError(503, "llm_unreachable", "LLM service unavailable") from exc
+            raise GameError(503, "llm_unreachable", "A IA está indisponível agora.") from exc
     _publish_card(adventure_id, card_id, "regenerated")
     return result
 
@@ -225,7 +225,7 @@ def enrich_card(adventure_id: str, card_id: str, body: CardEnrichRequest | None 
                 web_search=bool(body and body.web_search),
             )
         except llm_client.LlmError as exc:
-            raise GameError(503, "llm_unreachable", "LLM service unavailable") from exc
+            raise GameError(503, "llm_unreachable", "A IA está indisponível agora.") from exc
         card = db.attach_portrait(conn, card)
     _publish_card(adventure_id, card_id, "updated")
     return card
@@ -240,7 +240,7 @@ def _chat_access(conn, adventure_id: str, card_id: str, viewer: str) -> tuple[di
     """Aventura e card para a conversa. Quem não vê o card toma o mesmo 404."""
     adv, card = _card_or_404(conn, adventure_id, card_id)
     if not _show_card(conn, adventure_id, adv, card, viewer):
-        raise GameError.not_found(f"card {card_id} not found")
+        raise GameError.not_found("Ficha não encontrada.")
     return adv, card
 
 
@@ -339,7 +339,7 @@ def list_card_memories(adventure_id: str, card_id: str,
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         if not adv or not db.get_card(conn, adventure_id, card_id):
-            raise GameError.not_found(f"card {card_id} not found")
+            raise GameError.not_found("Ficha não encontrada.")
         # Conversa particular de outro jogador não entra na ficha de ninguém.
         return {"memories": npc_chat.visible_memories(conn, adv, card_id, info.user, limit=20)}
 
@@ -350,7 +350,7 @@ def delete_portrait(adventure_id: str, card_id: str) -> Response:
     with db.session() as conn:
         card = db.get_card(conn, adventure_id, card_id)
         if not card:
-            raise GameError.not_found(f"card {card_id} not found")
+            raise GameError.not_found("Ficha não encontrada.")
         seen: list[str] = []
         for key in ("portrait_image_id", "portrait_anchor_id"):
             image_id = str(card.get(key) or "")
@@ -371,7 +371,7 @@ def delete_card(adventure_id: str, card_id: str,
         if ok:
             events.record(conn, adventure_id, "card_deleted", {"card_id": card_id}, entity_id=card_id)
     if not ok:
-        raise GameError.not_found(f"card {card_id} not found")
+        raise GameError.not_found("Ficha não encontrada.")
     _publish_card(adventure_id, card_id, "deleted")
     return Response(status_code=204)
 

@@ -758,7 +758,7 @@ def put_pack(adventure_id: str, body: PackBody,
              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     pack_id = body.pack.strip()
     if pack_id not in _PACKS:
-        raise GameError(422, "invalid_pack", "pack must be '', 'd20' or 'd100'")
+        raise GameError(422, "invalid_pack", "pack deve ser '', 'd20' ou 'd100'.")
     from app import game_engine
     with game_engine.appending(adventure_id) as conn:
         adventure = _managed_adventure(conn, adventure_id, info.user)

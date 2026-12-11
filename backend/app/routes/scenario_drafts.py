@@ -35,9 +35,9 @@ MAX_PACKAGE_CHARS = 40 * 1024 * 1024
 def managed(conn, scenario_id: str, user: str, *, include_deleted: bool = False) -> dict:
     scenario = db.get_scenario(conn, scenario_id, include_deleted=include_deleted)
     if not scenario:
-        raise GameError.not_found(f"scenario {scenario_id} not found")
+        raise GameError.not_found("Cenário não encontrado.")
     if not access.can_manage(user, scenario["owner"]):
-        raise GameError(403, "forbidden", "only the owner or admin can change this scenario")
+        raise GameError(403, "forbidden", "Só o dono ou um administrador pode alterar este cenário.")
     return scenario
 
 
@@ -98,7 +98,7 @@ def purge_scenario(scenario_id: str, info: auth.AuthInfo = Depends(auth.require_
 def _revision(conn, scenario_id: str, revision_id: str) -> dict:
     revision = scenario_store.get_revision(conn, scenario_id, revision_id)
     if not revision:
-        raise GameError.not_found("revision not found")
+        raise GameError.not_found("Revisão não encontrada.")
     return revision
 
 

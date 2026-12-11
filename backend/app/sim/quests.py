@@ -113,7 +113,7 @@ def find_quest(sim: dict, quest_id: str) -> dict:
     for quest in quests_of(sim):
         if isinstance(quest, dict) and quest.get("id") == quest_id:
             return quest
-    raise QuestError("quest_not_found", "quest not found")
+    raise QuestError("quest_not_found", "Missão não encontrada.")
 
 
 def _progress(quest: dict) -> dict:
@@ -138,13 +138,13 @@ def _sync_progress_from_stages(quest: dict) -> None:
 
 def transition_status(quest: dict, status: str) -> None:
     if status not in STATUSES:
-        raise QuestError("invalid_transition", "invalid quest status")
+        raise QuestError("invalid_transition", "Status de missão inválido.")
     current = quest.get("status")
     if current == status:
         return
     allowed = TRANSITIONS.get(current, set())
     if status not in allowed:
-        raise QuestError("invalid_transition", f"invalid quest transition: {current} -> {status}")
+        raise QuestError("invalid_transition", f"Mudança de status de missão inválida: {current} -> {status}")
     quest["status"] = status
     if status == "completed":
         for stage in quest.get("stages") or []:
@@ -160,7 +160,7 @@ def mark_stage(quest: dict, stage_id: str, done: bool) -> None:
             stage["done"] = bool(done)
             _sync_progress_from_stages(quest)
             return
-    raise QuestError("invalid_quest", "stage not found")
+    raise QuestError("invalid_quest", "Etapa não encontrada.")
 
 
 def set_progress(quest: dict, value: int) -> None:
@@ -823,7 +823,7 @@ def find_goal(sim: dict, user: str, quest_id: str) -> dict:
     """O objetivo pessoal de `user`. De outro jogador, ou missão comum: não encontrado."""
     quest = find_quest(sim, quest_id)
     if not quest.get("personal") or quest.get("owner_user") != user:
-        raise QuestError("quest_not_found", "quest not found")
+        raise QuestError("quest_not_found", "Missão não encontrada.")
     return quest
 
 
@@ -898,7 +898,7 @@ def delete(sim: dict, quest_id: str) -> None:
     rows = quests_of(sim)
     kept = [quest for quest in rows if not (isinstance(quest, dict) and quest.get("id") == quest_id)]
     if len(kept) == len(rows):
-        raise QuestError("quest_not_found", "quest not found")
+        raise QuestError("quest_not_found", "Missão não encontrada.")
     sim["quests"] = kept
     kept_triggers = []
     for trigger in triggers_of(sim):
@@ -940,7 +940,7 @@ def delete_trigger(sim: dict, trigger_id: str) -> None:
     rows = triggers_of(sim)
     kept = [row for row in rows if not (isinstance(row, dict) and row.get("id") == trigger_id)]
     if len(kept) == len(rows):
-        raise QuestError("trigger_not_found", "trigger not found")
+        raise QuestError("trigger_not_found", "Gatilho não encontrado.")
     sim["triggers"] = kept
 
 

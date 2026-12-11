@@ -374,7 +374,7 @@ def _new_voice_id(conn) -> str:
         candidate = "cv_" + db.new_id()[:8]
         if conn.execute("SELECT 1 FROM cloned_voices WHERE id=?", (candidate,)).fetchone() is None:
             return candidate
-    raise GameError(500, "error", "could not allocate voice id")
+    raise GameError(500, "error", "Não foi possível reservar um id de voz.")
 
 
 def _voice_name(conn, owner: str, name: str) -> str:

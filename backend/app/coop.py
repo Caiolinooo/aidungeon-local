@@ -174,9 +174,9 @@ def set_config(conn: sqlite3.Connection, adventure_id: str, *, by: str,
                gm_timeout: str | None = None, players: int = 0) -> dict:
     """`players`: quantos participantes a mesa já tem (o limite não desce abaixo disso)."""
     if absence_policy is not None and absence_policy not in POLICIES:
-        raise GameError.bad_request("invalid_policy", "absence_policy must be wait or present")
+        raise GameError.bad_request("invalid_policy", "absence_policy deve ser wait ou present.")
     if gm_timeout is not None and gm_timeout not in GM_TIMEOUTS:
-        raise GameError.bad_request("invalid_gm_timeout", "gm_timeout must be resolve or wait")
+        raise GameError.bad_request("invalid_gm_timeout", "gm_timeout deve ser resolve ou wait.")
     if max_seats is not None:
         if not SEATS_MIN <= int(max_seats) <= SEATS_MAX:
             raise GameError.bad_request(
@@ -455,7 +455,7 @@ def retire_character(adventure_id: str, username: str) -> dict:
     with game_engine.appending(adventure_id) as conn:
         adv = db.get_adventure(conn, adventure_id)
         if not adv:
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         actor = dead_actor(adv, username)
         if actor is None:
             raise GameError.conflict("character_alive", "seu personagem está vivo")
@@ -607,7 +607,7 @@ def submit_intent(conn: sqlite3.Connection, adv: dict, user: str, *, type_: str,
                   text: str, client_id: str) -> dict:
     """Idempotente pelo client_id; reenviar com outro id substitui a da rodada aberta."""
     if type_ not in db.PLAYER_TYPES:
-        raise GameError.bad_request("invalid_action_type", "type must be do, say or story")
+        raise GameError.bad_request("invalid_action_type", "type deve ser do, say ou story.")
     text = (text or "").strip()
     if not text:
         raise GameError.bad_request("empty_intent", "escreva o que seu personagem faz")
@@ -711,7 +711,7 @@ def begin(conn: sqlite3.Connection, adv: dict, user: str, round_id: str) -> tupl
     """Trava a rodada para esta requisição. Devolve (rodada, texto, ator)."""
     rnd = get_round(conn, round_id) if round_id else current_round(conn, adv["id"])
     if rnd is None or rnd["adventure_id"] != adv["id"]:
-        raise GameError.not_found("round not found")
+        raise GameError.not_found("Rodada não encontrada.")
     if rnd["status"] == "resolved":
         raise GameError.conflict("round_already_resolved", "esta rodada já foi narrada")
     if rnd["status"] == "resolving":

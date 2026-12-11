@@ -25,19 +25,19 @@ _RULES_CAP = 4000
 
 def _admin(info: auth.AuthInfo) -> None:
     if not users.is_admin(info.user):
-        raise GameError(403, "forbidden", "only the admin can manage rulesets")
+        raise GameError(403, "forbidden", "Só o administrador pode gerenciar rulesets.")
 
 
 def _checked(fields: dict, *, creating: bool) -> dict:
     if creating or "name" in fields:
         name = (fields.get("name") or "").strip()
         if not name:
-            raise GameError(422, "validation", "name is required")
+            raise GameError(422, "validation", "O nome é obrigatório.")
         fields["name"] = name
     if creating or "rules" in fields:
         rules = fields.get("rules")
         if not isinstance(rules, str) or not rules.strip():
-            raise GameError(422, "validation", "rules are required")
+            raise GameError(422, "validation", "As regras são obrigatórias.")
     if "description" in fields and fields["description"] is None:
         fields["description"] = ""
     return fields
@@ -64,7 +64,7 @@ def create_ruleset(body: RulesetUpsert,
                 description=fields.get("description") or "",
             )
     except sqlite3.IntegrityError as exc:
-        raise GameError(422, "validation", "a ruleset with this name already exists") from exc
+        raise GameError(422, "validation", "Já existe um ruleset com este nome.") from exc
 
 
 @router.get("/rulesets/{ruleset_id}")
@@ -74,7 +74,7 @@ def get_ruleset(ruleset_id: str,
     with db.session() as conn:
         row = db.get_ruleset(conn, ruleset_id)
     if row is None:
-        raise GameError.not_found(f"ruleset {ruleset_id} not found")
+        raise GameError.not_found("Ruleset não encontrado.")
     return row
 
 
@@ -87,9 +87,9 @@ def update_ruleset(ruleset_id: str, body: RulesetUpsert,
         with db.session() as conn:
             updated = db.update_ruleset(conn, ruleset_id, **fields)
     except sqlite3.IntegrityError as exc:
-        raise GameError(422, "validation", "a ruleset with this name already exists") from exc
+        raise GameError(422, "validation", "Já existe um ruleset com este nome.") from exc
     if updated is None:
-        raise GameError.not_found(f"ruleset {ruleset_id} not found")
+        raise GameError.not_found("Ruleset não encontrado.")
     return updated
 
 
@@ -99,7 +99,7 @@ def delete_ruleset(ruleset_id: str,
     _admin(info)
     with db.session() as conn:
         if not db.delete_ruleset(conn, ruleset_id):
-            raise GameError.not_found(f"ruleset {ruleset_id} not found")
+            raise GameError.not_found("Ruleset não encontrado.")
     return {"deleted": True, "id": ruleset_id}
 
 
@@ -111,7 +111,7 @@ def apply_ruleset(adventure_id: str, body: RulesetApply,
         adv = _managed_adventure(conn, adventure_id, info.user)
         ruleset = db.get_ruleset(conn, body.ruleset_id)
         if ruleset is None:
-            raise GameError.not_found(f"ruleset {body.ruleset_id} not found")
+            raise GameError.not_found("Ruleset não encontrado.")
         existing = adv.get("character_rules") or ""
         incoming = ruleset.get("rules") or ""
         if body.mode == "append":
@@ -137,5 +137,5 @@ def apply_ruleset(adventure_id: str, body: RulesetApply,
             db.set_sim_state(conn, adventure_id, sim)
             updated = db.get_adventure(conn, adventure_id)
     if updated is None:
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     return updated

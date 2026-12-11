@@ -129,7 +129,7 @@ def _table_owner(conn, adventure_id: str, user: str) -> dict:
     adv = db.get_adventure(conn, adventure_id)
     if not adv or adv.get("source") == "character_studio" \
             or not db.can_access_adventure(conn, adv, user):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     if not db.is_adventure_owner(adv, user):
         raise GameError(403, "forbidden", "só o dono da mesa pode fazer isso")
     return adv

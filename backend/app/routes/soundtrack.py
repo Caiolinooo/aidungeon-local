@@ -31,18 +31,18 @@ router = APIRouter()
 def _managed_scenario(conn, scenario_id: str, username: str) -> dict:
     scenario = db.get_scenario(conn, scenario_id)
     if not scenario:
-        raise GameError.not_found(f"scenario {scenario_id} not found")
+        raise GameError.not_found("Cenário não encontrado.")
     if not access.can_manage(username, scenario["owner"]):
-        raise GameError(403, "forbidden", "only the owner or admin can change this scenario")
+        raise GameError(403, "forbidden", "Só o dono ou um administrador pode alterar este cenário.")
     return scenario
 
 
 def _adventure(conn, adventure_id: str, username: str, *, owner: bool = False) -> dict:
     adventure = db.get_adventure(conn, adventure_id)
     if not adventure or not db.can_access_adventure(conn, adventure, username):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     if owner and not db.is_adventure_owner(adventure, username):
-        raise GameError(403, "forbidden", "only the adventure owner can change its soundtrack")
+        raise GameError(403, "forbidden", "Só o dono da aventura pode alterar a trilha sonora.")
     return adventure
 
 
@@ -66,9 +66,9 @@ def _can_hear(conn, track: dict, username: str) -> bool:
 def _track(conn, track_id: str, username: str, *, edit: bool = False) -> dict:
     track = soundtrack.get_track(conn, track_id)
     if not track or not _can_hear(conn, track, username):
-        raise GameError.not_found(f"track {track_id} not found")
+        raise GameError.not_found("Faixa não encontrada.")
     if edit and not _can_edit(conn, track, username):
-        raise GameError(403, "forbidden", "only the owner or admin can change this track")
+        raise GameError(403, "forbidden", "Só o dono ou um administrador pode alterar esta faixa.")
     return track
 
 

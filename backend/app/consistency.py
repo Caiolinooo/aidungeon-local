@@ -339,7 +339,7 @@ def audit(conn: sqlite3.Connection, adventure_id: str) -> dict:
     """Audita a cadeia inteira da aventura. Devolve o relatório."""
     adv = db.get_adventure(conn, adventure_id)
     if not adv:
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     cards = db.list_cards(conn, adventure_id)
     checks = [
         _check_card_sheets(conn, cards),
@@ -363,10 +363,10 @@ def repair(conn: sqlite3.Connection, adventure_id: str, check_id: str,
            transport: Any = None) -> dict:
     """Repara um check reparável. Devolve o que foi refeito."""
     if check_id not in REPAIRABLE:
-        raise GameError(422, "invalid_request", f"Check nao reparavel: {check_id}")
+        raise GameError(422, "invalid_request", f"Check não reparável: {check_id}")
     adv = db.get_adventure(conn, adventure_id)
     if not adv:
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     if check_id == "card_sheets":
         return _repair_cards(conn, adv, llm_cfg, transport)
     if check_id == "portraits":

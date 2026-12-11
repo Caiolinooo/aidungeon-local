@@ -27,4 +27,4 @@ def match(text: str, type_: str) -> MetaCommand | None:
 def execute(adventure_id: str, cmd: MetaCommand,
             transport: Any = None) -> Iterator[dict]:
     yield {"event": "error",
-           "data": {"message": f"meta command '{cmd.kind}' is not available"}}
+           "data": {"message": f"O comando '{cmd.kind}' não está disponível."}}

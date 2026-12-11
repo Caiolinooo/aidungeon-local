@@ -116,7 +116,7 @@ _prepare_running = False
 _PREPARE_VISIBLE_S = 120.0
 _HEARTBEAT_INTERVAL_S = 5.0
 _REAPER_INTERVAL_S = 5.0
-_PREEMPT_IMAGE_REASON = "preempted by queued image"
+_PREEMPT_IMAGE_REASON = "Cancelada para dar vez a uma imagem na fila."
 _IMAGE_JOB_TYPES = (
     "character_portrait", "scene_backdrop", "see_image", "location_image",
 )
@@ -265,7 +265,8 @@ def _finish(job: dict, status: str, *, result: dict | None = None,
     return finished
 
 
-def cancel_adventure_jobs(conn, adventure_id: str, reason: str = "adventure revision changed") -> list[dict]:
+def cancel_adventure_jobs(conn, adventure_id: str,
+                          reason: str = "Cancelada: a história mudou.") -> list[dict]:
     """Cancel active media work and publish terminal progress in the undo transaction."""
     rows = conn.execute(
         "SELECT * FROM jobs WHERE adventure_id=? AND status IN ('preparing','pending','running')",
@@ -387,10 +388,10 @@ def cuda_oom_hold(conn, type_: str, ref_id: str, *, explicit: bool = False,
     if finished is not None:
         remaining = CUDA_OOM_BACKOFF_S - (moment - finished).total_seconds()
         if remaining > 0:
-            return f"CUDA out of memory; retry waits {max(1, int(remaining))}s"
+            return f"Faltou memória na GPU (CUDA); a nova tentativa espera {max(1, int(remaining))}s"
     if not explicit and streak >= CUDA_OOM_RETRY_CAP:
         return (
-            "CUDA out of memory; automatic retries capped at "
+            "Faltou memória na GPU (CUDA); as tentativas automáticas pararam em "
             f"{CUDA_OOM_RETRY_CAP}"
         )
     return None
@@ -426,7 +427,7 @@ def auto_retry_hold(conn, type_: str, ref_id: str, *,
         return None
     remaining = wait - (moment - finished).total_seconds()
     if remaining > 0:
-        return f"{streak} failed attempts; automatic retry waits {max(1, int(remaining))}s"
+        return f"{streak} tentativas falharam; a próxima tentativa automática espera {max(1, int(remaining))}s"
     return None
 
 
@@ -826,7 +827,7 @@ def _prepare_see(job: dict, plan: Callable[[], dict]) -> None:
             return
         except Exception:
             log.exception("see %s: prompt falhou", job["id"])
-            _fail_see(job, "generation_failed", "could not build the image prompt")
+            _fail_see(job, "generation_failed", "Não foi possível montar o prompt da imagem.")
             return
     with db.session() as conn:
         promoted = db.promote_job(conn, job["id"], ready)
@@ -1070,7 +1071,7 @@ class AdventureGone(GameError):
     """A aventura foi apagada enquanto a imagem era pintada."""
 
     def __init__(self, adventure_id: str) -> None:
-        super().__init__(404, "not_found", f"adventure {adventure_id} not found")
+        super().__init__(404, "not_found", "Aventura não encontrada.")
 
 
 def _raise_if_gone(adventure_id: str, file_path: str) -> None:
@@ -1120,7 +1121,7 @@ def _build_portrait_prompt(adv: dict, card: dict, llm_cfg: dict,
             transport=transport).strip()
     if not prompt:
         raise GameError(503, "generation_failed",
-                        "LLM returned an empty portrait prompt; try again")
+                        "A IA devolveu um prompt de retrato vazio. Tente novamente.")
     with db.session() as conn:
         db.update_card(conn, adv["id"], card["id"], {"portrait_prompt": prompt})
     return prompt
@@ -1183,7 +1184,7 @@ def _prepare_portrait_job(job: dict, transport: Any) -> None:
     except Exception:
         log.exception("portrait %s: prompt falhou", current["id"])
         _fail_preparing(current, "generation_failed",
-                        "could not build the image prompt")
+                        "Não foi possível montar o prompt da imagem.")
         return
     with db.session() as conn:
         promoted = db.promote_job(conn, current["id"], payload)
@@ -1282,7 +1283,7 @@ def _run_one_portrait_prepare(job_id: str) -> None:
                 stuck = db.get_job(conn, job_id)
             if stuck is not None and stuck["status"] == "preparing":
                 _fail_preparing(stuck, "generation_failed",
-                                "could not prepare the portrait job")
+                                "Não foi possível preparar a tarefa do retrato.")
         except Exception:
             log.exception("portrait %s: fallback de falha também errou", job_id)
 
@@ -1345,7 +1346,7 @@ def _portrait_bytes(image: dict) -> bytes:
         return likeness.read_stored_image_bytes(image)
     except OSError as exc:
         raise GameError(503, "generation_failed",
-                        "canonical portrait file is missing") from exc
+                        "O arquivo do retrato principal sumiu.") from exc
 
 
 def _clip_reference_look(look: str) -> str:
@@ -1389,26 +1390,26 @@ def _execute_portrait(job: dict, transport: Any) -> dict:
         adv = db.get_adventure(conn, job["adventure_id"])
         card = db.get_card(conn, job["adventure_id"], job["ref_id"])
         if not adv:
-            raise GameError(404, "not_found", f"adventure {job['adventure_id']} not found")
+            raise GameError(404, "not_found", "Aventura não encontrada.")
         if not card:
-            raise GameError(404, "not_found", f"card {job['ref_id']} not found")
+            raise GameError(404, "not_found", "Ficha não encontrada.")
         if card.get("portrait_image_id") and not replace:
             existing = db.get_image(conn, card["portrait_image_id"])
             if not existing:
                 raise GameError(503, "generation_failed",
-                                "portrait is already assigned but the image row is missing")
+                                "A ficha já tem retrato, mas o registro da imagem sumiu.")
             return {"image": db.image_ref(existing), "card_id": card["id"],
                     "prompt": card.get("portrait_prompt") or "", "kept": True}
         img_cfg = _job_image_settings(conn, job)
         llm_cfg = _job_llm_settings(conn, job)
         if not img_cfg["enabled"]:
             raise GameError(503, "image_generation_disabled",
-                            "Image generation is disabled in settings")
+                            "A geração de imagens está desligada nas configurações.")
         if anchor_id:
             anchor = db.get_image(conn, anchor_id)
             if not anchor:
                 raise GameError(503, "generation_failed",
-                                "canonical portrait image is missing")
+                                "A imagem do retrato principal sumiu.")
     state_key = str(payload.get("state_key") or "")
     reference_identity = (
         likeness.is_real_person(card) and not likeness.is_minor(card)
@@ -1637,9 +1638,9 @@ def _execute_card_assets(job: dict, transport: Any) -> dict:
         adv = db.get_adventure(conn, adventure_id)
         card = db.get_card(conn, adventure_id, card_id)
         if not adv:
-            raise GameError(404, "not_found", f"adventure {adventure_id} not found")
+            raise GameError(404, "not_found", "Aventura não encontrada.")
         if not card:
-            raise GameError(404, "not_found", f"card {card_id} not found")
+            raise GameError(404, "not_found", "Ficha não encontrada.")
         llm_cfg = _job_llm_settings(conn, job)
         sheet = npc_assets.parse_sheet(card.get("sheet"))
         title = card.get("title") or ""
@@ -1797,14 +1798,14 @@ def _execute_backdrop(job: dict, transport: Any) -> dict:
     """Executa um job scene_backdrop; devolve o result (ou levanta)."""
     prompt = str((job.get("payload") or {}).get("prompt") or "").strip()
     if not prompt:
-        raise GameError(500, "generation_failed", "scene backdrop job has no prompt")
+        raise GameError(500, "generation_failed", "A tarefa do fundo da cena ficou sem prompt.")
     payload = job.get("payload") or {}
     with db.session() as conn:
         img_cfg = _job_image_settings(conn, job)
         llm_cfg = _job_llm_settings(conn, job)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_generation_disabled",
-                        "Image generation is disabled in settings")
+                        "A geração de imagens está desligada nas configurações.")
     img_cfg = _backdrop_cfg(img_cfg, explicit=bool(payload.get("explicit")))
     ban = ""
     if payload.get("explicit"):
@@ -2369,13 +2370,13 @@ def _execute_see(job: dict, transport: Any) -> dict:
     payload = job.get("payload") or {}
     prompt = str(payload.get("prompt") or "").strip()
     if not prompt:
-        raise GameError(500, "generation_failed", "see job has no prompt")
+        raise GameError(500, "generation_failed", "A tarefa de imagem da cena ficou sem prompt.")
     with db.session() as conn:
         img_cfg = _job_image_settings(conn, job)
         llm_cfg = _job_llm_settings(conn, job)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
-                        "image generation is disabled (settings.image.enabled)")
+                        "A geração de imagens está desligada nas configurações.")
     negative_extra = str(payload.get("negative_extra") or "")
     if payload.get("explicit"):
         negative_extra = npc_assets.negative_without_nudity_ban(negative_extra)
@@ -2438,12 +2439,12 @@ def _execute_location_image(job: dict, transport: Any) -> dict:
     payload = job.get("payload") or {}
     prompt = str(payload.get("prompt") or "").strip()
     if not prompt:
-        raise GameError(500, "generation_failed", "location image job has no prompt")
+        raise GameError(500, "generation_failed", "A tarefa de imagem do local ficou sem prompt.")
     with db.session() as conn:
         img_cfg = _job_image_settings(conn, job)
         llm_cfg = _job_llm_settings(conn, job)
     if not img_cfg["enabled"]:
-        raise GameError(503, "image_generation_disabled", "Image generation is disabled")
+        raise GameError(503, "image_generation_disabled", "A geração de imagens está desligada nas configurações.")
     prompt = image_english.render_english(
         prompt, transport=transport, llm_cfg=llm_cfg)
     cache_key = image_client.request_key(
@@ -2478,12 +2479,12 @@ def _execute_item_image(job: dict, transport: Any) -> dict:
     prompt = str(payload.get("prompt") or "").strip()
     name = str(payload.get("name") or "").strip()
     if not prompt or not name:
-        raise GameError(500, "generation_failed", "item image job has no prompt")
+        raise GameError(500, "generation_failed", "A tarefa de imagem do item ficou sem prompt.")
     with db.session() as conn:
         img_cfg = _job_image_settings(conn, job)
         llm_cfg = _job_llm_settings(conn, job)
     if not img_cfg["enabled"]:
-        raise GameError(503, "image_generation_disabled", "Image generation is disabled")
+        raise GameError(503, "image_generation_disabled", "A geração de imagens está desligada nas configurações.")
     prompt = image_english.render_english(prompt, transport=transport, llm_cfg=llm_cfg)
     size = item_meta.ICON_SIZE
     cache_key = image_client.request_key(img_cfg, prompt, width=size, height=size)
@@ -2514,13 +2515,13 @@ def _clip_source_png(job: dict) -> tuple[dict, bytes]:
     if (not source or source.get("adventure_id") != job["adventure_id"]
             or str(source.get("media_type") or "image/png").split(";", 1)[0].lower()
             not in ("image/png", "image/x-png")):
-        raise GameError(404, "not_found", "source image not found")
+        raise GameError(404, "not_found", "Imagem de origem não encontrada.")
     try:
         raw = likeness.read_stored_image_bytes(source)
     except (OSError, FileNotFoundError) as exc:
-        raise GameError(404, "not_found", "source image not found") from exc
+        raise GameError(404, "not_found", "Imagem de origem não encontrada.") from exc
     if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise GameError(404, "not_found", "source image not found")
+        raise GameError(404, "not_found", "Imagem de origem não encontrada.")
     return source, raw
 
 
@@ -2560,13 +2561,13 @@ def _execute_scene_clip(job: dict, transport: Any) -> dict:
     payload = job.get("payload") or {}
     prompt = " ".join(str(payload.get("prompt") or "").split())
     if not prompt:
-        raise GameError(500, "generation_failed", "scene clip job has no prompt")
+        raise GameError(500, "generation_failed", "A tarefa do clipe da cena ficou sem prompt.")
     with db.session() as conn:
         img_cfg = _job_image_settings(conn, job)
         llm_cfg = _job_llm_settings(conn, job)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
-                        "image generation is disabled (settings.image.enabled)")
+                        "A geração de imagens está desligada nas configurações.")
     source, raw = _clip_source_png(job)
     source_id = source["id"]
     prompt = image_english.render_english(
@@ -2684,10 +2685,10 @@ def _execute_turnaround(job: dict, transport: Any) -> dict:
         card_id = str(job.get("ref_id") or "")
         card = db.get_card(conn, job["adventure_id"], card_id)
         if card is None:
-            raise GameError.not_found(f"card {card_id} not found")
+            raise GameError.not_found("Ficha não encontrada.")
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
-                        "image generation is disabled (settings.image.enabled)")
+                        "A geração de imagens está desligada nas configurações.")
     # A referência manda: o look (cabelo, óculos, pele, roupa que aparece) é
     # lido da foto (ou da âncora, sem foto) uma vez; a trava de roupa usa as
     # peças visíveis literais e só completa as outras. A identidade é
@@ -2811,7 +2812,7 @@ def _execute_turnaround(job: dict, transport: Any) -> dict:
         with db.session() as conn:
             card = db.get_card(conn, job["adventure_id"], card_id)
             if card is None:
-                raise GameError.not_found(f"card {card_id} not found")
+                raise GameError.not_found("Ficha não encontrada.")
 
             def insert(image_id, file_path, prompt, kind, width, height, source_id, *,
                        provider="pillow", **extra):
@@ -2949,7 +2950,7 @@ def _execute_turnaround_clip(job: dict, transport: Any) -> dict:
     split_id = str(payload.get("source_image_id") or "")
     prompt = " ".join(str(payload.get("prompt") or "").split())
     if not prompt:
-        raise GameError(500, "generation_failed", "turnaround clip job has no prompt")
+        raise GameError(500, "generation_failed", "A tarefa do clipe de giro ficou sem prompt.")
 
     def current_turnaround() -> tuple[dict | None, dict]:
         with db.session() as conn:
@@ -2973,7 +2974,7 @@ def _execute_turnaround_clip(job: dict, transport: Any) -> dict:
         img_cfg = _job_image_settings(conn, job)
     if not img_cfg["enabled"]:
         raise GameError(503, "image_disabled",
-                        "image generation is disabled (settings.image.enabled)")
+                        "A geração de imagens está desligada nas configurações.")
     video = image_client.turnaround_video_settings(img_cfg)
     if video["engine"] == "none":
         return {"card_id": card_id, "clip": None, "disabled": True}
@@ -3091,7 +3092,7 @@ def _run_job(job: dict, transport: Any) -> None:
     try:
         executor = _EXECUTORS.get(job["type"])
         if executor is None:
-            raise GameError(500, "generation_failed", f"unknown job type {job['type']}")
+            raise GameError(500, "generation_failed", f"Tipo de tarefa desconhecido: {job['type']}")
         if (job.get("payload") or {}).get("idle_only") and job["type"] != "catalog_prepare":
             catalog_preparation.require_idle(job)
             with catalog_preparation.guarded_transport(job, transport) as safe:
@@ -3109,14 +3110,14 @@ def _run_job(job: dict, transport: Any) -> None:
         log.info("job %s (%s): aventura apagada no meio, PNG descartado",
                  job["id"], job["type"])
         with db.session() as conn:
-            db.finish_job(conn, job["id"], "canceled", error="adventure deleted")
+            db.finish_job(conn, job["id"], "canceled", error="A aventura foi apagada.")
     except (GameError, ImageError, LlmError) as exc:
         message = getattr(exc, "message", str(exc))
         log.warning("job %s (%s) falhou: %s", job["id"], job["type"], message)
         _failed(job, getattr(exc, "code", "generation_failed"), message)
     except Exception:
         log.exception("job %s (%s) erro inesperado", job["id"], job["type"])
-        _failed(job, "generation_failed", "unexpected internal error")
+        _failed(job, "generation_failed", "Erro interno inesperado.")
     else:
         if _finish(job, "done", result=result,
                    terminal=_terminal_event(job, "done", result, None)):
@@ -3194,7 +3195,7 @@ def recover_interrupted() -> tuple[int, int]:
             events.record(
                 conn, row["adventure_id"], "see_failed",
                 {"job_id": row["id"], "code": "interrupted",
-                 "message": "interrupted by a restart"},
+                 "message": "Interrompida por um reinício do servidor."},
                 entity_id=row["id"], correlation_id=row["id"],
                 idempotency_key=f"job:{row['id']}:see_failed",
             )

@@ -22,7 +22,7 @@ router = APIRouter()
 def _ensure_adventure(conn, adventure_id: str) -> dict:
     adv = db.get_adventure(conn, adventure_id)
     if not adv:
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     return adv
 
 
@@ -72,7 +72,7 @@ def create_memory_endpoint(
 ) -> dict:
     text = body.text.strip()
     if not text:
-        raise GameError.bad_request("invalid_payload", "memory text cannot be empty")
+        raise GameError.bad_request("invalid_payload", "O texto da memória não pode ficar vazio.")
 
     embedding_bytes = None
     model_name = None
@@ -122,14 +122,14 @@ def patch_memory_endpoint(
     if body.text is not None:
         text = body.text.strip()
         if not text:
-            raise GameError.bad_request("invalid_payload", "memory text cannot be empty")
+            raise GameError.bad_request("invalid_payload", "O texto da memória não pode ficar vazio.")
         updates["text"] = text
 
     with db.session() as conn:
         _ensure_adventure(conn, adventure_id)
         existing = db.get_memory(conn, memory_id)
         if not existing or existing["adventure_id"] != adventure_id:
-            raise GameError.not_found(f"memory {memory_id} not found in adventure {adventure_id}")
+            raise GameError.not_found("Memória não encontrada.")
         cfg = settings_store.effective_embeddings_settings(conn)
 
     if text is not None:
@@ -161,7 +161,7 @@ def delete_memory_endpoint(adventure_id: str, memory_id: int) -> Response:
         _ensure_adventure(conn, adventure_id)
         existing = db.get_memory(conn, memory_id)
         if not existing or existing["adventure_id"] != adventure_id:
-            raise GameError.not_found(f"memory {memory_id} not found in adventure {adventure_id}")
+            raise GameError.not_found("Memória não encontrada.")
         db.delete_memory(conn, memory_id, adventure_id=adventure_id)
         events.record(conn, adventure_id, "memory_updated", {"action": "deleted", "memory_id": memory_id}, entity_id=str(memory_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

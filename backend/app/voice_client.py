@@ -356,7 +356,7 @@ def open_speech_stream(cfg: dict, text: str, voice: str, *,
         return stream
     except httpx.TransportError as exc:
         raise VoiceUnreachable(
-            f"voice provider unreachable: {type(exc).__name__}") from exc
+            f"Servidor de voz fora do ar: {type(exc).__name__}") from exc
     finally:
         if not handed:
             if response is not None:
@@ -398,7 +398,7 @@ def _post_speech(cfg: dict, payload: dict, *,
                     continue
                 break
         except httpx.TransportError as exc:
-            raise VoiceUnreachable(f"voice provider unreachable: {type(exc).__name__}") from exc
+            raise VoiceUnreachable(f"Servidor de voz fora do ar: {type(exc).__name__}") from exc
         assert resp is not None
         return _finish_speech(resp)
     finally:
@@ -423,7 +423,7 @@ async def _post_speech_async(cfg: dict, payload: dict, *,
                     continue
                 break
         except httpx.TransportError as exc:
-            raise VoiceUnreachable(f"voice provider unreachable: {type(exc).__name__}") from exc
+            raise VoiceUnreachable(f"Servidor de voz fora do ar: {type(exc).__name__}") from exc
         assert resp is not None
         return _finish_speech(resp)
     finally:
@@ -512,7 +512,7 @@ def transcribe(cfg: dict, filename: str, content_type: str, data: bytes, *,
                                data=form,
                                headers=_headers(cfg))
         except httpx.TransportError as exc:
-            raise VoiceUnreachable(f"voice provider unreachable: {type(exc).__name__}") from exc
+            raise VoiceUnreachable(f"Servidor de voz fora do ar: {type(exc).__name__}") from exc
     if resp.status_code in (401, 403):
         raise VoiceAuthError(f"auth_error: HTTP {resp.status_code} em audio/transcriptions")
     if resp.status_code != 200:
@@ -542,7 +542,7 @@ async def transcribe_async(cfg: dict, filename: str, content_type: str, data: by
             resp = await client.post(f"{_base(cfg)}/audio/transcriptions", files=files,
                                      data=form, headers=_headers(cfg))
         except httpx.TransportError as exc:
-            raise VoiceUnreachable(f"voice provider unreachable: {type(exc).__name__}") from exc
+            raise VoiceUnreachable(f"Servidor de voz fora do ar: {type(exc).__name__}") from exc
     if resp.status_code in (401, 403):
         raise VoiceAuthError(f"auth_error: HTTP {resp.status_code} em audio/transcriptions")
     if resp.status_code != 200:
@@ -568,7 +568,7 @@ def probe_models(cfg: dict, *,
         with _make_client(transport, timeout) as client:
             resp = client.get(f"{_base(cfg)}/models", headers=_headers(cfg))
     except httpx.TransportError as exc:
-        raise VoiceUnreachable(f"voice provider unreachable: {type(exc).__name__}") from exc
+        raise VoiceUnreachable(f"Servidor de voz fora do ar: {type(exc).__name__}") from exc
     if resp.status_code in (401, 403):
         raise VoiceAuthError(f"auth_error: HTTP {resp.status_code} em /models")
     if resp.status_code != 200:
@@ -597,7 +597,7 @@ def health(cfg: dict, *, transport: httpx.BaseTransport | None = None) -> dict:
         return {"status": "error", "details": exc.message}
     except Exception as exc:
         log.warning("sonda de voz falhou: %s", type(exc).__name__)
-        return {"status": "error", "details": f"voice health probe failed: {type(exc).__name__}"}
+        return {"status": "error", "details": f"A sonda do servidor de voz falhou: {type(exc).__name__}"}
     return {"status": "ok", "details": None}
 
 _CLONE_PROVIDER_CODES = {"audio_too_short", "audio_too_long", "invalid_audio"}
@@ -635,7 +635,7 @@ def register_clone(cfg: dict, voice_id: str, name: str, ref_text: str,
             resp = client.post(f"{_base(cfg)}/audio/voices", files=files, data=form,
                                headers=_headers(cfg))
         except httpx.TransportError as exc:
-            raise VoiceUnreachable(f"voice provider unreachable: {type(exc).__name__}") from exc
+            raise VoiceUnreachable(f"Servidor de voz fora do ar: {type(exc).__name__}") from exc
     _raise_provider(resp, "audio/voices")
     try:
         body = resp.json()
@@ -659,7 +659,7 @@ async def register_clone_async(cfg: dict, voice_id: str, name: str, ref_text: st
             resp = await client.post(f"{_base(cfg)}/audio/voices", files=files, data=form,
                                      headers=_headers(cfg))
         except httpx.TransportError as exc:
-            raise VoiceUnreachable(f"voice provider unreachable: {type(exc).__name__}") from exc
+            raise VoiceUnreachable(f"Servidor de voz fora do ar: {type(exc).__name__}") from exc
     _raise_provider(resp, "audio/voices")
     try:
         body = resp.json()
@@ -680,7 +680,7 @@ def put_clone_rvq(cfg: dict, voice_id: str, ref_text: str, rvq: bytes, *,
             resp = client.put(f"{_base(cfg)}/audio/voices/{voice_id}", json=payload,
                               headers=_headers(cfg))
         except httpx.TransportError as exc:
-            raise VoiceUnreachable(f"voice provider unreachable: {type(exc).__name__}") from exc
+            raise VoiceUnreachable(f"Servidor de voz fora do ar: {type(exc).__name__}") from exc
     _raise_provider(resp, f"audio/voices/{voice_id}")
     remember_clone_rvq(voice_id, rvq)
 
@@ -695,7 +695,7 @@ async def put_clone_rvq_async(cfg: dict, voice_id: str, ref_text: str, rvq: byte
             resp = await client.put(f"{_base(cfg)}/audio/voices/{voice_id}", json=payload,
                                     headers=_headers(cfg))
         except httpx.TransportError as exc:
-            raise VoiceUnreachable(f"voice provider unreachable: {type(exc).__name__}") from exc
+            raise VoiceUnreachable(f"Servidor de voz fora do ar: {type(exc).__name__}") from exc
     _raise_provider(resp, f"audio/voices/{voice_id}")
     remember_clone_rvq(voice_id, rvq)
 

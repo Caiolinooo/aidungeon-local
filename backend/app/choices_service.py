@@ -246,10 +246,10 @@ def _run(adventure_id: str, entry: _Entry, actions: list[dict], llm_cfg: dict,
         entry.error = (exc.code, exc.message)
     except (ValueError, TypeError) as exc:
         log.warning("choices: resposta do LLM não parseável: %s", exc)
-        entry.error = ("generation_failed", "LLM returned an unparseable choices response")
+        entry.error = ("generation_failed", "A IA devolveu opções ilegíveis. Tente novamente.")
     except Exception:
         log.exception("choices: falha inesperada (adventure=%s)", adventure_id)
-        entry.error = ("generation_failed", "choices generation failed")
+        entry.error = ("generation_failed", "A geração das opções falhou.")
     finally:
         entry.done.set()
     if entry.cancel.is_set():
@@ -271,7 +271,7 @@ def get(adventure_id: str, *, transport: Any = None, wait_s: float | None = None
         return []
     wait = choices_cfg()["wait_s"] if wait_s is None else wait_s
     if not entry.done.wait(wait):
-        raise ChoicesPending("choices are still being generated")
+        raise ChoicesPending("As opções ainda estão sendo geradas.")
     if entry.error is not None:
         raise ChoicesFailed(*entry.error)
     return list(entry.choices or [])

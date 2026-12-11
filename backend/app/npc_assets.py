@@ -91,7 +91,7 @@ def _extract_json(text: str) -> dict:
 def _generation_failed(detail: str) -> GameError:
     log.warning("npc_assets: falha ao interpretar resposta do LLM: %s", detail)
     return GameError(503, "generation_failed",
-                     "LLM returned an unparseable response; try again")
+                     "A IA devolveu uma resposta ilegível. Tente novamente.")
 
 
 def parse_sheet(raw: str) -> dict:

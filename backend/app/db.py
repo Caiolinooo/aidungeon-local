@@ -223,23 +223,23 @@ def _normalize_story_starts(story_starts: list | None, opening_text: str) -> tup
             return [], str(opening_text or "")
         return [{"id": new_id(), "title": _DEFAULT_START_TITLE, "text": text}], text
     if not isinstance(story_starts, list):
-        raise ValueError("story starts must be a list")
+        raise ValueError("Os começos da história devem vir em uma lista.")
     if len(story_starts) > _MAX_STORY_STARTS:
-        raise ValueError("too many story starts")
+        raise ValueError("Começos da história demais.")
     cleaned: list[dict] = []
     seen: set[str] = set()
     for item in story_starts:
         if not isinstance(item, dict):
-            raise ValueError("story start must be an object")
+            raise ValueError("Cada começo da história deve ser um objeto.")
         title = str(item.get("title") or "").strip()
         text = str(item.get("text") or "").strip()
         sid = str(item.get("id") or "").strip() or new_id()
         if not title or not text:
-            raise ValueError("story start title and text are required")
+            raise ValueError("O começo da história precisa de título e texto.")
         if len(title) > _MAX_START_TITLE or len(text) > _MAX_START_TEXT or len(sid) > _MAX_START_ID:
-            raise ValueError("story start is too long")
+            raise ValueError("O começo da história é longo demais.")
         if sid in seen:
-            raise ValueError("duplicate story start id")
+            raise ValueError("Começo da história com id repetido.")
         seen.add(sid)
         cleaned.append({"id": sid, "title": title, "text": text})
     if cleaned:
@@ -296,7 +296,7 @@ def resolve_start_text(scenario: dict, start_id: str | None) -> str:
         for start in starts:
             if isinstance(start, dict) and start.get("id") == wanted:
                 return str(start.get("text") or "")
-        raise ValueError("story start not found")
+        raise ValueError("Começo da história não encontrado.")
     if starts and isinstance(starts[0], dict):
         return str(starts[0].get("text") or "")
     return str(scenario.get("opening_text") or "")
@@ -613,7 +613,7 @@ def update_scenario(conn: sqlite3.Connection, scenario_id: str, **fields: Any) -
         new_opening = str(fields["opening_text"] or "")
         if current["story_starts"]:
             if not new_opening.strip():
-                raise ValueError("story start title and text are required")
+                raise ValueError("O começo da história precisa de título e texto.")
             starts = [dict(item) for item in current["story_starts"]]
             starts[0]["text"] = new_opening.strip()
             opening = starts[0]["text"]
@@ -1145,7 +1145,7 @@ def insert_intent(conn: sqlite3.Connection, adventure_id: str, username: str,
                   type_: str, text: str) -> dict:
     """Intenção ainda fora de `actions`. O seq nasce só na aprovação."""
     if type_ not in PLAYER_TYPES:
-        raise ValueError(f"invalid intent type: {type_}")
+        raise ValueError(f"Tipo de pedido inválido: {type_}")
     intent_id = new_id()
     conn.execute(
         "INSERT INTO pending_intents("
@@ -1186,7 +1186,7 @@ def resolve_intent(conn: sqlite3.Connection, intent_id: str, *, status: str,
                    resolved_by: str, action_id: int | None = None) -> dict | None:
     """Fecha uma intenção pending. Não mexe se outra transação já resolveu."""
     if status not in ("approved", "rejected"):
-        raise ValueError(f"invalid intent status: {status}")
+        raise ValueError(f"Status de pedido inválido: {status}")
     cur = conn.execute(
         "UPDATE pending_intents SET status=?, resolved_at=?, resolved_by=?, action_id=?"
         " WHERE id=? AND status='pending'",
@@ -1212,7 +1212,7 @@ def insert_action(conn: sqlite3.Connection, adventure_id: str, seq: int, type: s
                   text: str, created_at: str | None = None, *,
                   actor: str = "") -> dict:
     if type not in ACTION_TYPES:
-        raise ValueError(f"invalid action type: {type}")
+        raise ValueError(f"Tipo de ação inválido: {type}")
     cur = conn.execute(
         "INSERT INTO actions(adventure_id, seq, type, text, created_at, actor)"
         " VALUES(?,?,?,?,?,?)",
@@ -1444,7 +1444,7 @@ def bulk_cards_action(conn: sqlite3.Connection, adventure_id: str, action: str,
             [new_type, now, adventure_id, *card_ids],
         )
         return cur.rowcount
-    raise ValueError(f"Unknown bulk action: {action}")
+    raise ValueError(f"Ação em lote desconhecida: {action}")
 
 
 def update_card(conn: sqlite3.Connection, adventure_id: str, card_id: str,
@@ -1836,9 +1836,9 @@ def insert_job(conn: sqlite3.Connection, *, adventure_id: str, type: str,
                job_id: str | None = None, priority: int = 2,
                supersede_key: str = "", status: str = "pending") -> dict:
     if type not in JOB_TYPES:
-        raise ValueError(f"invalid job type: {type}")
+        raise ValueError(f"Tipo de tarefa inválido: {type}")
     if status not in ("preparing", "pending"):
-        raise ValueError(f"invalid initial job status: {status}")
+        raise ValueError(f"Status inicial de tarefa inválido: {status}")
     jid = job_id or new_id()
     conn.execute(
         "INSERT INTO jobs(id, adventure_id, type, status, ref_id, payload, priority,"
@@ -2097,7 +2097,7 @@ def requeue_interrupted_jobs(conn: sqlite3.Connection) -> tuple[int, int]:
     """Depois de um reinício: retrato e fundo que rodavam voltam para a fila; o
     See interrompido vira erro (o jogador já seguiu). Devolve (refilados, falhos)."""
     failed = conn.execute(
-        "UPDATE jobs SET status='error', error='interrupted by a restart', result=?,"
+        "UPDATE jobs SET status='error', error='Interrompida por um reinício do servidor.', result=?,"
         " finished_at=? WHERE type='see_image' AND status IN ('preparing','pending','running')",
         (_dumps({"code": "interrupted"}, None), utcnow()),
     ).rowcount

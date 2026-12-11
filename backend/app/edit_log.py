@@ -470,7 +470,7 @@ def undo(conn: sqlite3.Connection, adventure_id: str, edit_id: str, actor: str =
     row = conn.execute("SELECT * FROM edit_log WHERE id=? AND adventure_id=?",
                        (edit_id, adventure_id)).fetchone()
     if row is None:
-        raise GameError.not_found("edit not found")
+        raise GameError.not_found("Edição não encontrada.")
     if row["undone_at"]:
         raise GameError(409, "already_undone", "Esta edição já foi desfeita.")
     before = db._loads(row["before_json"], None)

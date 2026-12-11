@@ -46,10 +46,10 @@ def _user(request: Request, token: str | None) -> str:
     candidate = bearer.strip() if scheme.lower() == "bearer" else ""
     candidate = candidate or (token or "").strip()
     if cfg is None or not candidate:
-        raise GameError(401, "unauthorized", "missing or invalid bearer token")
+        raise GameError(401, "unauthorized", "Token de acesso ausente ou inválido.")
     ok, user, _exp = auth.verify_token(candidate, cfg["secret"])
     if not ok or not user:
-        raise GameError(401, "unauthorized", "missing or invalid bearer token")
+        raise GameError(401, "unauthorized", "Token de acesso ausente ou inválido.")
     return user
 
 
@@ -100,7 +100,7 @@ def adventure_event_history(adventure_id: str, request: Request,
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         if adv is None or not access.adventure_visible(conn, user, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         page, has_more = events.list_history(
             conn, adventure_id, after=after, limit=limit)
         hide_secrets = not db.is_adventure_owner(adv, user)
@@ -141,7 +141,7 @@ def adventure_events(adventure_id: str, request: Request,
     with db.session() as conn:
         adv = db.get_adventure(conn, adventure_id)
         if adv is None or not access.adventure_visible(conn, user, adventure_id):
-            raise GameError.not_found(f"adventure {adventure_id} not found")
+            raise GameError.not_found("Aventura não encontrada.")
         hide_secrets = not db.is_adventure_owner(adv, user)
         if cursor is None:
             row = conn.execute(

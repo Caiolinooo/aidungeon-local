@@ -615,7 +615,7 @@ def test_forge_unload_errors_and_video_timeout(tmp_path):
             cfg, "walks", adventure_id="adv", image_id="empty",
             source_png=b"", transport=_transport(empty))
     except image_client.ImageError as exc:
-        assert "required" in exc.message
+        assert "imagem de origem" in exc.message
     else:
         raise AssertionError("missing png must fail before comfy")
     assert empty["paths"] == []

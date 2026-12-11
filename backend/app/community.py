@@ -119,7 +119,7 @@ def add_feedback(conn, publication_id: str, *, actor: str, rating: int, comment:
         raise GameError(403, "not_played", "jogue este mundo antes de avaliar")
     comment = str(comment or "").strip()
     if len(comment) > _COMMENT_MAX:
-        raise GameError.bad_request("invalid_comment", f"comment must have at most {_COMMENT_MAX} characters")
+        raise GameError.bad_request("invalid_comment", f"O comentário pode ter no máximo {_COMMENT_MAX} caracteres.")
     if adventure_id:
         mine = next((item for item in played if item["id"] == adventure_id), None)
         if mine is None:
@@ -201,7 +201,7 @@ def _feedback_row(conn, publication_id: str, feedback_id: str, viewer: str):
         (feedback_id, publication_id),
     ).fetchone()
     if row is None:
-        raise GameError.not_found(f"feedback {feedback_id} not found")
+        raise GameError.not_found("Avaliação não encontrada.")
     return pub, row
 
 
@@ -211,7 +211,7 @@ def reply_feedback(conn, publication_id: str, feedback_id: str, *, actor: str, t
         raise GameError(403, "forbidden", "só o autor responde às avaliações")
     text = str(text or "").strip()
     if len(text) > _REPLY_MAX:
-        raise GameError.bad_request("invalid_reply", f"reply must have at most {_REPLY_MAX} characters")
+        raise GameError.bad_request("invalid_reply", f"A resposta pode ter no máximo {_REPLY_MAX} caracteres.")
     conn.execute(
         "UPDATE publication_feedback SET reply=?, reply_by=?, replied_at=? WHERE id=?",
         (text, actor if text else "", db.utcnow() if text else None, feedback_id),
@@ -380,7 +380,7 @@ def _account(conn, name: str) -> str:
         return row["username"]
     if name == users.ADMIN_USERNAME:
         return name
-    raise GameError.not_found(f"user {name} not found")
+    raise GameError.not_found("Usuário não encontrado.")
 
 
 def follow(conn, *, follower: str, author: str, on: bool) -> dict:
@@ -470,7 +470,7 @@ def clean_prefs(raw: dict | None) -> dict:
     if kept:
         out["reader"] = kept
     if len(json.dumps(out, ensure_ascii=False).encode("utf-8")) > _PREFS_MAX_BYTES:
-        raise GameError.bad_request("invalid_prefs", "preferences are too large")
+        raise GameError.bad_request("invalid_prefs", "As preferências passaram do limite de tamanho.")
     return out
 
 

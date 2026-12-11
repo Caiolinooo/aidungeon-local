@@ -122,7 +122,7 @@ def require_schema(conn: sqlite3.Connection) -> None:
         raise GameError(
             500,
             "schema_missing",
-            "mods schema is not installed (migration 038 and schema.sql)",
+            "O banco ainda não tem as tabelas de mods (migração 038 e schema.sql).",
         )
     install_version_guards(conn)
 
@@ -147,52 +147,52 @@ def _as_bool(value: Any, default: bool) -> bool:
         return value
     if isinstance(value, int) and value in (0, 1):
         return bool(value)
-    raise ValueError("expected a boolean")
+    raise ValueError("Esperado verdadeiro ou falso.")
 
 
 def _clean_text(value: Any, field: str, limit: int, *, required: bool = False) -> str:
     if value is None:
         value = ""
     if not isinstance(value, str):
-        raise ValueError(f"{field} must be a string")
+        raise ValueError(f"{field} deve ser texto.")
     if field in ("title", "description", "key", "from_key", "to_key", "type"):
         text = value.strip()
     else:
         text = value
     if required and not str(value).strip():
-        raise ValueError(f"{field} is required")
+        raise ValueError(f"{field} é obrigatório.")
     if len(text) > limit:
-        raise ValueError(f"{field} is too long")
+        raise ValueError(f"{field} é longo demais.")
     return text
 
 
 def normalize_package(raw: Any) -> dict:
     """Pacote canônico. Chaves desconhecidas (actions, sim, map) são descartadas."""
     if not isinstance(raw, dict):
-        raise ValueError("package must be an object")
+        raise ValueError("O pacote deve ser um objeto.")
     cards_in = raw.get("cards") or []
     links_in = raw.get("links") or []
     append_in = raw.get("append") or {}
     scripts_in = raw.get("scripts") or {}
     if not isinstance(cards_in, list) or not isinstance(links_in, list):
-        raise ValueError("cards and links must be arrays")
+        raise ValueError("cards e links devem ser listas.")
     if not isinstance(append_in, dict) or not isinstance(scripts_in, dict):
-        raise ValueError("append and scripts must be objects")
+        raise ValueError("append e scripts devem ser objetos.")
     if len(cards_in) > _MAX_CARDS:
-        raise ValueError("too many cards")
+        raise ValueError("Fichas demais no pacote.")
     if len(links_in) > _MAX_LINKS:
-        raise ValueError("too many links")
+        raise ValueError("Links demais no pacote.")
 
     cards: list[dict] = []
     keys: set[str] = set()
     for index, card in enumerate(cards_in):
         if not isinstance(card, dict):
-            raise ValueError(f"cards[{index}] must be an object")
+            raise ValueError(f"cards[{index}] deve ser um objeto.")
         key = _clean_text(card.get("key"), "key", 64, required=True)
         if any(ord(ch) < 32 for ch in key):
-            raise ValueError("key must not contain control characters")
+            raise ValueError("key não pode ter caracteres de controle.")
         if key in keys:
-            raise ValueError(f"duplicate card key {key}")
+            raise ValueError(f"Chave de ficha repetida: {key}")
         keys.add(key)
         card_type = _clean_text(card.get("type") or "other", "type", 40).strip() or "other"
         cards.append({
@@ -210,16 +210,16 @@ def normalize_package(raw: Any) -> dict:
     seen_pairs: set[tuple[str, str]] = set()
     for index, link in enumerate(links_in):
         if not isinstance(link, dict):
-            raise ValueError(f"links[{index}] must be an object")
+            raise ValueError(f"links[{index}] deve ser um objeto.")
         from_key = _clean_text(link.get("from_key"), "from_key", 64, required=True)
         to_key = _clean_text(link.get("to_key"), "to_key", 64, required=True)
         if from_key not in keys or to_key not in keys:
-            raise ValueError("link keys must reference cards in the package")
+            raise ValueError("As chaves dos links devem apontar para fichas do pacote.")
         if from_key == to_key:
-            raise ValueError("link cannot point at the same card")
+            raise ValueError("Um link não pode apontar para a própria ficha.")
         pair = (from_key, to_key)
         if pair in seen_pairs:
-            raise ValueError("duplicate link")
+            raise ValueError("Link repetido.")
         seen_pairs.add(pair)
         links.append({
             "from_key": from_key,
@@ -265,27 +265,27 @@ def normalize_package(raw: Any) -> dict:
     if (not cards and not links and not any(append.values())
             and not any(s.strip() for s in scripts.values()) and not triggers and not replacements
             and not patches and not removals and "ai_tasks" not in package):
-        raise ValueError("package is empty")
+        raise ValueError("O pacote está vazio.")
     encoded = canonical_json(package)
     if len(encoded) > _MAX_PACKAGE_CHARS:
-        raise ValueError("package is too large")
+        raise ValueError("O pacote passou do limite de tamanho.")
     return package
 
 
 def _clean_card_triggers(rows: Any, path: str) -> list[str]:
     if not isinstance(rows, list):
-        raise ValueError(f"{path} must be an array")
+        raise ValueError(f"{path} deve ser uma lista.")
     if len(rows) > 32:
-        raise ValueError("too many triggers")
+        raise ValueError("Gatilhos demais.")
     out: list[str] = []
     for trigger in rows:
         if not isinstance(trigger, str):
-            raise ValueError("triggers must be strings")
+            raise ValueError("Os gatilhos devem ser texto.")
         item = trigger.strip()
         if not item:
             continue
         if len(item) > 80:
-            raise ValueError("trigger is too long")
+            raise ValueError("Gatilho longo demais.")
         out.append(item)
     return out
 
@@ -321,18 +321,18 @@ def _key_path(value: Any, where: str) -> str:
     try:
         return ".".join(world_edit.split_path(value))
     except ValueError:
-        raise ValueError(f"{where} must be a key path like respawn.local") from None
+        raise ValueError(f"{where} deve ser um caminho de chave como respawn.local.") from None
 
 
 def _setting_target(raw: dict, section: str, path: str) -> dict:
     """{section} ou {section, path}: uma seção de ajustes, inteira ou numa chave."""
     if raw.get("title") not in (None, ""):
-        raise ValueError(f"{path}.target.title does not apply to section {section}")
+        raise ValueError(f"{path}.target.title não se aplica à seção {section}.")
     key_path = raw.get("path")
     if key_path in (None, ""):
         return {"section": section}
     if setting_shape(section) != "dict":
-        raise ValueError(f"{path}.target.path does not apply to text section {section}")
+        raise ValueError(f"{path}.target.path não se aplica à seção de texto {section}.")
     return {"section": section, "path": _key_path(key_path, f"{path}.target.path")}
 
 
@@ -340,34 +340,34 @@ def _setting_values(target: dict, values: dict, path: str) -> dict:
     """`set` de uma seção de ajustes: {caminho: valor} no objeto; {text} ou {append} no texto."""
     section = target["section"]
     if "path" in target:
-        raise ValueError(f"{path}.target takes no path in patch: put the key path in set")
+        raise ValueError(f"{path}.target não leva path em patch: ponha o caminho da chave em set.")
     if setting_shape(section) == "text":
         if len(values) != 1 or next(iter(values)) not in ("text", "append"):
-            raise ValueError(f"{path}.set for section {section} is {{text}} or {{append}}")
+            raise ValueError(f"{path}.set da seção {section} é {{text}} ou {{append}}.")
         mode, text = next(iter(values.items()))
         if not isinstance(text, str) or len(text) > _MAX_SET_CHARS or (mode == "append" and not text.strip()):
-            raise ValueError(f"{path}.set.{mode} must be text of up to {_MAX_SET_CHARS} characters")
+            raise ValueError(f"{path}.set.{mode} deve ser texto de até {_MAX_SET_CHARS} caracteres.")
         return {mode: text.strip() if mode == "append" else text}
     clean: dict = {}
     for key, value in values.items():
         key_path = _key_path(key, f"{path}.set key")
         if key_path in clean:
-            raise ValueError(f"{path}.set repeats the key {key_path}")
+            raise ValueError(f"{path}.set repete a chave {key_path}.")
         clean[key_path] = value
     if len(json.dumps(clean, ensure_ascii=False)) > _MAX_SET_CHARS:
-        raise ValueError(f"{path}.set is too large")
+        raise ValueError(f"{path}.set passou do limite de tamanho.")
     return json.loads(json.dumps(clean, ensure_ascii=False))
 
 
 def _normalize_target(raw: Any, path: str) -> dict:
     """{voyage_id} | {type, title} (card) | {section, title} (linha) | {section[, path]} (ajustes)."""
     if not isinstance(raw, dict):
-        raise ValueError(f"{path}.target must be an object")
+        raise ValueError(f"{path}.target deve ser um objeto.")
     voyage_id = raw.get("voyage_id")
     if voyage_id is not None:
         if not isinstance(voyage_id, str) or not voyage_id.strip() or len(voyage_id) > 120 \
                 or any(ord(ch) < 32 for ch in voyage_id):
-            raise ValueError(f"{path}.target.voyage_id must be short text")
+            raise ValueError(f"{path}.target.voyage_id deve ser um texto curto.")
         return {"voyage_id": voyage_id.strip()}
     if isinstance(raw.get("section"), str) and setting_shape(raw["section"].strip()):
         return _setting_target(raw, raw["section"].strip(), path)
@@ -378,42 +378,42 @@ def _normalize_target(raw: Any, path: str) -> dict:
         section = kind.strip()
     if section is not None:
         if section not in world_sections():
-            raise ValueError(f"{path}.target.section must be one of "
+            raise ValueError(f"{path}.target.section deve ser uma destas: "
                              f"{', '.join([*world_sections(), *setting_sections()])}")
         return {"section": section, "title": title}
     if not isinstance(kind, str) or not kind.strip():
-        raise ValueError(f"{path}.target needs voyage_id, type+title or section+title")
+        raise ValueError(f"{path}.target precisa de voyage_id, type+title ou section+title.")
     return {"type": _clean_text(kind, "type", 40), "title": title}
 
 
 def _normalize_ops(patch_in: Any, remove_in: Any) -> tuple[list[dict], list[dict]]:
     if not isinstance(patch_in, list) or not isinstance(remove_in, list):
-        raise ValueError("patch and remove must be arrays")
+        raise ValueError("patch e remove devem ser listas.")
     if len(patch_in) + len(remove_in) > _MAX_OPS:
-        raise ValueError("too many patch/remove entries")
+        raise ValueError("Entradas demais em patch/remove.")
     patches: list[dict] = []
     for index, row in enumerate(patch_in):
         path = f"patch[{index}]"
         if not isinstance(row, dict):
-            raise ValueError(f"{path} must be an object")
+            raise ValueError(f"{path} deve ser um objeto.")
         target = _normalize_target(row.get("target"), path)
         values = row.get("set")
         if not isinstance(values, dict) or not values:
-            raise ValueError(f"{path}.set must be a non-empty object")
+            raise ValueError(f"{path}.set deve ser um objeto não vazio.")
         if _is_setting(target):
             clean = _setting_values(target, values, path)
         elif "section" in target:
             if "name" in values:
-                raise ValueError(f"{path}.set cannot rename a world row")
+                raise ValueError(f"{path}.set não pode renomear uma linha do mundo.")
             if any(not isinstance(key, str) or not key or len(key) > 60 for key in values):
-                raise ValueError(f"{path}.set has an invalid field name")
+                raise ValueError(f"{path}.set tem um nome de campo inválido.")
             if len(json.dumps(values, ensure_ascii=False)) > _MAX_SET_CHARS:
-                raise ValueError(f"{path}.set is too large")
+                raise ValueError(f"{path}.set passou do limite de tamanho.")
             clean = json.loads(json.dumps(values, ensure_ascii=False))
         else:
             unknown = sorted(set(values) - set(CARD_SET_FIELDS))
             if unknown:
-                raise ValueError(f"{path}.set: card fields are {', '.join(CARD_SET_FIELDS)}")
+                raise ValueError(f"{path}.set: os campos da ficha são {', '.join(CARD_SET_FIELDS)}.")
             clean = {}
             if "title" in values:
                 clean["title"] = _clean_text(values["title"], "title", 200, required=True)
@@ -429,7 +429,7 @@ def _normalize_ops(patch_in: Any, remove_in: Any) -> tuple[list[dict], list[dict
     removals = []
     for index, row in enumerate(remove_in):
         if not isinstance(row, dict):
-            raise ValueError(f"remove[{index}] must be an object")
+            raise ValueError(f"remove[{index}] deve ser um objeto.")
         removals.append({"target": _normalize_target(row.get("target"), f"remove[{index}]")})
     return patches, removals
 
@@ -438,22 +438,22 @@ def _normalize_triggers(rows: Any) -> list[dict]:
     """Gatilhos no formato do motor (`when`/`apply`), com id local estável."""
     from app.sim import quests
     if not isinstance(rows, list):
-        raise ValueError("triggers must be an array")
+        raise ValueError("triggers deve ser uma lista.")
     if len(rows) > _MAX_TRIGGERS:
-        raise ValueError("too many triggers")
+        raise ValueError("Gatilhos demais.")
     out: list[dict] = []
     seen: set[str] = set()
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
-            raise ValueError(f"triggers[{index}] must be an object")
+            raise ValueError(f"triggers[{index}] deve ser um objeto.")
         local = str(row.get("id") or f"t{index + 1}").strip()
         if not _LOCAL_ID.fullmatch(local) or local in seen:
-            raise ValueError(f"triggers[{index}].id must be unique letters, digits, - or _")
+            raise ValueError(f"triggers[{index}].id deve ser único, com letras, dígitos, - ou _.")
         seen.add(local)
         for effect in row.get("apply") or []:
             if not isinstance(effect, dict) or effect.get("type") not in _TRIGGER_EFFECTS:
                 raise ValueError(
-                    f"triggers[{index}]: effects must be one of {', '.join(_TRIGGER_EFFECTS)}")
+                    f"triggers[{index}]: cada efeito deve ser um destes: {', '.join(_TRIGGER_EFFECTS)}.")
         try:
             clean = quests.normalize_trigger({**row, "id": local}, "", set())
         except quests.QuestError as exc:
@@ -466,21 +466,21 @@ def _normalize_triggers(rows: Any) -> list[dict]:
 def _normalize_replacements(raw: Any) -> dict[str, list[str]]:
     """{termo: [opções]}. Lista vazia ou opção vazia apaga o termo do texto."""
     if not isinstance(raw, dict):
-        raise ValueError("replacements must be an object")
+        raise ValueError("replacements deve ser um objeto.")
     if len(raw) > _MAX_TERMS:
-        raise ValueError("too many replacements")
+        raise ValueError("Substituições demais.")
     out: dict[str, list[str]] = {}
     for term, options in raw.items():
         if not isinstance(term, str) or not term.strip() or len(term) > 80:
-            raise ValueError("replacement terms must be text of up to 80 characters")
+            raise ValueError("Os termos de replacements devem ser texto de até 80 caracteres.")
         if isinstance(options, str):
             options = [options]
         if not isinstance(options, list) or len(options) > _MAX_OPTIONS:
-            raise ValueError(f"replacements[{term}] must be a list of up to {_MAX_OPTIONS} options")
+            raise ValueError(f"replacements[{term}] deve ser uma lista de até {_MAX_OPTIONS} opções.")
         clean: list[str] = []
         for option in options:
             if not isinstance(option, str) or len(option) > 80 or any(ord(ch) < 32 for ch in option):
-                raise ValueError(f"replacements[{term}] options must be short text")
+                raise ValueError(f"As opções de replacements[{term}] devem ser textos curtos.")
             if option.strip() not in clean:
                 clean.append(option.strip())
         out[term.strip()] = clean
@@ -519,7 +519,7 @@ def _clean_title(title: str) -> str:
 def _clean_visibility(value: str) -> str:
     visibility = str(value or "public").strip().lower()
     if visibility not in VISIBILITIES:
-        raise ValueError("visibility must be public or private")
+        raise ValueError("visibility deve ser public ou private.")
     return visibility
 
 
@@ -638,9 +638,9 @@ def publish_version(conn: sqlite3.Connection, username: str, mod_id: str, packag
     require_schema(conn)
     mod = _mod_or_none(conn, mod_id)
     if mod is None or not _can_read(mod, username):
-        raise GameError.not_found("mod not found")
+        raise GameError.not_found("Mod não encontrado.")
     if not _can_edit(mod, username):
-        raise GameError(403, "forbidden", "only the mod owner can publish a version")
+        raise GameError(403, "forbidden", "Só o dono do mod pode publicar uma versão.")
     normalized = normalize_package(package)
     current = conn.execute(
         "SELECT COALESCE(MAX(version), 0) FROM mod_versions WHERE mod_id=?",
@@ -668,9 +668,9 @@ def update_mod(conn: sqlite3.Connection, username: str, mod_id: str, *,
     require_schema(conn)
     mod = _mod_or_none(conn, mod_id)
     if mod is None or not _can_read(mod, username):
-        raise GameError.not_found("mod not found")
+        raise GameError.not_found("Mod não encontrado.")
     if not _can_edit(mod, username):
-        raise GameError(403, "forbidden", "only the mod owner can change it")
+        raise GameError(403, "forbidden", "Só o dono do mod pode alterá-lo.")
     conn.execute(
         "UPDATE mods SET title=?, description=?, visibility=?, updated_at=? WHERE id=?",
         (_clean_title(title) if title is not None else mod["title"],
@@ -702,7 +702,7 @@ def get_mod(conn: sqlite3.Connection, username: str, mod_id: str) -> dict:
     require_schema(conn)
     mod = _mod_or_none(conn, mod_id)
     if mod is None or not _can_read(mod, username):
-        raise GameError.not_found("mod not found")
+        raise GameError.not_found("Mod não encontrado.")
     return _mod_dict(mod, _versions_for(conn, mod_id), _latest_package(conn, mod_id))
 
 
@@ -714,7 +714,7 @@ def get_version(conn: sqlite3.Connection, username: str, mod_id: str, version_id
         (version_id, mod_id),
     ).fetchone()
     if row is None or not _can_read(row, username):
-        raise GameError.not_found("mod version not found")
+        raise GameError.not_found("Versão do mod não encontrada.")
     return _version_detail(row)
 
 
@@ -725,7 +725,7 @@ def _load_readable_version(conn: sqlite3.Connection, version_id: str, username: 
         (version_id,),
     ).fetchone()
     if row is None or not _can_read(row, username):
-        raise GameError.not_found("mod version not found")
+        raise GameError.not_found("Versão do mod não encontrada.")
     return row
 
 
@@ -865,12 +865,12 @@ def apply_version(conn: sqlite3.Connection, adventure_id: str, version_id: str,
     if trusted:
         version = conn.execute("SELECT * FROM mod_versions WHERE id=?", (version_id,)).fetchone()
         if version is None:
-            raise GameError.not_found("mod version not found")
+            raise GameError.not_found("Versão do mod não encontrada.")
     else:
         version = _load_readable_version(conn, version_id, username)
     package = _loads_package(version["package_json"])
     if package is None:
-        raise GameError.bad_request("invalid_package", "stored package is unreadable")
+        raise GameError.bad_request("invalid_package", "O pacote guardado está ilegível.")
 
     inserted_cards, inserted_links = _insert_content(conn, adventure_id, version, package)
 
@@ -915,7 +915,7 @@ def _applied_view(conn: sqlite3.Connection, adventure_id: str, version_id: str) 
         (adventure_id, version_id),
     ).fetchone()
     if row is None:
-        raise GameError.not_found("applied mod not found")
+        raise GameError.not_found("Mod aplicado não encontrado.")
     latest = conn.execute(
         "SELECT id, version FROM mod_versions WHERE mod_id=? ORDER BY version DESC LIMIT 1",
         (row["mod_id"],)).fetchone()
@@ -966,7 +966,7 @@ def set_enabled(conn: sqlite3.Connection, adventure_id: str, version_id: str,
         (adventure_id, version_id),
     ).fetchone()
     if row is None:
-        raise GameError.not_found("applied mod not found")
+        raise GameError.not_found("Mod aplicado não encontrado.")
     conn.execute(
         "UPDATE adventure_mods SET enabled=? WHERE adventure_id=? AND mod_version_id=?",
         (1 if enabled else 0, adventure_id, version_id),
@@ -984,7 +984,7 @@ def remove_applied(conn: sqlite3.Connection, adventure_id: str, version_id: str)
         (adventure_id, version_id),
     ).fetchone()
     if row is None:
-        raise GameError.not_found("applied mod not found")
+        raise GameError.not_found("Mod aplicado não encontrado.")
     counts = {}
 
     def drop() -> None:
@@ -1895,7 +1895,7 @@ def update_applied(conn: sqlite3.Connection, adventure_id: str, version_id: str,
         "ON v.id=am.mod_version_id WHERE am.adventure_id=? AND am.mod_version_id=?",
         (adventure_id, version_id)).fetchone()
     if applied is None:
-        raise GameError.not_found("applied mod not found")
+        raise GameError.not_found("Mod aplicado não encontrado.")
     if target_version_id:
         target = conn.execute("SELECT * FROM mod_versions WHERE id=? AND mod_id=?",
                               (target_version_id, applied["mod_id"])).fetchone()
@@ -1903,7 +1903,7 @@ def update_applied(conn: sqlite3.Connection, adventure_id: str, version_id: str,
         target = conn.execute("SELECT * FROM mod_versions WHERE mod_id=? ORDER BY version DESC LIMIT 1",
                               (applied["mod_id"],)).fetchone()
     if target is None:
-        raise GameError.not_found("mod version not found")
+        raise GameError.not_found("Versão do mod não encontrada.")
     if target["id"] == version_id:
         return _applied_view(conn, adventure_id, version_id)
     # Voltar para a versão que já esteve aqui vale mesmo se o mod saiu do catálogo.
@@ -1914,7 +1914,7 @@ def update_applied(conn: sqlite3.Connection, adventure_id: str, version_id: str,
         raise GameError(409, "already_applied", "essa versão já está aplicada nesta aventura")
     package = _loads_package(target["package_json"])
     if package is None:
-        raise GameError.bad_request("invalid_package", "stored package is unreadable")
+        raise GameError.bad_request("invalid_package", "O pacote guardado está ilegível.")
     old_package = _loads_package(conn.execute(
         "SELECT package_json FROM mod_versions WHERE id=?", (version_id,)).fetchone()[0]) or {}
     old_version = conn.execute("SELECT * FROM mod_versions WHERE id=?", (version_id,)).fetchone()
@@ -1955,7 +1955,7 @@ def duplicate_mod(conn: sqlite3.Connection, username: str, mod_id: str) -> dict:
     mod = get_mod(conn, username, mod_id)
     package = _latest_package(conn, mod_id)
     if package is None:
-        raise GameError.bad_request("invalid_package", "stored package is unreadable")
+        raise GameError.bad_request("invalid_package", "O pacote guardado está ilegível.")
     title = (mod["title"][:_MAX_TITLE - 8] + " (cópia)").strip()
     return publish_mod(conn, username, title=title, description=mod["description"],
                        visibility="private", package=package)
@@ -1966,9 +1966,9 @@ def delete_mod(conn: sqlite3.Connection, username: str, mod_id: str) -> dict:
     require_schema(conn)
     mod = _mod_or_none(conn, mod_id)
     if mod is None or not _can_read(mod, username):
-        raise GameError.not_found("mod not found")
+        raise GameError.not_found("Mod não encontrado.")
     if not _can_edit(mod, username):
-        raise GameError(403, "forbidden", "only the mod owner can delete it")
+        raise GameError(403, "forbidden", "Só o dono do mod pode apagá-lo.")
     conn.execute("UPDATE mods SET deleted_at=?, updated_at=? WHERE id=?", (db.utcnow(), db.utcnow(), mod_id))
     in_use = conn.execute(
         "SELECT COUNT(*) FROM adventure_mods am JOIN mod_versions v ON v.id=am.mod_version_id "

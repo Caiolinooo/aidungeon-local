@@ -81,7 +81,7 @@ def _visible(conn, adventure_id: str, user: str, *, passive: bool = False) -> di
     adv = db.get_adventure(conn, adventure_id)
     if not adv or adv.get("source") == "character_studio" \
             or not db.can_access_adventure(conn, adv, user):
-        raise GameError.not_found(f"adventure {adventure_id} not found")
+        raise GameError.not_found("Aventura não encontrada.")
     if not passive:
         coop.touch(adventure_id, user)
     return adv
@@ -226,7 +226,7 @@ def mark_player(adventure_id: str, username: str, body: MarkBody,
         adv = _owned(conn, adventure_id, info.user)
         _active(conn, adv)
         if username not in db.adventure_participants(conn, adv):
-            raise GameError.not_found("player not found")
+            raise GameError.not_found("Jogador não encontrado.")
         coop.mark(conn, adventure_id, username, status=body.status, reply=body.reply)
         view = _view(conn, adv, info.user)
     _notify(adventure_id, info.user)
