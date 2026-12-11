@@ -3,7 +3,9 @@
  */
 import { request } from '../api.js'
 
-export const exportWorldV38 = (id) => request(`/scenarios/${id}/world/export-v38`)
+// `extension: false` deixa de fora o bloco com as seções que só existem neste jogo.
+export const exportWorldV38 = (id, { extension = true } = {}) =>
+  request(`/scenarios/${id}/world/export-v38${extension ? '' : '?extension=false'}`)
 export const getScenarioPackage = (id) => request(`/scenarios/${id}/package`)
 export const importScenarioPackage = (pkg) =>
   request('/scenarios/import-package', { method: 'POST', body: { package: pkg } })

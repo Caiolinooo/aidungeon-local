@@ -52,7 +52,44 @@ const LABELS = {
 export const EXPORT_INCLUDES = 'Vai no arquivo: fichas (personagens, locais com áreas e posição, lore), inícios, '
   + 'missões, gatilhos, itens, traços, habilidades, facções, modos de jogo, personagens prontos, regiões, '
   + 'arcos, eventos, vozes, regras do mundo e orientação de IA.'
-export const EXPORT_EXCLUDES = 'Ficam de fora: lojas, clima, sobrevivência, rotas do mapa, mods e LoRAs.'
+export const EXPORT_EXCLUDES = 'Ficam de fora: lojas, clima, sobrevivência, vida dos NPCs, fartura, rotas do mapa, '
+  + 'mods, LoRAs, regras e flags.'
+// Com o bloco de seções próprias ligado, essas seções vão junto, onde só este jogo lê.
+export const EXPORT_EXTENSION = 'Lojas, clima, sobrevivência, vida dos NPCs, fartura, rotas do mapa, mods, LoRAs, '
+  + 'regras e flags vão num bloco à parte, que só este jogo lê: importar o arquivo aqui traz tudo de volta. '
+  + 'Imagens e músicas ficam de fora; para elas, use o pacote do cenário.'
+
+// O texto "vai no arquivo / fica de fora" do botão de exportar, conforme a opção do bloco.
+export function exportNote(withExtension) {
+  return `${EXPORT_INCLUDES} ${withExtension ? EXPORT_EXTENSION : EXPORT_EXCLUDES}`
+}
+
+const EXTENSION_LABELS = {
+  shops: 'lojas', climate: 'clima', survival: 'sobrevivência', life: 'vida dos NPCs', scarcity: 'fartura',
+  map: 'rotas do mapa', mods: 'mods', image_loras: 'LoRAs', rules: 'regras', flags: 'flags',
+  faction_stages: 'estágios de reputação', power_learning: 'poderes aprendidos', summary_focus: 'foco do resumo',
+  ask_narrator_prompt: 'perguntar ao narrador', start_view: 'visão inicial', combat: 'ajuste do combate',
+  music: 'trilha', _unknown: 'chaves que o motor não conhece',
+}
+
+// Uma frase sobre o bloco de seções próprias que foi no arquivo.
+export function extensionLine(report) {
+  const extension = report?.extension
+  if (!extension) return ''
+  const names = [...(extension.world || []), ...(extension.mapped || [])]
+    .map(key => EXTENSION_LABELS[key] || LABELS[key] || key)
+  if (extension.cards) names.push(`${extension.cards} ficha(s)`)
+  if (extension.scenario?.length) names.push('instruções do cenário')
+  return names.length ? 'No bloco deste jogo: ' + names.join(', ') + '.' : ''
+}
+
+// A versão do motor que o arquivo exportado declara.
+export function versionLine(report) {
+  const version = report?.version
+  if (!version?.label) return version ? 'O arquivo não declara a versão do motor (o de origem também não).' : ''
+  return `Versão declarada no arquivo: V${version.heroesVersion}`
+    + (version.compatibilityRevision != null ? ` revisão ${version.compatibilityRevision}.` : '.')
+}
 
 export function parseWorldFile(text, size = text.length) {
   if (size > MAX_FILE_BYTES) return { error: 'Arquivo grande demais (limite de 16 MB).' }
@@ -138,6 +175,7 @@ export function exportSummary(report) {
   if (report.not_exported?.length) {
     lines.push('Sem lugar no V38, ficou de fora: ' + report.not_exported.map(key => LABELS[key] || key).join(', ') + '.')
   }
+  for (const line of [extensionLine(report), versionLine(report)]) if (line) lines.push(line)
   return [...lines, ...(report.notes || [])]
 }
 
