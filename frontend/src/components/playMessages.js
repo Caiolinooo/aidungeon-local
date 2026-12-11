@@ -1,6 +1,7 @@
-// Falhas comuns do turno em português. O servidor responde em inglês
-// ("a generation is already running…", "llm unreachable: ConnectError"); a
-// tela mostra o que o jogador precisa saber e o que acontece com o texto dele.
+// Falhas comuns do turno. O código do erro decide; o texto do servidor só
+// conta quando o erro chega sem código (aceita o texto atual e o antigo, em
+// inglês). A tela mostra o que o jogador precisa saber e o que acontece com o
+// texto dele.
 // Sem React, para os testes do node --test.
 
 export const BUSY_TEXT = 'Aguarde, o narrador ainda está escrevendo.'
@@ -13,8 +14,8 @@ export const FAILED_TEXT = 'A geração falhou'
 
 const BUSY_CODES = new Set(['generation_in_progress'])
 const DOWN_CODES = new Set(['unreachable', 'llm_unreachable'])
-const BUSY_RE = /generation is already running/i
-const DOWN_RE = /llm unreachable|llm service unavailable/i
+const BUSY_RE = /já há uma geração em andamento|generation is already running/i
+const DOWN_RE = /IA fora do ar|a IA está indisponível|llm unreachable|llm service unavailable/i
 
 function messageOf(error) {
   if (typeof error === 'string') return error

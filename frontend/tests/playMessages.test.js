@@ -11,6 +11,8 @@ test('geração em curso vira aviso em português, pelo código ou pela mensagem
   assert.equal(byCode.text, BUSY_TEXT)
   assert.equal(byCode.keepText, true)
   assert.equal(turnErrorKind('a generation is already running for this adventure'), 'busy')
+  // O servidor agora responde em português; sem código, o texto novo também vale.
+  assert.equal(turnErrorKind('Já há uma geração em andamento nesta aventura.'), 'busy')
 })
 
 test('narrador fora do ar: avisa e diz que o texto ficou no campo', () => {
@@ -21,6 +23,8 @@ test('narrador fora do ar: avisa e diz que o texto ficou no campo', () => {
   // Stream que só manda a mensagem (sem código) também é reconhecido.
   assert.equal(turnErrorKind('llm unreachable: ReadTimeout', {}), 'down')
   assert.equal(turnErrorKind({ message: 'LLM service unavailable', code: 'llm_unreachable' }), 'down')
+  assert.equal(turnErrorKind('IA fora do ar: ReadTimeout', {}), 'down')
+  assert.equal(turnErrorKind('A IA está indisponível agora.'), 'down')
 })
 
 test('Continuar sem texto não promete texto no campo', () => {
