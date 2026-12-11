@@ -10,6 +10,10 @@ import { equipItem, unequipItem } from '../../api/character.js'
 import { NEED_LABEL, newsItems } from '../lifeView.js'
 import { unseenNewsKey } from './worldLifeView.js'
 import { lifeButtons, npcLifeLine } from './simTabView.js'
+import SearchBox from './SearchBox.jsx'
+import { needsSearch } from './listSearch.js'
+import { filterInventory, inventoryFilters } from './inventoryView.js'
+import { vitalView } from '../vitalView.js'
 
 const PACKS = [
   { id: '', label: 'Nenhum' },
@@ -68,6 +72,9 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
   const [roll, setRoll] = useState(null)
   const [resolution, setResolution] = useState(null)
   const [weapon, setWeapon] = useState('')
+  const [itemQuery, setItemQuery] = useState('')
+  const [itemCategory, setItemCategory] = useState('')
+  const [itemTier, setItemTier] = useState('')
   const [skillCheck, setSkillCheck] = useState('')
 
   const id = adventure?.id
@@ -187,6 +194,12 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
   const proficient = Array.isArray(actor?.proficient) ? actor.proficient : []
   const needs = actor?.needs || null
   const itemInfo = Object.fromEntries((view?.items || []).map((row) => [row.name, row]))
+  const itemFilters = inventoryFilters(inventory, itemInfo, view?.item_categories)
+  // Filtro que sumiu do inventário (o último item da categoria foi embora) deixa de valer.
+  const activeCategory = itemFilters.categories.some((row) => row.id === itemCategory) ? itemCategory : ''
+  const activeTier = itemFilters.tiers.some((row) => row.id === itemTier) ? itemTier : ''
+  const shownItems = filterInventory(inventory, itemInfo, { category: activeCategory, tier: activeTier, query: itemQuery })
+  const vital = vitalView(view?.vital || actor)
   const npcNames = Object.fromEntries((life?.npcs || []).map((npc) => [npc.card_id, npc.name || npc.card_id]))
 
   const save = (body) => run(() => api.simPutActor(id, body))
@@ -200,6 +213,20 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
   return (
     <div className="flex flex-col gap-4 text-xs text-primary">
       {view && <EndingBanner adventureId={id} view={view} busy={busy} onRun={run} />}
+      {(view?.allies_down || []).map((ally) => (
+        <button
+          key={ally.name}
+          type="button"
+          disabled={busy || Boolean(vital && vital.state !== 'near_death')}
+          onClick={() => act({ kind: 'stabilize', target: ally.name })}
+          className="rounded-lg border border-danger-500/40 bg-danger-950/50 px-3 py-2 text-left text-xs font-semibold text-danger-200 disabled:opacity-40"
+        >
+          Estabilizar {ally.name}
+          <span className="block text-[11px] font-normal text-danger-300">
+            {ally.state_label}{ally.dying_turns > 0 ? `: ${ally.dying_turns} turno(s) para o socorro` : ''}
+          </span>
+        </button>
+      ))}
       <label className="flex flex-col gap-1 text-[11px] text-muted">
         Sistema
         <select
@@ -239,6 +266,7 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
           busy={busy}
           packOn={!!view.pack}
           onRun={run}
+          owner={!!view.owner}
         />
       )}
 
@@ -279,7 +307,7 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
               </div>
             )}
           </div>
-          {actor.down && <p className="text-[11px] text-danger-300">Condição: caído</p>}
+          {vital && <p className="text-[11px] text-danger-300">Condição: {vital.hint}</p>}
 
           {Array.isArray(view?.skills) && view.skills.length > 0 && (
             <div>
@@ -300,8 +328,47 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
 
           <div>
             <div className="mb-1 text-[11px] text-muted">Inventário</div>
+            {needsSearch(inventory.length, itemQuery) && (
+              <div className="mb-2">
+                <SearchBox value={itemQuery} onChange={setItemQuery} placeholder="Buscar no inventário…" />
+              </div>
+            )}
+            {(itemFilters.categories.length > 0 || itemFilters.tiers.length > 0) && (
+              <div className="mb-2 flex flex-wrap gap-1" role="group" aria-label="Filtrar o inventário">
+                {itemFilters.categories.map((row) => (
+                  <button
+                    key={`c-${row.id}`}
+                    type="button"
+                    aria-pressed={activeCategory === row.id}
+                    onClick={() => setItemCategory(activeCategory === row.id ? '' : row.id)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
+                      activeCategory === row.id ? 'border-accent-pri bg-accent-pri/15 text-primary' : 'border-subtle text-secondary hover:bg-elevated'
+                    }`}
+                  >
+                    {row.color && <span className="h-2 w-2 rounded-full" style={{ background: row.color }} aria-hidden="true" />}
+                    {row.label} <span className="text-muted">{row.count}</span>
+                  </button>
+                ))}
+                {itemFilters.tiers.map((row) => (
+                  <button
+                    key={`t-${row.id}`}
+                    type="button"
+                    aria-pressed={activeTier === row.id}
+                    onClick={() => setItemTier(activeTier === row.id ? '' : row.id)}
+                    className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                      activeTier === row.id ? 'border-warn-200 bg-warn-200/10 text-primary' : 'border-subtle text-warn-200 hover:bg-elevated'
+                    }`}
+                  >
+                    {row.label} <span className="text-muted">{row.count}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {inventory.length > 0 && shownItems.length === 0 && (
+              <p className="text-[11px] text-muted">Nenhum item com esse filtro.</p>
+            )}
             <ul className="flex flex-col gap-1">
-              {inventory.map((row) => (
+              {shownItems.map((row) => (
                 <li key={row.name} className="flex items-center justify-between gap-2">
                   <span
                     className="flex min-w-0 items-center gap-2"
@@ -316,6 +383,13 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
                       />
                     )}
                     <span>
+                    {itemInfo[row.name]?.category_color && (
+                      <span
+                        className="mr-1 inline-block h-2 w-2 rounded-full align-middle"
+                        style={{ background: itemInfo[row.name].category_color }}
+                        title={itemInfo[row.name].category}
+                      />
+                    )}
                     {row.name} × {row.qty}
                     {row.equipped && <span className="text-info"> · {row.equipped}</span>}
                     {(itemInfo[row.name]?.bonuses || []).length > 0 && (

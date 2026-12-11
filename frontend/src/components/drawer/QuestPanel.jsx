@@ -1,5 +1,8 @@
 import { useState } from 'react'
-import { createQuest, deleteQuest, transitionQuest } from '../../api/quests.js'
+import { addGoal, createQuest, deleteGoal, deleteQuest, finishGoal, transitionQuest } from '../../api/quests.js'
+import SearchBox from './SearchBox.jsx'
+import { needsSearch } from './listSearch.js'
+import { questGroups, requiresText, rewardText } from './questView.js'
 
 const STATUS_LABEL = {
   hidden: 'Oculta',
@@ -98,7 +101,174 @@ function triggerLine(trigger) {
   return `${when} → ${effect}${done}`
 }
 
-export default function QuestPanel({ adventureId, quests, triggers, busy, packOn, onRun }) {
+// Uma missão do diário. Só o dono da aventura muda status, estágios e apaga.
+function QuestCard({ adventureId, quest, rules, owner, busy, onRun }) {
+  const progress = quest.progress || { value: 0, target: 1 }
+  const ownTriggers = rules.filter((trigger) => (trigger.apply || []).some((effect) => effect.quest_id === quest.id))
+  const actions = (NEXT[quest.status] || []).filter(action => !quest.delivery || !['accepted', 'completed'].includes(action.status))
+  const locked = quest.status === 'completed' || quest.status === 'failed'
+  const reward = rewardText(quest)
+  const requires = requiresText(quest)
+  return (
+    <li className="flex flex-col gap-1 rounded-lg bg-elevated p-2">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="font-semibold">{quest.title}</div>
+          <div className="text-[11px] text-muted">{STATUS_LABEL[quest.status] || quest.status}</div>
+        </div>
+        {owner && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onRun(() => deleteQuest(adventureId, quest.id))}
+            className="text-[11px] text-danger-300 hover:underline disabled:opacity-40"
+          >
+            apagar
+          </button>
+        )}
+      </div>
+      {quest.description && <p className="text-[11px] text-secondary">{quest.description}</p>}
+      {requires && <p className="text-[11px] text-muted">{requires}</p>}
+      {reward && (
+        <p className="text-[11px] text-accent-pri">
+          <span className="text-muted">Recompensa: </span>{reward}
+        </p>
+      )}
+      <div className="text-[11px] text-muted">Progresso {progress.value}/{progress.target}</div>
+      <Bar value={progress.value || 0} max={progress.target || 1} />
+      {(quest.stages || []).length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {quest.stages.map((stage) => (
+            <li key={stage.id} className="flex items-center gap-2 text-[11px]">
+              <input
+                type="checkbox"
+                checked={!!stage.done}
+                disabled={busy || locked || !owner}
+                onChange={(e) => onRun(() => transitionQuest(adventureId, quest.id, {
+                  stage_id: stage.id,
+                  done: e.target.checked,
+                }))}
+              />
+              <span className={stage.done ? 'text-muted line-through' : ''}>{stage.title}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {ownTriggers.map((trigger) => (
+        <p key={trigger.id} className="text-[11px] text-info">{triggerLine(trigger)}</p>
+      ))}
+      {owner && actions.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {actions.map((action) => (
+            <button
+              key={action.status}
+              type="button"
+              disabled={busy}
+              onClick={() => onRun(() => transitionQuest(adventureId, quest.id, { status: action.status }))}
+              className="rounded-lg bg-accent-pri px-2 py-0.5 text-[11px] font-semibold text-canvas disabled:opacity-40"
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </li>
+  )
+}
+
+function Group({ title, rows, ...card }) {
+  if (rows.length === 0) return null
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{title} ({rows.length})</div>
+      <ul className="flex flex-col gap-2">
+        {rows.map((quest) => <QuestCard key={quest.id} quest={quest} {...card} />)}
+      </ul>
+    </div>
+  )
+}
+
+// Objetivos pessoais: só o jogador (e o dono da aventura, que apenas lê) vê.
+function Goals({ adventureId, goals, otherGoals, busy, onRun }) {
+  const [text, setText] = useState('')
+  const submit = (event) => {
+    event.preventDefault()
+    const title = text.trim()
+    if (!title || busy) return
+    onRun(async () => {
+      const next = await addGoal(adventureId, { title })
+      setText('')
+      return next
+    })
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Meus objetivos</div>
+      <p className="text-[11px] text-muted">Anotações suas: os outros jogadores não veem.</p>
+      {goals.length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {goals.map((goal) => {
+            const done = goal.status === 'completed'
+            return (
+              <li key={goal.id} className="flex items-center justify-between gap-2 rounded-lg bg-elevated px-2 py-1.5">
+                <label className="flex min-w-0 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={done}
+                    disabled={busy}
+                    onChange={(e) => onRun(() => finishGoal(adventureId, goal.id, e.target.checked))}
+                  />
+                  <span className={`min-w-0 break-words ${done ? 'text-muted line-through' : ''}`}>{goal.title}</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onRun(() => deleteGoal(adventureId, goal.id))}
+                  className="shrink-0 text-[11px] text-danger-300 hover:underline disabled:opacity-40"
+                >
+                  apagar
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <form className="flex gap-1" onSubmit={submit}>
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          maxLength={120}
+          placeholder="novo objetivo pessoal"
+          aria-label="Novo objetivo pessoal"
+          className="min-w-0 flex-1 rounded-lg border border-subtle bg-surface px-2 py-1 text-xs outline-none focus:border-accent-pri"
+        />
+        <button
+          type="submit"
+          disabled={busy || !text.trim()}
+          className="rounded-lg bg-accent-pri px-2 py-1 text-[11px] font-semibold text-canvas disabled:opacity-40"
+        >
+          +
+        </button>
+      </form>
+      {otherGoals.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <div className="text-[11px] text-muted">Objetivos dos jogadores</div>
+          <ul className="flex flex-col gap-1 text-[11px]">
+            {otherGoals.map((goal) => (
+              <li key={goal.id} className="flex justify-between gap-2">
+                <span className={goal.status === 'completed' ? 'text-muted line-through' : ''}>{goal.title}</span>
+                <span className="shrink-0 text-muted">{goal.owner_user}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function QuestPanel({ adventureId, quests, triggers, busy, packOn, onRun, owner = false }) {
+  const [query, setQuery] = useState('')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [status, setStatus] = useState('planned')
@@ -114,6 +284,9 @@ export default function QuestPanel({ adventureId, quests, triggers, busy, packOn
 
   const rows = Array.isArray(quests) ? quests : []
   const rules = Array.isArray(triggers) ? triggers : []
+  const groups = questGroups(rows, query)
+  const shared = rows.filter((quest) => !quest.personal).length
+  const card = { adventureId, rules, owner, busy, onRun }
 
   const submit = (event) => {
     event.preventDefault()
@@ -171,70 +344,28 @@ export default function QuestPanel({ adventureId, quests, triggers, busy, packOn
           O pack está desligado. As missões locais continuam salvas neste estado.
         </p>
       )}
-      {rows.length === 0 && <p className="text-[11px] text-muted">Nenhuma missão.</p>}
-      <ul className="flex flex-col gap-2">
-        {rows.map((quest) => {
-          const progress = quest.progress || { value: 0, target: 1 }
-          const ownTriggers = rules.filter((trigger) => (trigger.apply || []).some((effect) => effect.quest_id === quest.id))
-          const actions = (NEXT[quest.status] || []).filter(action => !quest.delivery || !['accepted', 'completed'].includes(action.status))
-          const locked = quest.status === 'completed' || quest.status === 'failed'
-          return (
-            <li key={quest.id} className="flex flex-col gap-1 rounded-lg bg-elevated p-2">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-semibold">{quest.title}</div>
-                  <div className="text-[11px] text-muted">{STATUS_LABEL[quest.status] || quest.status}</div>
-                </div>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onRun(() => deleteQuest(adventureId, quest.id))}
-                  className="text-[11px] text-danger-300 hover:underline disabled:opacity-40"
-                >
-                  apagar
-                </button>
-              </div>
-              {quest.description && <p className="text-[11px] text-secondary">{quest.description}</p>}
-              <div className="text-[11px] text-muted">Progresso {progress.value}/{progress.target}</div>
-              <Bar value={progress.value || 0} max={progress.target || 1} />
-              {(quest.stages || []).length > 0 && (
-                <ul className="flex flex-col gap-1">
-                  {quest.stages.map((stage) => (
-                    <li key={stage.id} className="flex items-center gap-2 text-[11px]">
-                      <input
-                        type="checkbox"
-                        checked={!!stage.done}
-                        disabled={busy || locked}
-                        onChange={(e) => onRun(() => transitionQuest(adventureId, quest.id, {
-                          stage_id: stage.id,
-                          done: e.target.checked,
-                        }))}
-                      />
-                      <span className={stage.done ? 'text-muted line-through' : ''}>{stage.title}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {ownTriggers.map((trigger) => (
-                <p key={trigger.id} className="text-[11px] text-info">{triggerLine(trigger)}</p>
-              ))}
-              <div className="flex flex-wrap gap-1">
-                {actions.map((action) => (
-                  <button
-                    key={action.status}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onRun(() => transitionQuest(adventureId, quest.id, { status: action.status }))}
-                    className="rounded-lg bg-accent-pri px-2 py-0.5 text-[11px] font-semibold text-canvas disabled:opacity-40"
-                  >
-                    {action.label}
-                  </button>
-                ))}
-              </div>
-            </li>
-          )
-        })}
-      </ul>
+      {needsSearch(rows.length, query) && (
+        <SearchBox value={query} onChange={setQuery} placeholder="Buscar missões…" />
+      )}
+      {shared === 0 && <p className="text-[11px] text-muted">Nenhuma missão.</p>}
+      {shared > 0 && query.trim() && Object.values(groups).every((list) => list.length === 0) && (
+        <p className="text-[11px] text-muted">Nada com esse nome.</p>
+      )}
+      <Group title="Ativas" rows={groups.active} {...card} />
+      <Group title="Disponíveis" rows={groups.available} {...card} />
+      {owner && <Group title="Planejadas e ocultas" rows={groups.backstage} {...card} />}
+      <Goals adventureId={adventureId} goals={groups.goals} otherGoals={owner ? groups.otherGoals : []} busy={busy} onRun={onRun} />
+      {groups.closed.length > 0 && (
+        <details className="group">
+          <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-muted">
+            Concluídas e falhadas ({groups.closed.length})
+          </summary>
+          <ul className="mt-2 flex flex-col gap-2">
+            {groups.closed.map((quest) => <QuestCard key={quest.id} quest={quest} {...card} />)}
+          </ul>
+        </details>
+      )}
+      {owner && (
       <form className="flex flex-col gap-2" onSubmit={submit}>
         <div className="text-[11px] text-muted">Nova missão</div>
         <input
@@ -345,6 +476,7 @@ export default function QuestPanel({ adventureId, quests, triggers, busy, packOn
           Criar missão
         </button>
       </form>
+      )}
     </section>
   )
 }

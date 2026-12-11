@@ -20,6 +20,19 @@ export function deleteQuest(id, questId) {
   return request(`/adventures/${id}/sim/quests/${questId}`, { method: 'DELETE' })
 }
 
+// Objetivos pessoais: cada jogador cria, conclui e apaga os próprios.
+export function addGoal(id, body) {
+  return request(`/adventures/${id}/sim/goals`, { method: 'POST', body })
+}
+
+export function finishGoal(id, goalId, done = true) {
+  return request(`/adventures/${id}/sim/goals/${goalId}/done`, { method: 'POST', body: { done } })
+}
+
+export function deleteGoal(id, goalId) {
+  return request(`/adventures/${id}/sim/goals/${goalId}`, { method: 'DELETE' })
+}
+
 export function createTrigger(id, body) {
   return request(`/adventures/${id}/sim/triggers`, { method: 'POST', body })
 }
