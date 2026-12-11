@@ -59,7 +59,7 @@ export default function ReaderPreferencesModal({ isOpen, onClose }) {
                 <div data-theme="obsidian" className="w-4 h-4 rounded-full bg-elevated border border-accent-500 mb-1.5 flex items-center justify-center">
                   {theme === 'obsidian' && <Check className="w-2.5 h-2.5 text-accent-pri" />}
                 </div>
-                <span>Obsidian</span>
+                <span>Obsidiana</span>
                 <span className="text-[10px] text-muted">Fantasia escura</span>
               </button>
 
@@ -75,7 +75,7 @@ export default function ReaderPreferencesModal({ isOpen, onClose }) {
                 <div data-theme="parchment" className="w-4 h-4 rounded-full bg-elevated border border-warn-700 mb-1.5 flex items-center justify-center">
                   {theme === 'parchment' && <Check className="w-2.5 h-2.5 text-warn-800" />}
                 </div>
-                <span>Parchment</span>
+                <span>Pergaminho</span>
                 <span className="text-[10px] text-muted">Crônica</span>
               </button>
 
@@ -143,7 +143,7 @@ export default function ReaderPreferencesModal({ isOpen, onClose }) {
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Font Size
+                Tamanho da fonte
               </label>
               <span className="text-xs font-mono font-medium text-accent-pri">
                 {readerPrefs.fontSize}px

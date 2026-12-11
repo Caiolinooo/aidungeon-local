@@ -69,7 +69,7 @@ const EFFECT_LABEL = {
   event_start: (row) => `começa evento ${row.event_id}`,
   quest_add: (row) => `nova missão ${row.title}`,
   arc_reveal: (row) => `revela segredo de ${row.arc_id}`,
-  arc_status: (row) => `arco ${row.arc_id} ${row.status}`,
+  arc_status: (row) => `arco ${row.arc_id} ${{ active: 'ativo', concluded: 'concluído', failed: 'fracassado' }[row.status] || row.status}`,
   faction: (row) => `facção ${row.faction_id} ${row.delta > 0 ? '+' : ''}${row.delta}`,
   xp: (row) => `+${row.amount} XP`,
   item: (row) => (row.qty > 0 ? `ganha ${row.name}` : `perde ${row.name}`),
@@ -86,7 +86,7 @@ const EFFECT_LABEL = {
 function effectLabel(row) {
   const fn = EFFECT_LABEL[row?.type]
   if (fn) return fn(row)
-  return row.status || (row.progress_delta ? `+${row.progress_delta}` : 'progresso')
+  return STATUS_LABEL[row.status] || row.status || (row.progress_delta ? `+${row.progress_delta}` : 'progresso')
 }
 
 function triggerLine(trigger) {
@@ -346,11 +346,11 @@ export default function QuestPanel({ adventureId, quests, triggers, busy, packOn
     <section className="flex flex-col gap-3 rounded-xl border border-subtle p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="font-semibold">Missões</div>
-        <span className="text-[11px] text-muted">{packOn ? 'Pack ligado' : 'Pack desligado'}</span>
+        <span className="text-[11px] text-muted">{packOn ? 'Pacote ligado' : 'Pacote desligado'}</span>
       </div>
       {!packOn && (
         <p className="text-[11px] text-muted">
-          O pack está desligado. As missões locais continuam salvas neste estado.
+          O pacote está desligado. As missões locais continuam salvas neste estado.
         </p>
       )}
       {needsSearch(rows.length, query) && (
@@ -446,7 +446,7 @@ export default function QuestPanel({ adventureId, quests, triggers, busy, packOn
                   onChange={(e) => setStat(e.target.value)}
                   className="rounded-lg border border-subtle bg-surface px-2 py-1 text-xs outline-none focus:border-accent-pri"
                 >
-                  {REL_STATS.map((row) => <option key={row} value={row}>{row}</option>)}
+                  {REL_STATS.map((row) => <option key={row} value={row}>{({ trust: 'confiança', fear: 'medo', affinity: 'afinidade', relationship: 'relação', distrust: 'desconfiança', desire: 'desejo', boldness: 'ousadia' })[row] || row}</option>)}
                 </select>
               </div>
             )}

@@ -195,10 +195,10 @@ export default function ColabPanel({ disabledReason, inputCls, labelCls, onChang
         </p>
         {!colab.client_saved && (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
-            <SettingField label="Client ID" labelClassName={labelCls}>
+            <SettingField label="ID do cliente" labelClassName={labelCls}>
               <input value={client.client_id} onChange={(e) => setClient({ ...client, client_id: e.target.value })} className={inputCls} autoComplete="off" />
             </SettingField>
-            <SettingField label="Client secret" labelClassName={labelCls}>
+            <SettingField label="Chave secreta do cliente" labelClassName={labelCls}>
               <input type="password" value={client.client_secret} onChange={(e) => setClient({ ...client, client_secret: e.target.value })} className={inputCls} autoComplete="new-password" />
             </SettingField>
             <button

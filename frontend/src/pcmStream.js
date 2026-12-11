@@ -54,20 +54,20 @@ function createQueue() {
     push,
     take,
     skip(n) {
-      if (take(n) == null) throw new Error('Invalid WAV: truncated chunk.')
+      if (take(n) == null) throw new Error('WAV inválido: bloco cortado.')
     },
   }
 }
 
 function parseFmt(bytes) {
-  if (bytes.byteLength < 16) throw new Error('Invalid WAV: truncated fmt.')
+  if (bytes.byteLength < 16) throw new Error('WAV inválido: fmt cortado.')
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const audioFormat = view.getUint16(0, true)
   const channels = view.getUint16(2, true)
   const sampleRate = view.getUint32(4, true)
   const bits = view.getUint16(14, true)
   if (audioFormat !== 1 || channels !== 1 || bits !== 16 || !(sampleRate > 0)) {
-    throw new Error('Invalid WAV: expected PCM16 mono.')
+    throw new Error('WAV inválido: esperado PCM16 mono.')
   }
   return { sampleRate, channels, bitsPerSample: bits }
 }
@@ -94,7 +94,7 @@ function createPcm16Parser({ onFormat, onSamples }) {
         if (queue.length < 12) return
         const hdr = queue.take(12)
         if (ascii(hdr, 0, 4) !== 'RIFF' || ascii(hdr, 8, 4) !== 'WAVE') {
-          throw new Error('Invalid WAV: expected RIFF/WAVE PCM16 mono.')
+          throw new Error('WAV inválido: esperado RIFF/WAVE PCM16 mono.')
         }
         state = 'chunk'
       } else if (state === 'chunk') {
@@ -107,7 +107,7 @@ function createPcm16Parser({ onFormat, onSamples }) {
           need = size + (size & 1)
           state = 'fmt'
         } else if (id === 'data') {
-          if (!gotFormat) throw new Error('Invalid WAV: data chunk before fmt.')
+          if (!gotFormat) throw new Error('WAV inválido: bloco data antes do fmt.')
           dataLeft = size === UNKNOWN_CHUNK ? Infinity : size
           state = 'data'
         } else {
@@ -169,7 +169,7 @@ function createPcm16Parser({ onFormat, onSamples }) {
         if (takeN > 0) await emit(queue.take(takeN))
       }
       if (!gotFormat || !gotSamples) {
-        throw new Error('Invalid WAV: PCM16 mono data missing.')
+        throw new Error('WAV inválido: faltam os dados PCM16 mono.')
       }
     },
   }
@@ -177,7 +177,7 @@ function createPcm16Parser({ onFormat, onSamples }) {
 
 export async function readPcm16Wav(response, { onFormat, onSamples } = {}) {
   if (!response?.body || typeof response.body.getReader !== 'function') {
-    throw new Error('Invalid WAV: response has no body.')
+    throw new Error('WAV inválido: resposta sem corpo.')
   }
   const parser = createPcm16Parser({ onFormat, onSamples })
   const reader = response.body.getReader()
@@ -360,7 +360,7 @@ export function createPcmPlayer({ onEnded } = {}) {
   return {
     async start(sampleRate) {
       if (stopped) return
-      if (!(sampleRate > 0)) throw new Error('Invalid sample rate.')
+      if (!(sampleRate > 0)) throw new Error('Taxa de amostragem inválida.')
       const id = ++session
       ensureVoiceOutputLoaded()
       const output = getVoiceOutput()

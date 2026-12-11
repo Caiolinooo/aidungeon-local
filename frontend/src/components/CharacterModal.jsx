@@ -813,7 +813,7 @@ export default function CharacterModal({
             </div>
 
             <label className="block">
-              <span className={labelCls}>Notas / Background</span>
+              <span className={labelCls}>Notas / História</span>
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}

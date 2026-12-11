@@ -34,7 +34,7 @@ function OpenMine({ me, onClose, onChanged }) {
     setBusy(true)
     try {
       setFlag(await setOpenTable(pick, { open, note: flag?.note || '' }))
-      toast(open ? 'Mesa aberta: ela aparece na Home das outras contas.' : 'Mesa fechada para novas entradas.')
+      toast(open ? 'Mesa aberta: ela aparece na tela inicial das outras contas.' : 'Mesa fechada para novas entradas.')
       onChanged()
     } catch (error) {
       toast(error.message)
@@ -47,7 +47,7 @@ function OpenMine({ me, onClose, onChanged }) {
     <Modal title="Abrir uma mesa minha" onClose={onClose}>
       <div className="flex flex-col gap-3">
         <p className="text-sm text-secondary">
-          Uma mesa aberta aparece na Home de todas as contas deste servidor e qualquer uma pode entrar,
+          Uma mesa aberta aparece na tela inicial de todas as contas deste servidor e qualquer uma pode entrar,
           sem código. Quem já entrou continua na mesa depois que você fechar.
         </p>
         {mine === null ? (

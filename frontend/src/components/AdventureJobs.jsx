@@ -44,7 +44,7 @@ const TYPE_LABELS = {
   npc_day_tick: 'Simulação do dia',
   npc_profile: 'Perfil dos personagens',
   world_chronicle: 'Crônica do dia',
-  card_assets: 'Assets do card',
+  card_assets: 'Imagens da ficha',
 }
 
 const CONFIG_ERROR_MESSAGE = 'Corrija a configuração de imagem antes de gerar novamente.'
@@ -135,7 +135,7 @@ export default function AdventureJobs({
       setLoadError('')
     } catch (e) {
       if (mountedRef.current && adventureRef.current === adventureId) {
-        setLoadError(e.message || 'Não foi possível carregar os jobs.')
+        setLoadError(e.message || 'Não foi possível carregar as tarefas.')
       }
     } finally {
       if (inFlightRef.current === adventureId) inFlightRef.current = null
@@ -188,10 +188,10 @@ export default function AdventureJobs({
       setJobs((prev) => prev.map((item) => (
         item.id === job.id ? { ...item, ...(updated || {}), status: updated?.status || 'canceled' } : item
       )))
-      toast(updated?.status === 'canceled' ? 'Job cancelado.' : 'Cancelamento solicitado.', 'ok')
+      toast(updated?.status === 'canceled' ? 'Tarefa cancelada.' : 'Cancelamento solicitado.', 'ok')
       fetchJobs()
     } catch (e) {
-      toast(e.message || 'Não foi possível cancelar o job.')
+      toast(e.message || 'Não foi possível cancelar a tarefa.')
       fetchJobs()
     } finally {
       setBusyId(null)
@@ -240,9 +240,9 @@ export default function AdventureJobs({
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        aria-label="Central de jobs da aventura"
+        aria-label="Central de tarefas da aventura"
         aria-expanded={open}
-        title="Jobs de imagem e simulação"
+        title="Tarefas de imagem e simulação"
         className="relative flex h-10 w-10 items-center justify-center rounded-full text-secondary transition hover:bg-elevated hover:text-primary"
       >
         {activeCount > 0
@@ -260,16 +260,16 @@ export default function AdventureJobs({
           <button
             type="button"
             className="absolute inset-0 bg-black/60 lg:bg-transparent"
-            aria-label="Fechar central de jobs"
+            aria-label="Fechar central de tarefas"
             onClick={() => setOpen(false)}
           />
         <section
-          aria-label="Jobs da aventura"
+          aria-label="Tarefas da aventura"
           className="absolute inset-y-0 right-0 z-10 flex h-full max-h-[100dvh] w-[min(22rem,calc(100%-1rem))] min-w-0 max-w-full flex-col overflow-hidden border-l border-subtle bg-surface shadow-2xl"
         >
           <div className="flex shrink-0 items-center justify-between border-b border-subtle px-3 py-2.5">
             <div>
-              <h2 className="text-sm font-semibold text-primary">Jobs da aventura</h2>
+              <h2 className="text-sm font-semibold text-primary">Tarefas da aventura</h2>
               <p className="text-[11px] text-muted">Gerações de imagem e tarefas em segundo plano</p>
             </div>
             <div className="flex items-center gap-1">
@@ -277,8 +277,8 @@ export default function AdventureJobs({
                 type="button"
                 onClick={fetchJobs}
                 disabled={loading}
-                aria-label="Atualizar jobs"
-                title="Atualizar jobs"
+                aria-label="Atualizar tarefas"
+                title="Atualizar tarefas"
                 className="rounded-lg p-2 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-40"
               >
                 <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -286,7 +286,7 @@ export default function AdventureJobs({
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                aria-label="Fechar central de jobs"
+                aria-label="Fechar central de tarefas"
                 className="rounded-lg p-2 text-secondary hover:bg-elevated hover:text-primary"
               >
                 <X className="h-4 w-4" />
@@ -303,7 +303,7 @@ export default function AdventureJobs({
 
           <div className="min-h-0 overflow-y-auto p-2">
             {visibleJobs.length === 0 && !loading ? (
-              <p className="px-3 py-8 text-center text-xs text-muted">Nenhum job registrado nesta aventura.</p>
+              <p className="px-3 py-8 text-center text-xs text-muted">Nenhuma tarefa registrada nesta aventura.</p>
             ) : (
               <ul className="space-y-2">
                 {visibleJobs.map((job) => {
@@ -392,7 +392,7 @@ export default function AdventureJobs({
             )}
             {sortedJobs.length > visibleJobs.length && (
               <p className="px-2 pb-1 pt-3 text-center text-[10px] text-muted">
-                Mostrando os 30 jobs mais recentes de {sortedJobs.length}.
+                Mostrando as 30 tarefas mais recentes de {sortedJobs.length}.
               </p>
             )}
           </div>

@@ -37,7 +37,7 @@ export async function streamGeneration(path, { body, signal, onToken, onDone, on
   if (!res.ok || !res.body) {
     if (res.status === 401) notifyUnauthorized()
     let code = ''
-    let msg = `Request failed (${res.status})`
+    let msg = `O pedido falhou (${res.status})`
     try {
       const d = await res.json()
       if (typeof d?.error?.code === 'string') code = d.error.code

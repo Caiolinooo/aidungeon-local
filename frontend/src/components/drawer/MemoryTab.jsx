@@ -90,7 +90,7 @@ export default function MemoryTab({ adventure }) {
     setRegenerating(true)
     try {
       const res = await api.regenerateMemories(adventure.id)
-      toast(`Regenerated ${res.count ?? 0} memories successfully!`, 'ok')
+      toast(`${res.count ?? 0} memórias regeradas.`, 'ok')
       load()
     } catch (e) {
       toast(e.message)
@@ -168,7 +168,7 @@ export default function MemoryTab({ adventure }) {
               Essenciais da trama (Memória)
             </span>
             <span className="block text-xs text-secondary mt-0.5">
-              Fixed context block near top of AI prompt: who you are, world lore, main objective.
+              Bloco fixo no começo do prompt da IA: quem você é, o mundo, o objetivo principal.
             </span>
           </div>
           <button
@@ -178,7 +178,7 @@ export default function MemoryTab({ adventure }) {
             className="flex shrink-0 items-center gap-1.5 rounded-lg bg-accent-pri/20 border border-accent-pri/40 px-3 py-1 text-xs font-semibold text-accent-pri hover:bg-accent-pri/30 transition disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : 'hidden'}`} />
-            <span>{syncing ? 'Syncing…' : '✨ Sincronizar a trama com a IA'}</span>
+            <span>{syncing ? 'Sincronizando…' : '✨ Sincronizar a trama com a IA'}</span>
           </button>
         </div>
         <textarea
@@ -192,17 +192,17 @@ export default function MemoryTab({ adventure }) {
         {/* Author's Note */}
         <div className="pt-2">
           <span className="block text-xs font-semibold uppercase tracking-wider text-muted">
-            Author's Note
+            Nota do autor
           </span>
           <span className="block text-xs text-secondary mt-0.5">
-            Style/tone instructions injected near the prompt bottom (high recency influence).
+            Instruções de estilo e tom que entram perto do fim do prompt (pesam mais na resposta).
           </span>
         </div>
         <textarea
           value={note}
           onChange={(e) => setNote(e.target.value)}
           rows={3}
-          placeholder="e.g. Dark fantasy, vivid sensory descriptions, maintain tense atmosphere..."
+          placeholder="ex.: Fantasia sombria, descrições sensoriais vivas, manter o clima tenso..."
           className="w-full resize-y rounded-xl border border-subtle bg-surface-input px-3 py-2 text-xs text-primary outline-none focus:border-accent-pri transition font-sans leading-relaxed"
         />
 
@@ -221,7 +221,7 @@ export default function MemoryTab({ adventure }) {
       {/* Story Summary Card */}
       <div className="rounded-xl border border-subtle bg-surface p-4 space-y-2">
         <span className="block text-xs font-semibold uppercase tracking-wider text-muted">
-          Story Summary (Rolling Overview)
+          Resumo da história (atualizado sozinho)
         </span>
         <p className="whitespace-pre-wrap rounded-lg border border-subtle bg-elevated/40 p-3 text-xs text-secondary leading-relaxed font-serif">
           {mem.story_summary || 'Ainda não há resumo — ele é mantido sozinho conforme a aventura avança.'}
@@ -237,7 +237,7 @@ export default function MemoryTab({ adventure }) {
           >
             {showBank ? <ChevronDown className="w-4 h-4 text-accent-pri" /> : <ChevronRight className="w-4 h-4 text-accent-pri" />}
             <Brain className="w-4 h-4 text-accent-pri" />
-            <span>Memory Bank ({memoriesList.length})</span>
+            <span>Banco de memória ({memoriesList.length})</span>
           </button>
 
           <div className="flex items-center gap-2">
@@ -246,7 +246,7 @@ export default function MemoryTab({ adventure }) {
               className="flex items-center gap-1 rounded-lg border border-subtle bg-elevated px-2.5 py-1 text-xs text-secondary hover:text-primary transition"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Add</span>
+              <span>Adicionar</span>
             </button>
             <button
               onClick={handleRegenerate}
@@ -255,7 +255,7 @@ export default function MemoryTab({ adventure }) {
               className="flex items-center gap-1.5 rounded-lg bg-accent-pri/20 border border-accent-pri/40 px-3 py-1 text-xs font-semibold text-accent-pri hover:bg-accent-pri/30 transition disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${regenerating ? 'animate-spin' : ''}`} />
-              <span>{regenerating ? 'Regenerating…' : 'Regenerate Bank'}</span>
+              <span>{regenerating ? 'Regerando…' : 'Regerar banco'}</span>
             </button>
           </div>
         </div>
@@ -264,7 +264,7 @@ export default function MemoryTab({ adventure }) {
           <div className="space-y-2 pt-1">
             {memoriesList.length === 0 ? (
               <p className="text-xs text-muted border border-dashed border-subtle rounded-xl p-4 text-center">
-                No memories stored yet. Memories will be extracted automatically during gameplay, or you can add manual notes above.
+                Nenhuma memória guardada ainda. Elas são extraídas sozinhas durante o jogo; você também pode adicionar notas acima.
               </p>
             ) : (
               <ul className="flex flex-col gap-2.5 max-h-96 overflow-y-auto pr-1">
@@ -278,12 +278,12 @@ export default function MemoryTab({ adventure }) {
                         {(m.seq_start != null || m.seq_end != null) && (
                           <span className="flex items-center gap-1 rounded-md bg-accent-pri/10 border border-accent-pri/30 px-2 py-0.5 text-[10px] font-mono font-medium text-accent-pri">
                             <Clock className="w-2.5 h-2.5" />
-                            <span>Actions {m.seq_start ?? '1'}–{m.seq_end ?? '?'}</span>
+                            <span>Ações {m.seq_start ?? '1'}–{m.seq_end ?? '?'}</span>
                           </span>
                         )}
                         {m.embedding_dim && (
                           <span className="rounded-md bg-surface border border-subtle px-1.5 py-0.5 text-[10px] font-mono text-muted">
-                            Vector ({m.embedding_dim}d)
+                            Vetor ({m.embedding_dim}d)
                           </span>
                         )}
                       </div>
@@ -326,7 +326,7 @@ export default function MemoryTab({ adventure }) {
           <div className="space-y-4 text-primary">
             <label className="block">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted">
-                Memory Text
+                Texto da memória
               </span>
               <textarea
                 value={memoryForm.text}
@@ -340,28 +340,28 @@ export default function MemoryTab({ adventure }) {
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted">
-                  Start Action #
+                  Ação inicial nº
                 </span>
                 <input
                   type="number"
                   min="1"
                   value={memoryForm.seq_start}
                   onChange={(e) => setMemoryForm({ ...memoryForm, seq_start: e.target.value })}
-                  placeholder="e.g. 1"
+                  placeholder="ex.: 1"
                   className="w-full rounded-xl border border-subtle bg-surface px-3 py-2 text-xs text-primary outline-none focus:border-accent-pri transition"
                 />
               </label>
 
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted">
-                  End Action #
+                  Ação final nº
                 </span>
                 <input
                   type="number"
                   min="1"
                   value={memoryForm.seq_end}
                   onChange={(e) => setMemoryForm({ ...memoryForm, seq_end: e.target.value })}
-                  placeholder="e.g. 10"
+                  placeholder="ex.: 10"
                   className="w-full rounded-xl border border-subtle bg-surface px-3 py-2 text-xs text-primary outline-none focus:border-accent-pri transition"
                 />
               </label>

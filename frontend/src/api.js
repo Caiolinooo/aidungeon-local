@@ -110,7 +110,7 @@ function pause(ms, signal) {
 
 async function parseError(res) {
   let code = 'http_error'
-  let message = `Request failed (${res.status})`
+  let message = `O pedido falhou (${res.status})`
   let hint = ''
   if (res.status === 502 && !(res.headers.get('content-type') || '').includes('application/json')) {
     return new ApiError(502, 'server_restarting',
@@ -157,7 +157,7 @@ export async function request(path, { method = 'GET', body, signal, headers } = 
   const contentType = res.headers.get('content-type') || ''
   if (!contentType.includes('application/json')) {
     throw new ApiError(res.status, 'invalid_response',
-      'Backend returned a non-JSON response — it is probably running an older version. Restart it (parar.bat → iniciar.bat).')
+      'O servidor devolveu uma resposta que não é JSON — deve estar numa versão antiga. Reinicie (parar.bat → iniciar.bat).')
   }
   return res.json()
 }
@@ -494,7 +494,7 @@ export const api = {
       throw new ApiError(
         res.status,
         'invalid_response',
-        'Backend returned a non-notebook response — it is probably running an older version.',
+        'O servidor devolveu uma resposta que não é um notebook — deve estar numa versão antiga.',
       )
     }
     return blob

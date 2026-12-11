@@ -223,7 +223,7 @@ function renderBell(out, note, level, sr) {
 // Sintetiza o laço do tema: Float32Array mono em `sampleRate`, pico ≤ 0,8.
 export function renderTheme(themeOrId, { sampleRate = SAMPLE_RATE } = {}) {
   const theme = typeof themeOrId === 'string' ? themeById(themeOrId) : themeOrId
-  if (!theme) throw new Error(`unknown theme: ${themeOrId}`)
+  if (!theme) throw new Error(`tema desconhecido: ${themeOrId}`)
   const { notes, seconds, beat } = composeTheme(theme)
   const sr = sampleRate
   const out = new Float32Array(Math.round(seconds * sr))

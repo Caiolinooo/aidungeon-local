@@ -20,10 +20,10 @@ test('prévia vira blocos: entra, muda, sai, sem destino e limite', () => {
   })
   assert.deepEqual(sections.map((section) => section.key), ['adds', 'changes', 'removes', 'dangling', 'limits'])
   assert.deepEqual(sections[0].lines, [
-    'Card novo: Taverna', '2 rotas novas no mapa', '1 gatilho: t1', 'Troca de nomes: Elara', 'Muda instruções à IA'])
+    'Ficha nova: Taverna', '2 rotas novas no mapa', '1 gatilho: t1', 'Troca de nomes: Elara', 'Muda instruções à IA'])
   assert.deepEqual(sections[1].lines, [
     'Ferreiro · texto: Forja espadas. → Forja ferraduras.', 'Ferreiro · fixado: não → sim'])
-  assert.deepEqual(sections[2].lines, ['Card: Cais', 'items: Carta selada'])
+  assert.deepEqual(sections[2].lines, ['Ficha: Cais', 'items: Carta selada'])
   assert.deepEqual(sections[3].lines, ['character: Ninguém: alvo não encontrado: nada a alterar'])
   assert.deepEqual(sections[4].lines, ['gatilhos: 140 (máximo 120)'])
 })

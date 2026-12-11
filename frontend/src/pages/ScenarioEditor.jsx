@@ -421,7 +421,7 @@ export default function ScenarioEditor() {
     opRef.current = true
     setPending('copy')
     try {
-      const created = await api.createScenario({ ...payload(), title: `${form.title.trim()} (copy)` })
+      const created = await api.createScenario({ ...payload(), title: `${form.title.trim()} (cópia)` })
       toast('Cenário duplicado.', 'ok')
       navigate(`/scenarios/${created.id}/edit`)
     } catch (e) {
@@ -508,7 +508,7 @@ export default function ScenarioEditor() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
         <p className="text-red-300">
-          {error.status === 0 ? 'Não foi possível falar com o servidor. Is it running?' : error.message}
+          {error.status === 0 ? 'Não foi possível falar com o servidor. Ele está no ar?' : error.message}
         </p>
         <div className="flex gap-2">
           <button onClick={load} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-600">
@@ -619,7 +619,7 @@ export default function ScenarioEditor() {
           <input
             value={form.image_style}
             onChange={(e) => setForm((f) => ({ ...f, image_style: e.target.value }))}
-            placeholder="e.g. dark cinematic photography, neon rain"
+            placeholder="ex.: dark cinematic photography, neon rain"
             className={inputCls}
           />
         </label>
@@ -633,7 +633,7 @@ export default function ScenarioEditor() {
             value={form.tags}
             onChange={(tags) => setForm((f) => ({ ...f, tags }))}
             disabled={busy}
-            placeholder="e.g. fantasy"
+            placeholder="ex.: fantasia"
           />
         </div>
 

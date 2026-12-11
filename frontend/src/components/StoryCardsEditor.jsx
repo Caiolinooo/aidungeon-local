@@ -56,7 +56,7 @@ export default function StoryCardsEditor({
             <input
               value={card.title ?? ''}
               onChange={(e) => patch(i, { title: e.target.value })}
-              placeholder="Title"
+              placeholder="Título"
               disabled={busy}
               className={`${inputCls} min-w-[10rem] flex-1`}
             />
@@ -75,7 +75,7 @@ export default function StoryCardsEditor({
                 title="Enriquecer esta ficha com a IA"
                 className="shrink-0 rounded-lg border border-zinc-700 px-3 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
               >
-                ✨ AI
+                ✨ IA
               </button>
             )}
             <button

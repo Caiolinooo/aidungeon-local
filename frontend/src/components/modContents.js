@@ -48,7 +48,7 @@ export function previewSections(preview) {
   const adds = preview.adds || {}
   const many = (n, one, plural) => `${n} ${n === 1 ? one : plural}`
   const added = [
-    ...(adds.cards || []).map((title) => `Card novo: ${title}`),
+    ...(adds.cards || []).map((title) => `Ficha nova: ${title}`),
     adds.links ? many(adds.links, 'rota nova no mapa', 'rotas novas no mapa') : '',
     (adds.triggers || []).length ? `${many(adds.triggers.length, 'gatilho', 'gatilhos')}: ${adds.triggers.slice(0, 8).join(', ')}${adds.triggers.length > 8 ? '…' : ''}` : '',
     (adds.replacements || []).length ? `Troca de nomes: ${adds.replacements.slice(0, 8).join(', ')}${adds.replacements.length > 8 ? '…' : ''}` : '',
@@ -58,7 +58,7 @@ export function previewSections(preview) {
   ].filter(Boolean)
   const changed = (preview.changes || []).flatMap((row) => (row.fields || []).map((field) =>
     `${row.label} · ${FIELD_NAMES[field.field] || field.field}: ${shown(field.before)} → ${shown(field.after)}`))
-  const removed = (preview.removes || []).map((row) => (row.kind === 'card' ? `Card: ${row.label}` : row.label))
+  const removed = (preview.removes || []).map((row) => (row.kind === 'card' ? `Ficha: ${row.label}` : row.label))
   const dangling = (preview.dangling || []).map((row) => `${row.label}: ${row.reason}`)
   const limits = (preview.limits || []).map((row) => `${row.what}: ${row.count} (máximo ${row.max})`)
   return [

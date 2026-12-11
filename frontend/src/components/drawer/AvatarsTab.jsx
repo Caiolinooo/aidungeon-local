@@ -166,7 +166,7 @@ export default function AvatarsTab({ adventure }) {
         </div>
       </dl>
       {status && (
-        <p className="mt-2 text-[10px] uppercase tracking-wide text-red-400">{status}</p>
+        <p className="mt-2 text-[10px] uppercase tracking-wide text-red-400">{({ dead: 'morto', missing: 'desaparecido', injured: 'ferido', alive: 'vivo' })[status] || status}</p>
       )}
     </div>
   )

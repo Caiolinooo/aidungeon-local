@@ -52,13 +52,13 @@ export default function DetailsTab({ adventure, onAdventureChange }) {
   }, [toast])
 
   const rows = [
-    ['Source', adventure.source === 'import' ? 'Imported backup' : 'New'],
-    ['Actions', adventure.actions?.length ?? '—'],
+    ['Origem', adventure.source === 'import' ? 'Backup importado' : 'Nova'],
+    ['Ações', adventure.actions?.length ?? '—'],
     ['Fichas', adventure.story_cards?.length ?? '—'],
-    ['Memories', adventure.memories?.length ?? '—'],
-    ['Third person', adventure.third_person ? 'Yes' : 'No (2nd person)'],
-    ['Created', fmtDate(adventure.created_at)],
-    ['Updated', fmtDate(adventure.updated_at)],
+    ['Memórias', adventure.memories?.length ?? '—'],
+    ['Terceira pessoa', adventure.third_person ? 'Sim' : 'Não (2ª pessoa)'],
+    ['Criada', fmtDate(adventure.created_at)],
+    ['Atualizada', fmtDate(adventure.updated_at)],
   ]
 
   // Download autenticado: <a href> não leva o header Authorization (Bearer),
@@ -139,7 +139,7 @@ export default function DetailsTab({ adventure, onAdventureChange }) {
       </div>
 
       <div>
-        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">Description</span>
+        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">Descrição</span>
         <p className="whitespace-pre-wrap text-sm text-secondary">{adventure.description || '—'}</p>
       </div>
 
@@ -230,7 +230,7 @@ export default function DetailsTab({ adventure, onAdventureChange }) {
         disabled={exporting}
         className="mt-2 rounded-lg border border-subtle px-4 py-2 text-center text-sm text-secondary hover:bg-surface disabled:opacity-50"
       >
-        {exporting ? 'Exporting…' : '⬇ Export backup (.zip — AI Dungeon format)'}
+        {exporting ? 'Exportando…' : '⬇ Exportar backup (.zip — formato AI Dungeon)'}
       </button>
 
       <button

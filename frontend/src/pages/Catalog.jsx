@@ -70,7 +70,7 @@ function Row({ title, hint, items, onOpen, onAuthor, testid }) {
 }
 
 function kindLabel(kind) {
-  return kind === 'adventure' ? 'Aventura' : 'Scenario'
+  return kind === 'adventure' ? 'Aventura' : 'Cenário'
 }
 
 const RULES_LABEL = { d20: 'Regras d20', d100: 'Regras d100' }
@@ -767,7 +767,7 @@ export default function Catalog({ onPlay, onRemix }) {
                   </div>
                   {remixNote && remixNote.publicationId === detail.id && (
                     <p className="text-sm text-zinc-400">
-                      Scenario {remixNote.scenarioId} · publicação {remixNote.publicationId} v{remixNote.version}
+                      Cenário {remixNote.scenarioId} · publicação {remixNote.publicationId} v{remixNote.version}
                     </p>
                   )}
                   {canEdit && controls && (
@@ -801,7 +801,7 @@ export default function Catalog({ onPlay, onRemix }) {
             aria-label="Tipo"
             className={inputCls}
           >
-            <option value="scenario">Scenario</option>
+            <option value="scenario">Cenário</option>
             <option value="adventure">Aventura</option>
           </select>
           <input

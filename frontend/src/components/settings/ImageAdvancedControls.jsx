@@ -16,7 +16,7 @@ export default function ImageAdvancedControls({ form, onChange, inputCls, labelC
       </SettingField>
       {form.provider === 'sdwebui' && (
         <>
-          <SettingField label="CFG Scale" labelClassName={labelCls}>
+          <SettingField label="Escala CFG" labelClassName={labelCls}>
             <input type="number" min="1" max="30" step="0.5" value={form.cfg_scale} onChange={(e) => update({ cfg_scale: e.target.value })} className={inputCls} />
           </SettingField>
           <SettingField label="Denoise img2img" labelClassName={labelCls}>
