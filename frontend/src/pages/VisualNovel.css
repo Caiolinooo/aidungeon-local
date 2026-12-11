@@ -553,8 +553,38 @@ button.vn-person .vn-person-name {
   color: rgb(var(--accent-primary-rgb));
 }
 
+/* Uma fala por botão: entram enquanto o narrador escreve. */
+.vn-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.vn-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  min-height: 2.25rem;
+  font-size: 0.78rem;
+}
+
+.vn-line-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vn-line.is-on {
+  border-color: rgb(var(--accent-primary-rgb));
+  color: rgb(var(--accent-primary-rgb));
+}
+
 @media (max-width: 640px) {
-  .vn-voice .vn-btn {
+  .vn-voice .vn-btn,
+  .vn-line {
     min-height: 2.75rem;
   }
 }

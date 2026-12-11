@@ -91,7 +91,8 @@ export function createLineVoice({ adventureId = '', onState, onError, deps = {} 
   // Resolve true quando a linha tocou até o fim; false se foi cortada, vazia
   // ou falhou (o erro vai para onError).
   // plan: pede ao servidor os trechos da narração (narrador + falas de NPC com
-  // voz no card); sem plano, a linha inteira sai na voz dada.
+  // voz no card); sem plano, a linha inteira sai na voz dada. Também aceita uma
+  // função (signal) → {segments}, para quem já sabe que trecho planejar.
   async function speak(text, { voice = null, key = text, plan = false } = {}) {
     stop()
     let parts = lineParts(text, voice)
@@ -109,7 +110,9 @@ export function createLineVoice({ adventureId = '', onState, onError, deps = {} 
     try {
       if (plan) {
         try {
-          const planned = await planFor(speakableLine(text), ctrl.signal)
+          const planned = await (typeof plan === 'function'
+            ? plan(ctrl.signal)
+            : planFor(speakableLine(text), ctrl.signal))
           const segments = Array.isArray(planned?.segments) ? planned.segments : []
           const fromPlan = segments.flatMap((segment) => lineParts(segment?.text, segment?.voice || voice)
             .map((part) => ({ ...part, emotion: segment?.emotion || part.emotion })))
