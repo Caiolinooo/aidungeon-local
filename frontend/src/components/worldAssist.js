@@ -1,5 +1,6 @@
 // Lógica pura dos dois assistentes do Studio: o que edita o mundo do cenário
-// (proposta em JSON Patch) e o do dono dentro da partida (cards e fichas).
+// (proposta em JSON Patch) e o do dono dentro da partida (cards, fichas, mundo,
+// missões, facções, eventos e mapa).
 
 const MAX_HISTORY = 8
 const TONES = { add: 'add', remove: 'remove', replace: 'change' }
@@ -54,12 +55,19 @@ export function entryRows(entries) {
   }))
 }
 
+// Onde cada tipo de mudança do assistente da partida mexe.
+const SAVE_KINDS = {
+  card: 'Card', actor: 'Ficha', world: 'Mundo', quest: 'Missão', faction: 'Facção', event: 'Evento',
+  arc: 'Arco', trigger: 'Gatilho', flag: 'Marca', place: 'Mapa', route: 'Mapa',
+}
+
 /** Proposta do assistente da partida: o que dá para confirmar e o que ficou de fora. */
 export function saveProposalView(proposal) {
   if (!proposal) return null
   const rows = (proposal.changes || []).map((row, index) => ({
     key: `${index}-${row.label || row.kind || ''}`,
     ok: !row.error,
+    tag: SAVE_KINDS[row.kind] || '',
     text: row.error || row.text || row.label || '',
   }))
   const changes = (proposal.changes || []).filter((row) => !row.error && row.change).map((row) => row.change)
