@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
+import { Users, X } from 'lucide-react'
 import { api } from '../api.js'
 import * as coopApi from '../api/coop.js'
 import { SEAT_OPTIONS, TIMER_OPTIONS, seatsText, timerLabel } from './coopTable.js'
 import Modal from './Modal.jsx'
+import { Field, SectionTitle, SettingRow, Switch, btnPrimary, inputCls } from './modalUi.jsx'
 import { useToast } from './Toast.jsx'
 
 const SHARE_ERRORS = {
@@ -167,185 +169,146 @@ export default function ShareModal({ adventureId, owner, onClose, onChanged }) {
     listed.push({ name, role: 'member' })
   }
 
+  const card = 'rounded-xl border border-subtle bg-surface/60 p-3'
+  const selectCls = 'min-h-11 shrink-0 rounded-lg border border-subtle bg-elevated px-2 text-sm text-primary outline-none focus:border-accent-pri disabled:opacity-50 sm:min-h-10'
   return (
-    <Modal title="👥 Compartilhar aventura" onClose={onClose} minimizable>
-      <div className="flex flex-col gap-4">
-        <ul className="flex max-h-52 flex-col gap-1.5 overflow-y-auto">
-          {!sharing && listed.length === 0 ? (
-            <li className="text-sm text-zinc-500">Carregando…</li>
-          ) : listed.length === 0 ? (
-            <li className="text-sm text-zinc-500">Nenhum participante.</li>
-          ) : listed.map((p) => (
-            <li
-              key={`${p.role}-${p.name}`}
-              className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-800/50 px-3 py-2"
-            >
-              <span className="truncate text-sm text-zinc-100">{p.name}</span>
-              {p.role === 'owner' ? (
-                <span className="shrink-0 rounded bg-zinc-700 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-300">
-                  dono
-                </span>
-              ) : p.role === 'share' ? (
-                <button
-                  type="button"
-                  onClick={() => remove(p.name)}
-                  disabled={busy}
-                  aria-label={`Remover ${p.name}`}
-                  title={`Remover ${p.name}`}
-                  className="shrink-0 rounded px-2 py-1 text-sm text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100 disabled:opacity-40"
-                >
-                  ✕
-                </button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+    <Modal title="Compartilhar aventura" icon={Users} onClose={onClose} minimizable>
+      <div className="flex flex-col gap-5">
+        <section>
+          <SectionTitle>Quem está na mesa</SectionTitle>
+          <ul className="flex max-h-52 flex-col gap-1.5 overflow-y-auto">
+            {!sharing && listed.length === 0 ? (
+              <li className="text-sm text-muted">Carregando…</li>
+            ) : listed.length === 0 ? (
+              <li className="text-sm text-muted">Nenhum participante.</li>
+            ) : listed.map((p) => (
+              <li
+                key={`${p.role}-${p.name}`}
+                className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-subtle bg-surface/60 pl-3 pr-1"
+              >
+                <span className="truncate text-sm text-primary">{p.name}</span>
+                {p.role === 'owner' ? (
+                  <span className="mr-2 shrink-0 rounded bg-zinc-700 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-300">
+                    dono
+                  </span>
+                ) : p.role === 'share' ? (
+                  <button
+                    type="button"
+                    onClick={() => remove(p.name)}
+                    disabled={busy}
+                    aria-label={`Remover ${p.name}`}
+                    title={`Remover ${p.name}`}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-zinc-700 hover:text-primary disabled:opacity-40"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
 
         <form
           onSubmit={(e) => {
             e.preventDefault()
             add()
           }}
-          className="flex gap-2"
         >
-          <input
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="nome de usuário"
-            autoComplete="off"
-            aria-label="Usuário para compartilhar"
-            className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-600"
-          />
-          <button
-            type="submit"
-            disabled={busy || !username.trim()}
-            className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
-          >
-            Adicionar
-          </button>
-        </form>
-
-        <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-sm font-medium text-zinc-100">🎲 Jogo por turno</div>
-              <p className="mt-0.5 text-xs text-zinc-500">os jogadores alternam a vez a cada ação</p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={!!sharing?.turn_mode}
-              aria-label="Jogo por turno"
-              disabled={!sharing || savingTurn}
-              onClick={toggleTurn}
-              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
-                sharing?.turn_mode ? 'bg-accent-pri' : 'bg-zinc-700'
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
-                  sharing?.turn_mode ? 'translate-x-5' : 'translate-x-0'
-                }`}
+          <Field label="Convidar pelo nome de usuário" as="div">
+            <div className="flex gap-2">
+              <input
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="nome de usuário"
+                autoComplete="off"
+                aria-label="Usuário para compartilhar"
+                className={`${inputCls} min-w-0 flex-1`}
               />
-            </button>
-          </div>
-          {sharing?.turn_mode ? (
-            <p className="mt-2 text-xs font-medium text-accent-pri">
-              Vez de {sharing.turn_user || '—'}
-            </p>
-          ) : null}
-          {sharing?.turn_mode && tableOwner ? (
-            <label className="mt-2 flex items-center justify-between gap-3 text-xs text-zinc-400">
-              <span>Passar a vez sozinho depois de</span>
-              <select
-                value={table.turn_timeout_s || 0}
-                disabled={savingTable}
-                onChange={(e) => setRule({ turn_timeout_s: Number(e.target.value) })}
-                aria-label="Tempo de cada vez"
-                className="rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-emerald-600"
-              >
-                {TIMER_OPTIONS.map((s) => (
-                  <option key={s} value={s}>{s ? timerLabel(s) : 'nunca'}</option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-        </div>
-
-        {tableOwner && (
-          <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-zinc-100">Lugares na mesa</div>
-                <p className="mt-0.5 text-xs text-zinc-500">{seatsText(table)} ocupados, contando você</p>
-              </div>
-              <select
-                value={table.max_seats || 5}
-                disabled={savingTable}
-                onChange={(e) => setRule({ max_seats: Number(e.target.value) })}
-                aria-label="Limite de lugares na mesa"
-                className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-emerald-600"
-              >
-                {SEAT_OPTIONS.map((n) => (
-                  <option key={n} value={n} disabled={n < (table.seats_taken || 1)}>{n} lugares</option>
-                ))}
-              </select>
-            </div>
-            <div className="mt-3 flex items-center justify-between gap-3 border-t border-zinc-800 pt-3">
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-zinc-100">Combate entre jogadores</div>
-                <p className="mt-0.5 text-xs text-zinc-500">
-                  {table.pvp
-                    ? 'um jogador pode atacar ou roubar o personagem de outro'
-                    : 'desligado: as regras recusam ataque e roubo contra outro jogador'}
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={!!table.pvp}
-                aria-label="Combate entre jogadores"
-                disabled={savingTable}
-                onClick={() => setRule({ pvp: !table.pvp })}
-                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
-                  table.pvp ? 'bg-accent-pri' : 'bg-zinc-700'
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
-                    table.pvp ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
+              <button type="submit" disabled={busy || !username.trim()} className={btnPrimary}>
+                {busy ? 'Aguarde…' : 'Adicionar'}
               </button>
             </div>
-          </div>
-        )}
+          </Field>
+        </form>
 
-        <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-sm font-medium text-zinc-100">Modo DM</div>
-              <p className="mt-0.5 text-xs text-zinc-500">ações dos jogadores esperam a sua aprovação</p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={!!sharing?.dm_mode}
-              aria-label="Modo DM"
-              disabled={!sharing || savingDm}
-              onClick={toggleDm}
-              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
-                sharing?.dm_mode ? 'bg-accent-pri' : 'bg-zinc-700'
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
-                  sharing?.dm_mode ? 'translate-x-5' : 'translate-x-0'
-                }`}
+        <section className="flex flex-col gap-2">
+          <SectionTitle className="mb-0">Regras da mesa</SectionTitle>
+          <div className={card}>
+            <SettingRow title="Jogo por turno" hint="Os jogadores alternam a vez a cada ação.">
+              <Switch
+                checked={!!sharing?.turn_mode}
+                label="Jogo por turno"
+                disabled={!sharing || savingTurn}
+                onChange={toggleTurn}
               />
-            </button>
+            </SettingRow>
+            {sharing?.turn_mode ? (
+              <p className="mt-2 text-xs font-medium text-accent-pri">
+                Vez de {sharing.turn_user || '—'}
+              </p>
+            ) : null}
+            {sharing?.turn_mode && tableOwner ? (
+              <label className="mt-2 flex items-center justify-between gap-3 border-t border-subtle pt-2 text-sm text-secondary">
+                <span>Passar a vez sozinho depois de</span>
+                <select
+                  value={table.turn_timeout_s || 0}
+                  disabled={savingTable}
+                  onChange={(e) => setRule({ turn_timeout_s: Number(e.target.value) })}
+                  aria-label="Tempo de cada vez"
+                  className={selectCls}
+                >
+                  {TIMER_OPTIONS.map((s) => (
+                    <option key={s} value={s}>{s ? timerLabel(s) : 'nunca'}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
           </div>
-        </div>
+
+          {tableOwner && (
+            <div className={card}>
+              <SettingRow title="Lugares na mesa" hint={`${seatsText(table)} ocupados, contando você.`}>
+                <select
+                  value={table.max_seats || 5}
+                  disabled={savingTable}
+                  onChange={(e) => setRule({ max_seats: Number(e.target.value) })}
+                  aria-label="Limite de lugares na mesa"
+                  className={selectCls}
+                >
+                  {SEAT_OPTIONS.map((n) => (
+                    <option key={n} value={n} disabled={n < (table.seats_taken || 1)}>{n} lugares</option>
+                  ))}
+                </select>
+              </SettingRow>
+              <div className="mt-3 border-t border-subtle pt-3">
+                <SettingRow
+                  title="Combate entre jogadores"
+                  hint={table.pvp
+                    ? 'Um jogador pode atacar ou roubar o personagem de outro.'
+                    : 'Desligado: as regras recusam ataque e roubo contra outro jogador.'}
+                >
+                  <Switch
+                    checked={!!table.pvp}
+                    label="Combate entre jogadores"
+                    disabled={savingTable}
+                    onChange={() => setRule({ pvp: !table.pvp })}
+                  />
+                </SettingRow>
+              </div>
+            </div>
+          )}
+
+          <div className={card}>
+            <SettingRow title="Modo mestre" hint="As ações dos jogadores esperam a sua aprovação.">
+              <Switch
+                checked={!!sharing?.dm_mode}
+                label="Modo mestre"
+                disabled={!sharing || savingDm}
+                onChange={toggleDm}
+              />
+            </SettingRow>
+          </div>
+        </section>
       </div>
     </Modal>
   )

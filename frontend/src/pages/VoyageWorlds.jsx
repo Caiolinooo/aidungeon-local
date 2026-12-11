@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { ExternalLink } from 'lucide-react'
 
 import { api, request } from '../api.js'
+import { btnPrimary, btnSecondary } from '../components/modalUi.jsx'
 import PublicWorldSetup from '../components/PublicWorldSetup.jsx'
 import VoyageBrowser, { DetailDialog } from '../components/VoyageBrowser.jsx'
 
@@ -33,13 +35,28 @@ function WorldDialog({ world, labels, onClose, onGenre }) {
   }
 
   return (
-    <DetailDialog item={world} label={world.title} onClose={onClose} testId="voyage-world-dialog">
+    <DetailDialog
+      item={world}
+      label={world.title}
+      onClose={onClose}
+      testId="voyage-world-dialog"
+      footer={(
+        <>
+          <button type="button" disabled={busy} onClick={() => importPremise(false)} className={btnSecondary}>
+            Importar premissa
+          </button>
+          <button type="button" disabled={busy} onClick={() => importPremise(true)} className={btnPrimary}>
+            {busy ? 'Aguarde…' : 'Gerar mundo jogável'}
+          </button>
+        </>
+      )}
+    >
       <div className="flex flex-wrap gap-1">
         {world.genres.map((genre) => (
           <button
             key={genre}
             onClick={() => onGenre(genre)}
-            className="rounded-full border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 hover:border-emerald-600 hover:text-emerald-300"
+            className="min-h-9 rounded-full border border-zinc-700 px-3 text-xs text-zinc-300 hover:border-emerald-600 hover:text-emerald-300"
           >
             {labels[genre] || genre}
           </button>
@@ -51,30 +68,10 @@ function WorldDialog({ world, labels, onClose, onGenre }) {
       <p className="text-xs text-zinc-500">
         O catálogo público mostra só o começo da sinopse. O mundo completo fica no Voyage.
       </p>
-      <div className="flex flex-wrap gap-2">
-        <button
-          disabled={busy}
-          onClick={() => importPremise(true)}
-          className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-        >
-          {busy ? 'Aguarde…' : 'Gerar mundo jogável'}
-        </button>
-        <button
-          disabled={busy}
-          onClick={() => importPremise(false)}
-          className="rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:border-emerald-600 disabled:opacity-50"
-        >
-          Importar premissa
-        </button>
-        <a
-          href={world.url}
-          target="_blank"
-          rel="noreferrer"
-          className="rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:border-emerald-600"
-        >
-          Abrir no Voyage ↗
-        </a>
-      </div>
+      <a href={world.url} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1.5 self-start text-sm text-emerald-400 hover:underline">
+        Abrir no Voyage
+        <ExternalLink className="h-4 w-4" aria-hidden="true" />
+      </a>
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       <PublicWorldSetup world={world} />
     </DetailDialog>

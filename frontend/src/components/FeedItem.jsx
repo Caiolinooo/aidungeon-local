@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api.js'
 import Modal from './Modal.jsx'
+import { btnRow } from './modalUi.jsx'
 import { useToast } from './Toast.jsx'
 import ClipActions from './ClipActions.jsx'
 import { useSceneClip } from './useSceneClip.js'
@@ -31,7 +32,7 @@ import {
 } from '../liveNarration.js'
 import { emotionForLine, splitNarration } from '../ttsText.js'
 import { loosenProse, proseBlocks } from '../prose.js'
-import { Edit2, Volume2, Square, Loader2, Eye, EyeOff, MessageCircle } from 'lucide-react'
+import { Edit2, Volume2, Square, Loader2, Eye, EyeOff, Film, Image as ImageIcon, MessageCircle } from 'lucide-react'
 import TurnMenu from './TurnMenu.jsx'
 import { shortName, speakerCard, turnMenuItems, turnTalkCards } from './feedTalk.js'
 
@@ -733,7 +734,12 @@ function SeeImageCard({ action, adventureId = '' }) {
       )}
 
       {fullOpen && frameUrl && (
-        <Modal title={frameIsVideo ? 'Ver — clipe da cena' : 'Ver — ilustração da cena'} onClose={() => setFullOpen(false)} wide>
+        <Modal
+          title={frameIsVideo ? 'Clipe da cena' : 'Ilustração da cena'}
+          icon={frameIsVideo ? Film : ImageIcon}
+          onClose={() => setFullOpen(false)}
+          wide
+        >
           {concealed ? (
             <HiddenImageNotice onShow={() => setConcealed(false)} tall />
           ) : frameIsVideo ? (
@@ -759,12 +765,12 @@ function SeeImageCard({ action, adventureId = '' }) {
             </div>
           )}
           {rawPrompt && (
-            <div className="mt-3 flex items-start justify-between gap-3 rounded-lg border border-subtle bg-elevated/50 p-3">
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-subtle bg-surface/60 p-3">
               <p className="text-xs italic text-secondary">{displayCaption}</p>
               <button
                 type="button"
                 onClick={copyPrompt}
-                className="shrink-0 rounded-lg border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-primary hover:bg-elevated"
+                className={btnRow}
               >
                 {copied ? 'Copiado' : 'Copiar prompt'}
               </button>

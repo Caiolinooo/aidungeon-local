@@ -3,6 +3,7 @@ import { api } from '../../api.js'
 import { useConfirm } from '../../confirm.jsx'
 import { useToast } from '../Toast.jsx'
 import Modal from '../Modal.jsx'
+import { btnPrimary, btnSecondary } from '../modalUi.jsx'
 import {
   Brain,
   RefreshCw,
@@ -321,7 +322,18 @@ export default function MemoryTab({ adventure }) {
       {editingMemory && (
         <Modal
           title={editingMemory === 'new' ? 'Nova memória' : 'Editar memória'}
+          icon={Brain}
           onClose={() => setEditingMemory(null)}
+          footer={(
+            <>
+              <button type="button" onClick={() => setEditingMemory(null)} className={btnSecondary}>
+                Cancelar
+              </button>
+              <button type="button" onClick={saveMemoryItem} disabled={memorySaving} className={btnPrimary}>
+                {memorySaving ? 'Salvando…' : 'Salvar memória'}
+              </button>
+            </>
+          )}
         >
           <div className="space-y-4 text-primary">
             <label className="block">
@@ -333,7 +345,7 @@ export default function MemoryTab({ adventure }) {
                 onChange={(e) => setMemoryForm({ ...memoryForm, text: e.target.value })}
                 rows={5}
                 placeholder="Evento-chave, segredo revelado ou mudança duradoura da história..."
-                className="w-full resize-y rounded-xl border border-subtle bg-surface px-3 py-2 text-xs text-primary outline-none focus:border-accent-pri transition leading-relaxed"
+                className="w-full resize-y rounded-lg border border-subtle bg-surface px-3 py-2 text-sm leading-relaxed text-primary outline-none transition focus:border-accent-pri"
               />
             </label>
 
@@ -348,7 +360,7 @@ export default function MemoryTab({ adventure }) {
                   value={memoryForm.seq_start}
                   onChange={(e) => setMemoryForm({ ...memoryForm, seq_start: e.target.value })}
                   placeholder="ex.: 1"
-                  className="w-full rounded-xl border border-subtle bg-surface px-3 py-2 text-xs text-primary outline-none focus:border-accent-pri transition"
+                  className="w-full rounded-lg border border-subtle bg-surface px-3 py-2 text-sm text-primary outline-none transition focus:border-accent-pri"
                 />
               </label>
 
@@ -362,27 +374,9 @@ export default function MemoryTab({ adventure }) {
                   value={memoryForm.seq_end}
                   onChange={(e) => setMemoryForm({ ...memoryForm, seq_end: e.target.value })}
                   placeholder="ex.: 10"
-                  className="w-full rounded-xl border border-subtle bg-surface px-3 py-2 text-xs text-primary outline-none focus:border-accent-pri transition"
+                  className="w-full rounded-lg border border-subtle bg-surface px-3 py-2 text-sm text-primary outline-none transition focus:border-accent-pri"
                 />
               </label>
-            </div>
-
-            <div className="mt-4 flex justify-end gap-2 border-t border-subtle pt-3">
-              <button
-                type="button"
-                onClick={() => setEditingMemory(null)}
-                className="rounded-xl border border-subtle px-4 py-2 text-xs text-secondary hover:bg-elevated transition"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={saveMemoryItem}
-                disabled={memorySaving}
-                className="rounded-xl bg-accent-pri px-4 py-2 text-xs font-semibold text-canvas hover:bg-accent-hov shadow transition disabled:opacity-50"
-              >
-                {memorySaving ? 'Salvando…' : 'Salvar memória'}
-              </button>
             </div>
           </div>
         </Modal>

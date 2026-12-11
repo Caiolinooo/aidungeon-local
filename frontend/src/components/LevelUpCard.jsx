@@ -3,20 +3,21 @@ import { CircleArrowUp } from 'lucide-react'
 import { api } from '../api.js'
 import { chooseTitle, chooseTrait, spendAttribute } from '../api/character.js'
 import Modal from './Modal.jsx'
+import { btnPrimary, labelCls } from './modalUi.jsx'
 import { useToast } from './Toast.jsx'
 import { levelUpModel } from './levelUpView.js'
 
 // Cartão de evolução: abre quando o turno sobe o nível. Aqui o jogador gasta
 // os pontos de atributo, escolhe os traços liberados e o título que quer usar.
 
-const PRIMARY = 'rounded-lg bg-accent-pri px-3 py-1.5 text-xs font-semibold text-canvas transition hover:bg-accent-hov disabled:opacity-40'
-const CHIP = 'rounded-full border px-3 py-1 text-xs transition disabled:opacity-40'
+const PRIMARY = 'inline-flex min-h-9 items-center rounded-lg bg-accent-pri px-3 text-xs font-semibold text-canvas transition hover:bg-accent-hov disabled:opacity-40'
+const CHIP = 'min-h-9 rounded-full border px-3 text-xs transition disabled:opacity-40'
 
 function Section({ title, note, children }) {
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold text-primary">{title}</h3>
+        <h3 className={labelCls}>{title}</h3>
         {note && <span className="text-[11px] text-info">{note}</span>}
       </div>
       {children}
@@ -53,7 +54,24 @@ export default function LevelUpCard({ adventureId, version = 0, onClose, onOpenS
   const model = levelUpModel(view)
   const heading = model ? `Nível ${model.level}` : 'Evolução'
   return (
-    <Modal title={heading} onClose={onClose} minimizable={false}>
+    <Modal
+      title={heading}
+      icon={CircleArrowUp}
+      onClose={onClose}
+      minimizable={false}
+      footer={model ? (
+        <>
+          {onOpenSheet && (
+            <button type="button" onClick={onOpenSheet} className="mr-auto min-h-11 text-xs font-semibold text-accent-pri hover:underline sm:min-h-10">
+              Abrir a ficha
+            </button>
+          )}
+          <button type="button" onClick={onClose} className={btnPrimary}>
+            {model.pending ? 'Gastar depois' : 'Pronto'}
+          </button>
+        </>
+      ) : undefined}
+    >
       {!model && (
         <p className="text-sm text-muted">
           {failed ? 'Não deu para carregar a ficha agora.' : view ? 'Ainda não há personagem nesta aventura.' : 'Carregando…'}
@@ -169,17 +187,6 @@ export default function LevelUpCard({ adventureId, version = 0, onClose, onOpenS
               </div>
             </Section>
           )}
-
-          <div className="flex items-center justify-between gap-3 border-t border-subtle pt-3">
-            {onOpenSheet ? (
-              <button type="button" onClick={onOpenSheet} className="text-xs text-accent-pri hover:underline">
-                Abrir a ficha
-              </button>
-            ) : <span />}
-            <button type="button" onClick={onClose} className={PRIMARY}>
-              {model.pending ? 'Gastar depois' : 'Pronto'}
-            </button>
-          </div>
         </div>
       )}
     </Modal>

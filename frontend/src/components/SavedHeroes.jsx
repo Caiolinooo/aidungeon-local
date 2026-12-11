@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Edit2, Trash2 } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
+import { Edit2, Trash2, UserRound } from 'lucide-react'
 
 import { deleteHero, fetchHeroPortrait, updateHero } from '../api/heroes.js'
 import { useNpcVoices } from '../hooks/useNpcVoices.js'
@@ -7,6 +7,7 @@ import { fallbackArt, initialOf } from '../pages/homeEntry.js'
 import NpcVoicePreview from './drawer/NpcVoicePreview.jsx'
 import { heroFacts, heroHasProgress, heroVoiceName, heroVoiceOptions } from './heroView.js'
 import Modal from './Modal.jsx'
+import { Field, btnPrimary, btnSecondary } from './modalUi.jsx'
 import { useToast } from './Toast.jsx'
 
 const focusRing =
@@ -190,51 +191,54 @@ function HeroEditModal({ hero, voiceOptions = [], onClose, onSaved }) {
     }
   }
 
+  const formId = useId()
   return (
-    <Modal title="Editar herói" onClose={onClose}>
-      <form onSubmit={save} className="flex flex-col gap-3 text-sm text-secondary">
-        <label className="flex flex-col gap-1">Nome
+    <Modal
+      title="Editar herói"
+      icon={UserRound}
+      onClose={onClose}
+      footer={(
+        <>
+          <button type="button" onClick={onClose} className={btnSecondary}>Cancelar</button>
+          <button type="submit" form={formId} disabled={saving || !name.trim()} className={btnPrimary}>
+            {saving ? 'Salvando…' : 'Salvar'}
+          </button>
+        </>
+      )}
+    >
+      <form id={formId} onSubmit={save} className="flex flex-col gap-4 text-sm text-secondary">
+        <Field label="Nome">
           <input className={field} value={name} maxLength={80} required onChange={(event) => setName(event.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1">Classe ou papel
+        </Field>
+        <Field label="Classe ou papel">
           <input className={field} value={classRole} maxLength={80} onChange={(event) => setClassRole(event.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1">História
+        </Field>
+        <Field label="História">
           <textarea className={field} rows={4} value={background} maxLength={4000} onChange={(event) => setBackground(event.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1">Aparência
+        </Field>
+        <Field label="Aparência">
           <textarea className={field} rows={3} value={appearance} maxLength={4000} onChange={(event) => setAppearance(event.target.value)} />
-        </label>
-        <div className="flex items-end gap-2">
-          <label className="flex min-w-0 flex-1 flex-col gap-1">Voz
-            <select className={field} value={voice} onChange={(event) => setVoice(event.target.value)}>
-              {heroVoiceOptions(voiceOptions, voice).map((item) => (
-                <option key={item.id || 'sem-voz'} value={item.id}>{item.name}</option>
-              ))}
-            </select>
-          </label>
-          <NpcVoicePreview name={name} description={background} voice={voice} />
+        </Field>
+        <div>
+          <div className="flex items-end gap-2">
+            <Field label="Voz" className="min-w-0 flex-1">
+              <select className={field} value={voice} onChange={(event) => setVoice(event.target.value)}>
+                {heroVoiceOptions(voiceOptions, voice).map((item) => (
+                  <option key={item.id || 'sem-voz'} value={item.id}>{item.name}</option>
+                ))}
+              </select>
+            </Field>
+            <NpcVoicePreview name={name} description={background} voice={voice} />
+          </div>
+          <p className="mt-1 text-xs text-muted">A voz acompanha o herói nas próximas aventuras em que ele entrar.</p>
         </div>
-        <p className="text-xs text-muted">A voz acompanha o herói nas próximas aventuras em que ele entrar.</p>
         {hasProgress && (
-          <label className="flex min-h-11 cursor-pointer items-start gap-2">
-            <input type="checkbox" className="mt-0.5 accent-accent-600" checked={forget} onChange={(event) => setForget(event.target.checked)} />
+          <label className="flex min-h-11 cursor-pointer items-start gap-2.5">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-accent-600" checked={forget} onChange={(event) => setForget(event.target.checked)} />
             <span>Esquecer o que ele {heroFacts({ ...hero, class: '' })}</span>
           </label>
         )}
         <p className="text-xs text-muted">Mudar aqui não altera as aventuras em que este herói já está.</p>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className={`min-h-11 rounded-lg border border-subtle px-4 text-sm text-secondary hover:bg-surface ${focusRing}`}>
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={saving || !name.trim()}
-            className={`min-h-11 rounded-lg bg-accent-pri px-4 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50 ${focusRing}`}
-          >
-            {saving ? 'Salvando…' : 'Salvar'}
-          </button>
-        </div>
       </form>
     </Modal>
   )

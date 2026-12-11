@@ -14,6 +14,7 @@ import { Download, ListMusic, Music, Trash2, Upload } from 'lucide-react'
 import { fetchTrackFile, getSoundtrack } from '../../api/soundtrack.js'
 import { VOICE_EVENT, voicesActive } from '../../pcmStream.js'
 import Modal from '../Modal.jsx'
+import { btnSecondary } from '../modalUi.jsx'
 import SoundtrackLibrary from './SoundtrackLibrary.jsx'
 import { applyTurnMusic, chooseSource, sourceKey, sourceLine } from './soundtrackAuto.js'
 import { DEFAULT_THEME, THEMES } from './soundtrackMusic.js'
@@ -467,10 +468,15 @@ export default function SoundtrackControl({ campaignId, sceneTheme = '' }) {
       )}
 
       {libraryOpen && createPortal(
-        <Modal title="Trilha desta campanha" onClose={() => setLibraryOpen(false)} wide minimizable={false}>
-          <div className="max-h-[70dvh] overflow-y-auto pr-1">
-            <SoundtrackLibrary scope="adventure" id={campaignId} onChanged={onLibraryChanged} />
-          </div>
+        <Modal
+          title="Trilha desta campanha"
+          icon={Music}
+          onClose={() => setLibraryOpen(false)}
+          wide
+          minimizable={false}
+          footer={<button type="button" onClick={() => setLibraryOpen(false)} className={btnSecondary}>Fechar</button>}
+        >
+          <SoundtrackLibrary scope="adventure" id={campaignId} onChanged={onLibraryChanged} />
         </Modal>,
         document.body,
       )}

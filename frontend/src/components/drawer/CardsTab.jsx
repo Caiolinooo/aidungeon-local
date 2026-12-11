@@ -3,6 +3,7 @@ import { useConfirm } from '../../confirm.jsx'
 import { api } from '../../api.js'
 import { useToast } from '../Toast.jsx'
 import Modal from '../Modal.jsx'
+import { btnPrimary, btnRow, btnSecondary } from '../modalUi.jsx'
 import TagInput from '../TagInput.jsx'
 import {
   Search,
@@ -18,6 +19,9 @@ import {
   ChevronDown,
   X,
   RefreshCw,
+  BookOpen,
+  Globe,
+  Sparkles,
 } from 'lucide-react'
 
 const EMPTY_FORM = {
@@ -392,7 +396,8 @@ export default function CardsTab({ adventure }) {
             className="flex items-center gap-1.5 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs font-semibold text-secondary hover:text-primary hover:bg-elevated transition disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${aiCreating ? 'animate-spin' : 'hidden'}`} />
-            <span>{aiCreating ? 'Criando…' : '🌐 Ficha com IA'}</span>
+            {!aiCreating && <Globe className="h-3.5 w-3.5" aria-hidden="true" />}
+            <span>{aiCreating ? 'Criando…' : 'Ficha com IA'}</span>
           </button>
           <button
             onClick={() => openEditor(null)}
@@ -645,8 +650,19 @@ export default function CardsTab({ adventure }) {
       {editing && (
         <Modal
           title={editing === 'new' ? 'Nova ficha' : `Editar: ${editing.title || 'Sem título'}`}
+          icon={BookOpen}
           onClose={() => setEditing(null)}
           wide
+          footer={(
+            <>
+              <button type="button" onClick={() => setEditing(null)} className={btnSecondary}>
+                Cancelar
+              </button>
+              <button type="button" onClick={save} disabled={saving || enriching} className={btnPrimary}>
+                {saving ? 'Salvando…' : 'Salvar ficha'}
+              </button>
+            </>
+          )}
         >
           <div className="flex flex-col gap-4 text-primary">
             <label className="block">
@@ -679,8 +695,8 @@ export default function CardsTab({ adventure }) {
                 </select>
               </label>
 
-              <div className="flex flex-col justify-end gap-2 pb-1">
-                <label className="flex items-center gap-2 text-xs text-secondary cursor-pointer">
+              <div className="flex flex-col justify-end">
+                <label className="flex min-h-9 items-center gap-2 text-xs text-secondary cursor-pointer">
                   <input
                     type="checkbox"
                     checked={form.pinned}
@@ -689,7 +705,7 @@ export default function CardsTab({ adventure }) {
                   />
                   <span>Fixada (sempre no contexto da IA)</span>
                 </label>
-                <label className="flex items-center gap-2 text-xs text-secondary cursor-pointer">
+                <label className="flex min-h-9 items-center gap-2 text-xs text-secondary cursor-pointer">
                   <input
                     type="checkbox"
                     checked={form.use_for_character_creation}
@@ -725,18 +741,21 @@ export default function CardsTab({ adventure }) {
               />
             </label>
 
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-subtle pt-3">
-              <div className="flex items-center gap-2">
+            <div className="rounded-xl border border-subtle bg-surface/60 p-3">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Ajuda da IA</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <button
                   type="button"
                   onClick={() => { setAiText(''); setAiBox(aiBox === 'enrich' ? '' : 'enrich') }}
                   disabled={enriching || saving}
-                  className="flex items-center gap-1.5 rounded-xl border border-accent-pri/40 bg-accent-pri/20 px-3 py-2 text-xs font-semibold text-accent-pri hover:bg-accent-pri/30 transition disabled:opacity-50"
+                  className="flex min-h-10 items-center gap-1.5 rounded-lg border border-accent-pri/40 bg-accent-pri/20 px-3 text-xs font-semibold text-accent-pri hover:bg-accent-pri/30 transition disabled:opacity-50"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${enriching ? 'animate-spin' : 'hidden'}`} />
-                  <span>{enriching ? 'Enriquecendo…' : '✨ Enriquecer com IA'}</span>
+                  {enriching
+                    ? <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    : <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
+                  <span>{enriching ? 'Enriquecendo…' : 'Enriquecer com IA'}</span>
                 </button>
-                <label className="flex items-center gap-1.5 text-xs text-secondary cursor-pointer">
+                <label className="flex min-h-10 items-center gap-1.5 text-xs text-secondary cursor-pointer">
                   <input
                     type="checkbox"
                     checked={webOn}
@@ -744,37 +763,21 @@ export default function CardsTab({ adventure }) {
                     disabled={enriching}
                     className="accent-emerald-600 rounded"
                   />
-                  <span>🌐 web</span>
+                  <span>Pesquisar na web</span>
                 </label>
-                {aiBox === 'enrich' && (
-                  <span className="flex items-center gap-1">
-                    <input
-                      value={aiText}
-                      onChange={(e) => setAiText(e.target.value)}
-                      placeholder="Instrução (opcional)"
-                      className="rounded-lg border border-subtle bg-surface px-2 py-1 text-xs text-primary outline-none focus:border-accent-pri"
-                    />
-                    <button type="button" className="text-xs underline" onClick={() => enrichWithAi(aiText)}>Confirmar</button>
-                  </span>
-                )}
               </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditing(null)}
-                  className="rounded-xl border border-subtle px-4 py-2 text-xs text-secondary hover:bg-elevated transition"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={save}
-                  disabled={saving || enriching}
-                  className="rounded-xl bg-accent-pri px-4 py-2 text-xs font-semibold text-canvas hover:bg-accent-hov shadow transition disabled:opacity-50"
-                >
-                  {saving ? 'Salvando…' : 'Salvar ficha'}
-                </button>
-              </div>
+              {aiBox === 'enrich' && (
+                <div className="mt-2 flex items-center gap-2">
+                  <input
+                    value={aiText}
+                    onChange={(e) => setAiText(e.target.value)}
+                    placeholder="O que a IA deve acrescentar ou mudar"
+                    aria-label="Instrução para a IA (opcional)"
+                    className="min-w-0 flex-1 rounded-lg border border-subtle bg-surface px-3 py-2 text-xs text-primary outline-none focus:border-accent-pri"
+                  />
+                  <button type="button" className={btnRow} onClick={() => enrichWithAi(aiText)}>Confirmar</button>
+                </div>
+              )}
             </div>
             {webSources.length > 0 && (
               <div className="rounded-xl border border-subtle bg-elevated/40 p-3">

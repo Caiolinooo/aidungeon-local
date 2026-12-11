@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { ArrowLeft, RefreshCw, Sparkles } from 'lucide-react'
 import { api } from '../api.js'
 import { useToast } from './Toast.jsx'
 import Modal from './Modal.jsx'
+import { btnPrimary, btnSecondary } from './modalUi.jsx'
 import TagInput from './TagInput.jsx'
 import StoryCardsEditor from './StoryCardsEditor.jsx'
 
@@ -65,13 +67,13 @@ function explainError(err) {
 }
 
 function stageFor(elapsedSec, webMode, deepCharacters) {
-  if (elapsedSec < 4 && webMode !== 'off') return '🌐 Buscando na web…'
-  if (elapsedSec < 25 || !deepCharacters) return '✍️ Escrevendo o cenário…'
-  return '🃏 Montando as fichas…'
+  if (elapsedSec < 4 && webMode !== 'off') return 'Buscando na web…'
+  if (elapsedSec < 25 || !deepCharacters) return 'Escrevendo o cenário…'
+  return 'Montando as fichas…'
 }
 
 const miniBtnCls =
-  'shrink-0 rounded-md border border-subtle px-2 py-0.5 text-[11px] text-secondary hover:bg-surface hover:text-primary disabled:opacity-40'
+  'inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-subtle px-2.5 text-[11px] font-medium text-secondary hover:bg-surface hover:text-primary disabled:opacity-40'
 
 export default function GenerateAdventureModal({ onClose }) {
   const toast = useToast()
@@ -421,7 +423,7 @@ export default function GenerateAdventureModal({ onClose }) {
 
   const inputCls =
     'w-full rounded-lg border border-subtle bg-surface px-3 py-2 text-sm text-primary outline-none focus:border-accent-pri disabled:opacity-60'
-  const labelCls = 'text-xs font-semibold uppercase tracking-wide text-muted'
+  const labelCls = 'text-xs font-semibold uppercase tracking-wider text-muted'
   const hintCls = 'block text-xs text-muted'
 
   const refineBox = (field, placeholder) => (
@@ -453,7 +455,8 @@ export default function GenerateAdventureModal({ onClose }) {
       title="Refinar este campo sem perder o resto do rascunho"
       className={miniBtnCls}
     >
-      {regen === field ? '… gerando' : '↻ Refinar'}
+      <RefreshCw className={`h-3 w-3 ${regen === field ? 'animate-spin' : ''}`} aria-hidden="true" />
+      {regen === field ? 'Gerando…' : 'Refinar'}
     </button>
   )
 
@@ -475,7 +478,40 @@ export default function GenerateAdventureModal({ onClose }) {
   const selectedRules = String(selectedRuleset?.rules || '').slice(0, 4000)
 
   return (
-    <Modal title="Gerar com IA" onClose={closeModal} wide>
+    <Modal
+      title="Gerar com IA"
+      icon={Sparkles}
+      onClose={closeModal}
+      wide
+      footer={!draft ? (
+        <>
+          <span className="mr-auto min-w-0 basis-full text-xs text-muted sm:basis-0 sm:grow" role="status">
+            {generating
+              ? `${stage || 'Gerando…'} 2 a 6 minutos com o modelo local.`
+              : 'Nada é salvo até você clicar em Criar aventura.'}
+          </span>
+          <button type="button" onClick={closeModal} disabled={creating} className={btnSecondary}>
+            Cancelar
+          </button>
+          <button type="button" onClick={generate} disabled={generating || brief.trim().length < 3} className={btnPrimary}>
+            {generating ? 'Gerando…' : 'Gerar rascunho'}
+          </button>
+        </>
+      ) : (
+        <>
+          {!draft.title?.trim() && (
+            <p className="mr-auto min-w-0 basis-full text-xs text-warn-200 sm:basis-0 sm:grow">O título é obrigatório para criar a aventura.</p>
+          )}
+          <button type="button" onClick={() => setDraft(null)} disabled={busy} className={btnSecondary}>
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Outra ideia
+          </button>
+          <button type="button" onClick={create} disabled={busy || !draft.title?.trim()} className={btnPrimary}>
+            {creating ? 'Criando…' : 'Criar aventura'}
+          </button>
+        </>
+      )}
+    >
       {panelError && (
         <div className="mb-3 rounded-lg border border-danger-800 bg-danger-950/60 p-3 text-sm">
           <p className="whitespace-pre-line">{panelError.message}</p>
@@ -655,7 +691,7 @@ export default function GenerateAdventureModal({ onClose }) {
                       onClick={() => setHeroStep((step) => Math.max(0, step - 1))}
                       className={miniBtnCls}
                     >
-                      Voltar
+                      Anterior
                     </button>
                     <button
                       type="button"
@@ -744,36 +780,13 @@ export default function GenerateAdventureModal({ onClose }) {
               </label>
             </div>
           </fieldset>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-muted">
-              {generating
-                ? `${stage || 'Gerando…'} 2 a 6 minutos com o modelo local.`
-                : 'Nada é salvo até você clicar em Criar aventura.'}
-            </span>
-            <div className="flex gap-2">
-              <button
-                onClick={closeModal}
-                disabled={creating}
-                className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-surface disabled:opacity-50"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={generate}
-                disabled={generating || brief.trim().length < 3}
-                className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50"
-              >
-                {generating ? 'Gerando…' : 'Gerar rascunho'}
-              </button>
-            </div>
-          </div>
         </div>
       ) : (
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
           {!!draft.web_sources?.length && (
             <div className="rounded-lg border border-subtle bg-elevated/40 px-3 py-2">
               <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
-                🌐 Fontes consultadas
+                Fontes consultadas
               </div>
               <ul className="flex flex-col gap-1 text-sm">
                 {draft.web_sources.map((s, i) => {
@@ -902,29 +915,6 @@ export default function GenerateAdventureModal({ onClose }) {
               </button>
               {regenBtn('story_cards')}
             </StoryCardsEditor>
-          </div>
-
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setDraft(null)}
-              className="text-sm text-muted hover:text-secondary"
-            >
-              ← Outra ideia
-            </button>
-            <div className="flex flex-col items-end gap-1">
-              {!draft.title?.trim() && (
-                <p className="text-xs text-warn-200">O título é obrigatório para criar a aventura.</p>
-              )}
-              <button
-                type="button"
-                onClick={create}
-                disabled={busy || !draft.title?.trim()}
-                className="rounded-lg bg-accent-pri px-5 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50"
-              >
-                {creating ? 'Criando…' : 'Criar aventura'}
-              </button>
-            </div>
           </div>
         </fieldset>
       )}

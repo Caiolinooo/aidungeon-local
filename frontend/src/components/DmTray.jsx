@@ -8,7 +8,7 @@ export default function DmTray({ enabled, isDm, intents, busy, onApprove, onReje
   if (!isDm && pending.length === 0) {
     return (
       <p className="border-t border-subtle bg-surface/95 px-4 py-2 text-xs text-muted">
-        Modo DM: sua ação vai para o mestre antes de entrar na história.
+        Modo mestre: sua ação vai para o mestre antes de entrar na história.
       </p>
     )
   }

@@ -9,7 +9,9 @@ import { useEffect, useRef, useState } from 'react'
 import { listMyImages } from '../api/media.js'
 import { KIND_FILTERS, countText, emptyText, kindLabel, searchParams } from '../pages/galleryView.js'
 import GalleryThumb from './GalleryThumb.jsx'
+import { Images } from 'lucide-react'
 import Modal from './Modal.jsx'
+import { EmptyState, Field, btnSecondary, inputCls } from './modalUi.jsx'
 
 const PAGE = 60
 
@@ -39,16 +41,25 @@ export default function ImagePicker({ title = 'Escolher da galeria', kind = '', 
 
   const items = data?.items || []
   return (
-    <Modal title={title} onClose={onClose} wide minimizable={false}>
-      <div className="flex flex-col gap-2">
-        <input
-          type="search"
-          value={filters.q}
-          onChange={(event) => setFilters((f) => ({ ...f, q: event.target.value }))}
-          placeholder="Buscar por personagem, lugar ou descrição"
-          aria-label="Buscar na galeria"
-          className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-600"
-        />
+    <Modal
+      title={title}
+      icon={Images}
+      onClose={onClose}
+      wide
+      minimizable={false}
+      footer={<button type="button" onClick={onClose} className={btnSecondary}>Cancelar</button>}
+    >
+      <div className="flex flex-col gap-3">
+        <Field label="Buscar na galeria">
+          <input
+            type="search"
+            value={filters.q}
+            onChange={(event) => setFilters((f) => ({ ...f, q: event.target.value }))}
+            placeholder="Personagem, lugar ou descrição"
+            aria-label="Buscar na galeria"
+            className={inputCls}
+          />
+        </Field>
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Tipo de imagem">
           {KIND_FILTERS.map((option) => (
             <button
@@ -56,7 +67,7 @@ export default function ImagePicker({ title = 'Escolher da galeria', kind = '', 
               type="button"
               aria-pressed={filters.kind === option.id}
               onClick={() => setFilters((f) => ({ ...f, kind: option.id }))}
-              className={`rounded-full border px-2.5 py-0.5 text-xs ${
+              className={`min-h-9 rounded-full border px-3 text-xs ${
                 filters.kind === option.id
                   ? 'border-emerald-600 bg-emerald-900/40 text-emerald-200'
                   : 'border-zinc-700 text-zinc-300 hover:bg-zinc-800'
@@ -65,7 +76,7 @@ export default function ImagePicker({ title = 'Escolher da galeria', kind = '', 
               {option.label}
             </button>
           ))}
-          <label className="ml-auto flex items-center gap-1 text-xs text-zinc-400">
+          <label className="ml-auto flex min-h-9 cursor-pointer items-center gap-1.5 text-xs text-secondary">
             <input
               type="checkbox"
               checked={filters.scope === 'favorites'}
@@ -75,10 +86,14 @@ export default function ImagePicker({ title = 'Escolher da galeria', kind = '', 
             Só favoritas
           </label>
         </div>
-        <p className="text-xs text-zinc-500" role="status">
-          {error || (loading ? 'Carregando…' : items.length ? countText(items.length, data?.total || 0) : emptyText(filters))}
-        </p>
-        <ul className="grid max-h-[50dvh] grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
+        {!error && !loading && items.length === 0 ? (
+          <EmptyState icon={Images} title={emptyText(filters)} />
+        ) : (
+          <p className={`text-xs ${error ? 'text-red-300' : 'text-muted'}`} role="status">
+            {error || (loading ? 'Carregando…' : countText(items.length, data?.total || 0))}
+          </p>
+        )}
+        <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
           {items.map((item) => (
             <li key={item.id}>
               <button

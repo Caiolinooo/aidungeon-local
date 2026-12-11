@@ -29,8 +29,8 @@ import {
 import { fileProblem, formatBytes } from './soundtrackStore.js'
 import { fileSafe, saveBlob, themeWav } from './soundtrackWav.js'
 
-const field = 'min-w-0 rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-emerald-600'
-const ghost = 'inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2 py-1 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50'
+const field = 'min-h-9 min-w-0 rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-emerald-600'
+const ghost = 'inline-flex min-h-9 items-center gap-1 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50'
 const EXT = { 'audio/mpeg': '.mp3', 'audio/ogg': '.ogg', 'audio/wav': '.wav', 'audio/mp4': '.m4a', 'audio/aac': '.aac', 'audio/flac': '.flac', 'audio/webm': '.webm' }
 
 function errorText(error, fallback) {
