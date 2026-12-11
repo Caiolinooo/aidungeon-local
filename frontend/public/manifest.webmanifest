@@ -1,7 +1,8 @@
 {
   "name": "AI Dungeon Local",
   "short_name": "AIDungeon",
-  "description": "Self-hosted interactive storytelling with 100% local LLMs",
+  "description": "Contos interativos em servidor próprio, com modelos locais",
+  "lang": "pt-BR",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
