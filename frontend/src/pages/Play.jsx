@@ -936,6 +936,7 @@ export default function Play() {
     const notifyCoop = () => window.dispatchEvent(new CustomEvent('aidl:coop-sync', { detail: id }))
     es.addEventListener('coop_changed', notifyCoop)
     es.addEventListener('coop_typing', (ev) => window.dispatchEvent(new CustomEvent('aidl:coop-typing', { detail: { id, ...parse(ev) } })))
+    es.addEventListener('maintenance', (e) => window.dispatchEvent(new CustomEvent('aidl:maintenance', { detail: e.data })))
     es.addEventListener('ready', notifyCoop)
     es.addEventListener('intent_pending', onIntentPending)
     es.addEventListener('intent_approved', onIntentClosed)
@@ -2082,6 +2083,7 @@ export default function Play() {
                     <MenuItem icon={Upload} onClick={() => { setMobileMenuOpen(false); setPublishOpen(true) }}>
                       Publicar
                     </MenuItem>
+                    <MenuItem icon={BookOpen} onClick={() => { setMobileMenuOpen(false); window.dispatchEvent(new CustomEvent('aidl:share-scene', { detail: { adventureId: id } })) }}>Compartilhar cena</MenuItem>
                     <MenuItem icon={Puzzle} onClick={() => { setMobileMenuOpen(false); setModsOpen(true) }}>
                       Mods
                     </MenuItem>

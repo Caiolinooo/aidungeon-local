@@ -26,8 +26,17 @@ function query(params) {
   return text ? `?${text}` : ''
 }
 
-export function listPublications({ q, tag, sort, limit } = {}) {
-  return request(`/publications${query({ q, tag, sort, limit })}`)
+// Filtros: q (aceita "frase exata"), tag, tags (a,b), sort (new|likes|plays|updated),
+// author, rating (livre,12,16,18), mods, bookmarked, following, revised, mine.
+export function listPublications({
+  q, tag, tags, sort, limit, author, rating, mods, bookmarked, following, revised, mine,
+} = {}) {
+  const flag = (value) => (value ? 'true' : '')
+  return request(`/publications${query({
+    q, tag, tags, sort, limit, author, rating,
+    mods: flag(mods), bookmarked: flag(bookmarked), following: flag(following),
+    revised: flag(revised), mine: flag(mine),
+  })}`)
 }
 
 export function getPublication(id) {
@@ -38,10 +47,58 @@ export function getPublicationVersion(id, version) {
   return request(`/publications/${encodeURIComponent(id)}/versions/${version}`)
 }
 
-export function publishPublication({ kind, source_id, cover_image }) {
+// title/description/tags sobrepõem a origem e entram no snapshot da versão;
+// status/visibility/remixable/content_rating/long_description são os
+// controles do autor (os mesmos de patchPublication).
+export function publishPublication({ kind, source_id, cover_image, ...extra }) {
   const body = { kind, source_id }
   if (cover_image) body.cover_image = cover_image
+  for (const key of ['title', 'description', 'tags', 'status', 'visibility', 'remixable',
+    'content_rating', 'long_description']) {
+    if (extra[key] != null) body[key] = extra[key]
+  }
   return request('/publications', { method: 'POST', body })
+}
+
+export function patchPublication(id, changes) {
+  return request(`/publications/${encodeURIComponent(id)}`, { method: 'PATCH', body: changes })
+}
+
+export function setBookmark(id, saved) {
+  return request(`/publications/${encodeURIComponent(id)}/bookmark`, {
+    method: saved ? 'PUT' : 'DELETE',
+  })
+}
+
+// { items, summary: {average, count, versions}, can_rate, can_reply, my_adventures }
+export function listFeedback(id) {
+  return request(`/publications/${encodeURIComponent(id)}/feedback`)
+}
+
+export function postFeedback(id, { rating, comment = '', version, adventure_id, turn_seq }) {
+  const body = { rating, comment }
+  if (version != null) body.version = version
+  if (adventure_id) body.adventure_id = adventure_id
+  if (turn_seq != null && turn_seq !== '') body.turn_seq = Number(turn_seq)
+  return request(`/publications/${encodeURIComponent(id)}/feedback`, { method: 'POST', body })
+}
+
+export function replyFeedback(id, feedbackId, text) {
+  return request(
+    `/publications/${encodeURIComponent(id)}/feedback/${encodeURIComponent(feedbackId)}/reply`,
+    { method: 'PUT', body: { text } },
+  )
+}
+
+export function deleteFeedback(id, feedbackId) {
+  return request(
+    `/publications/${encodeURIComponent(id)}/feedback/${encodeURIComponent(feedbackId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export function getAnalytics(id) {
+  return request(`/publications/${encodeURIComponent(id)}/analytics`)
 }
 
 export function deletePublication(id) {

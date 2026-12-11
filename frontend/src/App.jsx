@@ -3,6 +3,8 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import AuthGate from './components/AuthGate.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import OfflineBanner from './components/OfflineBanner.jsx'
+import MaintenanceBanner from './components/MaintenanceBanner.jsx'
+import SceneShareHost from './components/SceneShareHost.jsx'
 import { ToastProvider } from './components/Toast.jsx'
 import { ThemeProvider } from './themeContext.jsx'
 import Login from './pages/Login.jsx'
@@ -18,6 +20,8 @@ const Mods = lazy(() => import('./pages/Mods.jsx'))
 const Rulesets = lazy(() => import('./pages/Rulesets.jsx'))
 const VisualNovel = lazy(() => import('./pages/VisualNovel.jsx'))
 const JoinTable = lazy(() => import('./pages/JoinTable.jsx'))
+const Profile = lazy(() => import('./pages/Profile.jsx'))
+const SharedScene = lazy(() => import('./pages/SharedScene.jsx'))
 
 const routeFallback = (
   <div className="flex h-full items-center justify-center text-sm text-secondary">Carregando…</div>
@@ -33,6 +37,7 @@ export default function App() {
       <ToastProvider>
         <div className="flex h-full flex-col">
           <OfflineBanner />
+          <MaintenanceBanner />
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="absolute inset-0">
               <BrowserRouter>
@@ -44,6 +49,8 @@ export default function App() {
                   <Route path="/entrar" element={<AuthGate><Page><JoinTable /></Page></AuthGate>} />
                   <Route path="/entrar/:code" element={<AuthGate><Page><JoinTable /></Page></AuthGate>} />
                   <Route path="/catalog" element={<AuthGate><Page><Catalog /></Page></AuthGate>} />
+                  <Route path="/u/:name" element={<AuthGate><Page><Profile /></Page></AuthGate>} />
+                  <Route path="/c/:token" element={<Page><SharedScene /></Page>} />
                   <Route path="/catalog/voyage" element={<AuthGate><Page><VoyageWorlds /></Page></AuthGate>} />
                   <Route path="/catalog/mods" element={<AuthGate><Page><Mods /></Page></AuthGate>} />
                   <Route path="/settings" element={<AuthGate><Page><Settings /></Page></AuthGate>} />
@@ -54,6 +61,7 @@ export default function App() {
                   <Route path="*" element={<AuthGate><Page><Home /></Page></AuthGate>} />
                 </Routes>
               </BrowserRouter>
+              <SceneShareHost />
             </div>
           </div>
         </div>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api.js'
 import { useToast } from '../components/Toast.jsx'
+import MaintenanceNotice from '../components/MaintenanceNotice.jsx'
 
 // Caio administra as contas. Cada pessoa troca a própria senha aqui.
 export default function Users() {
@@ -84,7 +85,13 @@ export default function Users() {
       <div>
         <Link to="/" className="text-sm text-emerald-400 hover:underline">← Aventuras</Link>
         <h1 className="mt-2 text-2xl font-bold">Conta</h1>
-        {me && <p className="text-sm text-zinc-500">Entrou como {me.user}{me.admin ? ' · admin' : ''}</p>}
+        {me && (
+          <p className="text-sm text-zinc-500">
+            Entrou como {me.user}{me.admin ? ' · admin' : ''}
+            {' · '}
+            <Link to={`/u/${encodeURIComponent(me.user)}`} className="text-emerald-400 hover:underline">Ver meu perfil público</Link>
+          </p>
+        )}
       </div>
 
       <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
@@ -115,6 +122,8 @@ export default function Users() {
           </button>
         </div>
       </section>
+
+      {me?.admin && <MaintenanceNotice />}
 
       {me?.admin && (
         <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">

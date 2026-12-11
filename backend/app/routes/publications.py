@@ -22,7 +22,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from app import auth, db, publications, voyage_catalog, voyage_index
+from app import auth, community, db, publications, voyage_catalog, voyage_index
 
 log = logging.getLogger("app.publications")
 
@@ -33,6 +33,37 @@ class PublishRequest(BaseModel):
     kind: str = Field(min_length=1, max_length=20)
     source_id: str = Field(min_length=1, max_length=80)
     cover_image: str | None = Field(default=None, max_length=2000)
+    # Vitrine: sobrepõem o que vem da origem e entram no snapshot da versão.
+    title: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    tags: list[str] | None = Field(default=None, max_length=20)
+    # Controles do autor (os mesmos do PATCH), já na primeira publicação.
+    status: str | None = Field(default=None, max_length=20)
+    visibility: str | None = Field(default=None, max_length=20)
+    remixable: bool | None = None
+    content_rating: str | None = Field(default=None, max_length=10)
+    long_description: str | None = Field(default=None, max_length=8000)
+
+
+class PublicationPatch(BaseModel):
+    status: str | None = Field(default=None, max_length=20)
+    visibility: str | None = Field(default=None, max_length=20)
+    remixable: bool | None = None
+    content_rating: str | None = Field(default=None, max_length=10)
+    long_description: str | None = Field(default=None, max_length=8000)
+    pinned: bool | None = None
+
+
+class FeedbackRequest(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=2000)
+    version: int | None = Field(default=None, ge=1)
+    adventure_id: str | None = Field(default=None, max_length=80)
+    turn_seq: int | None = Field(default=None, ge=0)
+
+
+class ReplyRequest(BaseModel):
+    text: str = Field(default="", max_length=2000)
 
 
 class RemixRequest(BaseModel):
@@ -64,12 +95,32 @@ class PublicationSummary(BaseModel):
     content_hash: str = ""
     created_at: str
     updated_at: str
+    status: str = "published"
+    visibility: str = "public"
+    remixable: bool = True
+    content_rating: str = "livre"
+    pinned: bool = False
+    has_mods: bool = False
+    bookmarked: bool = False
+    following: bool = False
+    play_count: int = 0
+    remix_count: int = 0
+    rating_avg: float | None = None
+    rating_count: int = 0
 
 
 class PublicationDetail(PublicationSummary):
     created: bool = False
     snapshot: dict[str, Any]
     versions: list[VersionMeta]
+    long_description: str = ""
+    played: bool = False
+    can_edit: bool = False
+
+
+class BookmarkResult(BaseModel):
+    publication_id: str
+    bookmarked: bool
 
 
 class LikeResult(BaseModel):
@@ -101,12 +152,22 @@ def register(app) -> None:
 
 
 @router.get("", response_model=list[PublicationSummary])
-def list_publications(q: str | None = None, tag: str | None = None, sort: str = "new",
+def list_publications(q: str | None = Query(default=None, max_length=200),
+                      tag: str | None = Query(default=None, max_length=80),
+                      sort: str = "new",
                       limit: int = Query(default=100, ge=1, le=200),
+                      tags: str | None = Query(default=None, max_length=400),
+                      author: str | None = Query(default=None, max_length=40),
+                      rating: str | None = Query(default=None, max_length=40),
+                      mods: bool = False, bookmarked: bool = False,
+                      following: bool = False, revised: bool = False, mine: bool = False,
                       info: auth.AuthInfo = Depends(auth.require_auth)) -> list[dict]:
+    """`q` aceita "frase exata"; `tags` e `rating` são listas separadas por vírgula."""
     with db.session() as conn:
         return publications.list_publications(
             conn, q=q, tag=tag, sort=sort, viewer=info.user, limit=limit,
+            tags=tags, author=author, rating=rating, mods=mods, bookmarked=bookmarked,
+            following=following, revised=revised, mine=mine,
         )
 
 
@@ -121,6 +182,11 @@ def publish(body: PublishRequest, response: Response,
             kind=body.kind,
             source_id=body.source_id,
             cover_image=body.cover_image,
+            overrides=body.model_dump(include={"title", "description", "tags"},
+                                      exclude_none=True),
+            controls=body.model_dump(
+                include={"status", "visibility", "remixable", "content_rating",
+                         "long_description"}, exclude_none=True),
         )
     response.status_code = 201 if result.get("created") else 200
     return result
@@ -182,6 +248,76 @@ def get_publication_version(publication_id: str, version: int,
         return _hide_world(publications.get_publication(
             conn, publication_id, viewer=info.user, version=version,
         ), info.user)
+
+
+@router.patch("/{publication_id}", response_model=PublicationDetail)
+def patch_publication(publication_id: str, body: PublicationPatch,
+                      info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Estado, visibilidade, remix, classificação, texto longo e destaque."""
+    with db.session() as conn:
+        return _hide_world(publications.update_publication(
+            conn, publication_id, actor=info.user,
+            changes=body.model_dump(exclude_none=True),
+        ), info.user)
+
+
+@router.put("/{publication_id}/bookmark", response_model=BookmarkResult)
+def bookmark_publication(publication_id: str,
+                         info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        return publications.bookmark_publication(
+            conn, publication_id, actor=info.user, saved=True)
+
+
+@router.delete("/{publication_id}/bookmark", response_model=BookmarkResult)
+def unbookmark_publication(publication_id: str,
+                           info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        return publications.bookmark_publication(
+            conn, publication_id, actor=info.user, saved=False)
+
+
+@router.get("/{publication_id}/feedback")
+def list_feedback(publication_id: str,
+                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        return community.list_feedback(conn, publication_id, viewer=info.user)
+
+
+@router.post("/{publication_id}/feedback", status_code=201)
+def post_feedback(publication_id: str, body: FeedbackRequest,
+                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Nota de 1 a 5 e comentário de quem jogou; versão e turno são opcionais."""
+    with db.session() as conn:
+        return community.add_feedback(
+            conn, publication_id, actor=info.user, rating=body.rating,
+            comment=body.comment, version=body.version,
+            adventure_id=body.adventure_id, turn_seq=body.turn_seq,
+        )
+
+
+@router.put("/{publication_id}/feedback/{feedback_id}/reply")
+def reply_feedback(publication_id: str, feedback_id: str, body: ReplyRequest,
+                   info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        return community.reply_feedback(
+            conn, publication_id, feedback_id, actor=info.user, text=body.text)
+
+
+@router.delete("/{publication_id}/feedback/{feedback_id}")
+def delete_feedback(publication_id: str, feedback_id: str,
+                    info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        community.delete_feedback(conn, publication_id, feedback_id, actor=info.user)
+    return {"deleted": True, "id": feedback_id}
+
+
+@router.get("/{publication_id}/analytics")
+def publication_analytics(publication_id: str,
+                          info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Números do autor: partidas, turnos, finais e nota por versão."""
+    with db.session() as conn:
+        return community.analytics(conn, publication_id, actor=info.user)
 
 
 @router.delete("/{publication_id}", response_model=DeleteResult)

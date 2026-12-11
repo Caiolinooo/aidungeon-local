@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from typing import Any
 
-from app import auth, db, users
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+
+from app import auth, community, db, users
 from app.errors import GameError
 from app.schemas import UserCreate, UserPassword
 
@@ -62,3 +65,50 @@ def reset_password(username: str, body: UserPassword,
     except ValueError as exc:
         raise GameError.bad_request("invalid_password", str(exc)) from exc
     return {"ok": True, "username": username}
+
+
+# ------------------------------------------------- perfil, seguir e preferências
+class PrefsBody(BaseModel):
+    prefs: dict[str, Any]
+
+
+@router.get("/users/me/prefs")
+def get_my_prefs(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Tema e preferências de leitura da conta, para qualquer aparelho."""
+    with db.session() as conn:
+        return community.get_prefs(conn, info.user)
+
+
+@router.put("/users/me/prefs")
+def put_my_prefs(body: PrefsBody,
+                 info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        return community.put_prefs(conn, info.user, body.prefs)
+
+
+@router.get("/users/me/following")
+def get_my_following(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        return {"authors": community.following_list(conn, info.user)}
+
+
+@router.get("/users/{username}/profile")
+def get_profile(username: str,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Perfil público de uma conta do servidor: publicações e destaques."""
+    with db.session() as conn:
+        return community.profile(conn, username, viewer=info.user)
+
+
+@router.put("/users/{username}/follow")
+def follow_user(username: str,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        return community.follow(conn, follower=info.user, author=username, on=True)
+
+
+@router.delete("/users/{username}/follow")
+def unfollow_user(username: str,
+                  info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        return community.follow(conn, follower=info.user, author=username, on=False)

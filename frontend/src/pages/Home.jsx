@@ -1,4 +1,6 @@
 import StartingCharacter from '../components/StartingCharacter.jsx'
+import NotificationBell from '../components/NotificationBell.jsx'
+import OpenTables from '../components/OpenTables.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api.js'
@@ -310,6 +312,7 @@ export default function Home() {
             <p className="mt-0.5 hidden text-xs text-muted sm:block">Contos interativos no seu servidor — 100% privado, modelo local.</p>
           </div>
           <nav aria-label="Conta e preferências" className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <NotificationBell className={`${iconBtn} relative`} />
             <button
               onClick={() => setShowReaderModal(true)}
               title="Tema e tipografia da leitura"
@@ -365,6 +368,8 @@ export default function Home() {
             {worldsSection}
           </>
         )}
+
+        <OpenTables />
 
         <section aria-labelledby="home-tools" className="border-t border-subtle pt-6">
           <h2 id="home-tools" className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
