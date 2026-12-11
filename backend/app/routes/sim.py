@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from app import auth, consequences, db, events, npc_assets
 from app.deps import get_http_transport
 from app.errors import GameError
+from app import edit_log
 from app.routes.adventures import _managed_adventure, _visible_adventure
 from app.schemas import (
     ArcIn, ArcReveal, ArcStatusIn, FactionIn, FactionRepIn, NarrativeEventIn, QuestCreate, QuestPatch, QuestTransition,
@@ -1151,6 +1152,7 @@ def _mutate_quests(adventure_id: str, user: str, fn, *, after=None) -> dict:
             after(conn, sim)
         pack = packs.load_pack(sim.get("pack") or "") if sim.get("pack") else None
         progress.on_quests(sim, before, pack)
+        edit_log.record_sim(conn, adventure_id, user, sim)
         db.set_sim_state(conn, adventure_id, sim)
         events.record(conn, adventure_id, "quest_updated", {"quests": sim.get("quests") or {}}, actor=user)
         saved = db.get_adventure(conn, adventure_id) or adventure

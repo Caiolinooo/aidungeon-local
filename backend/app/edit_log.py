@@ -1,0 +1,363 @@
+"""Log de edições feitas pelos painéis do dono, para desfazer uma sem desfazer turnos.
+
+Cada edição de card (PATCH) e cada mudança de missão, gatilho, facção, arco,
+evento ou opção do mundo feita pelas rotas do painel grava uma linha em
+`edit_log` com o valor de antes e o de depois só do que mudou. Desfazer devolve
+o de antes, e recusa se o registro já mudou de novo: a edição mais recente tem
+de sair primeiro.
+
+Formato de `before_json`/`after_json`:
+- card: `{campo: valor}` dos campos que mudaram;
+- estado do motor: `[{"path": [...], "value": v, "missing": bool, "index": n}]`.
+  Um segmento `{"id": x}` é o item daquele id numa lista (missões, gatilhos).
+
+As rotas chamam um helper cada (`record_card`, `record_sim`); nada aqui muda o
+que elas respondem. Falha ao gravar o log não barra a edição.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from typing import Any
+
+from app import db
+from app.errors import GameError
+
+log = logging.getLogger("aidungeon.edit_log")
+
+CARD_FIELDS = ("title", "type", "triggers", "entry", "pinned", "use_for_character_creation",
+               "portrait_prompt", "voice", "vrm_id", "sheet", "player_username")
+_CARD_NAMES = {
+    "title": "título", "type": "tipo", "triggers": "gatilhos", "entry": "texto", "pinned": "fixado",
+    "use_for_character_creation": "uso na criação de personagem", "portrait_prompt": "prompt do retrato",
+    "voice": "voz", "vrm_id": "avatar", "sheet": "ficha", "player_username": "jogador",
+}
+# Chave de topo do estado -> (tipo do alvo, nome na tela).
+_KINDS = {
+    "quests": ("quest", "Missão"), "triggers": ("trigger", "Gatilho"), "factions": ("faction", "Facção"),
+    "arcs": ("arc", "Arco"), "events": ("event", "Evento"), "world": ("world", "Mundo"),
+    "mode": ("sim", "Modo de jogo"), "flags": ("sim", "Marca"), "actors": ("actor", "Personagem"),
+}
+# Mudam sozinhas a cada gravação e não são edição de ninguém.
+_NOISE = ("rng", "seq", "updated_at")
+_MISSING = object()
+_MAX_ROWS = 400
+REFUSED = "Este registro mudou de novo depois desta edição. Desfaça primeiro a edição mais recente."
+
+
+def _same(a: Any, b: Any) -> bool:
+    return json.dumps(a, sort_keys=True, ensure_ascii=False) == json.dumps(b, sort_keys=True, ensure_ascii=False)
+
+
+def _insert(conn: sqlite3.Connection, adventure_id: str, actor: str, kind: str, target_id: str,
+            label: str, before: Any, after: Any) -> str:
+    edit_id = db.new_id()
+    conn.execute(
+        "INSERT INTO edit_log(id, adventure_id, actor, target_kind, target_id, label, before_json,"
+        " after_json, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+        (edit_id, adventure_id, actor or "", kind, target_id or "", label[:300],
+         json.dumps(before, ensure_ascii=False), json.dumps(after, ensure_ascii=False), db.utcnow()))
+    # O log não cresce sem fim: ficam as edições mais novas de cada aventura.
+    conn.execute(
+        "DELETE FROM edit_log WHERE adventure_id=? AND id NOT IN ("
+        "SELECT id FROM edit_log WHERE adventure_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+        (adventure_id, adventure_id, _MAX_ROWS))
+    return edit_id
+
+
+# --- cards -----------------------------------------------------------------
+
+def record_card(conn: sqlite3.Connection, adventure_id: str, actor: str,
+                before: dict | None, after: dict | None) -> str | None:
+    """Uma linha com os campos do card que o PATCH mudou. Sem mudança, nada."""
+    try:
+        if not before or not after:
+            return None
+        changed = [field for field in CARD_FIELDS if not _same(before.get(field), after.get(field))]
+        if not changed:
+            return None
+        return _insert(conn, adventure_id, actor, "card", after.get("id") or before.get("id") or "",
+                       f"Card alterado: {after.get('title') or before.get('title') or 'sem título'}",
+                       {field: before.get(field) for field in changed},
+                       {field: after.get(field) for field in changed})
+    except Exception as exc:  # o log nunca derruba a edição
+        log.warning("edit log (card) skipped on %s: %s", adventure_id, exc)
+        return None
+
+
+def _card_blocked(conn: sqlite3.Connection, adventure_id: str, row: sqlite3.Row) -> str:
+    card = db.get_card(conn, adventure_id, row["target_id"])
+    if card is None:
+        return "O card não existe mais."
+    after = db._loads(row["after_json"], {})
+    if any(not _same(card.get(field), value) for field, value in after.items()):
+        return REFUSED
+    return ""
+
+
+# --- estado do motor ---------------------------------------------------------
+
+def _by_id(rows: Any) -> dict | None:
+    """{id: (índice, item)} quando a lista é de objetos com id único."""
+    if not isinstance(rows, list) or not rows:
+        return {} if isinstance(rows, list) else None
+    out: dict = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or not isinstance(row.get("id"), (str, int)) or row["id"] in out:
+            return None
+        out[row["id"]] = (index, row)
+    return out
+
+
+def _diff(before: Any, after: Any, path: list, depth: int, out: list) -> None:
+    if _same(before, after):
+        return
+    if depth > 0 and isinstance(before, dict) and isinstance(after, dict):
+        for key in sorted(set(before) | set(after), key=str):
+            if not path and key in _NOISE:
+                continue
+            old_value, new_value = before.get(key, _MISSING), after.get(key, _MISSING)
+            # Contêiner que nasce ou some junto com o primeiro/último item: o que
+            # mudou é o item, não a tabela inteira.
+            other = new_value if old_value is _MISSING else old_value
+            nested = not path and ((isinstance(other, dict) and other) or _by_id(other))
+            if old_value is _MISSING and nested:
+                old_value = {} if isinstance(other, dict) else []
+            elif new_value is _MISSING and nested:
+                new_value = {} if isinstance(other, dict) else []
+            if old_value is _MISSING or new_value is _MISSING:
+                out.append((path + [key], old_value, new_value, None))
+            else:
+                _diff(old_value, new_value, path + [key], depth - 1, out)
+        return
+    old, new = _by_id(before), _by_id(after)
+    if old is not None and new is not None and (old or new):
+        for key in list(old) + [key for key in new if key not in old]:
+            if key not in new:
+                out.append((path + [{"id": key}], old[key][1], _MISSING, old[key][0]))
+            elif key not in old:
+                out.append((path + [{"id": key}], _MISSING, new[key][1], new[key][0]))
+            elif not _same(old[key][1], new[key][1]):
+                out.append((path + [{"id": key}], old[key][1], new[key][1], old[key][0]))
+        return
+    out.append((path, before, after, None))
+
+
+def _name(value: Any) -> str:
+    if isinstance(value, dict):
+        for key in ("title", "name", "id"):
+            if isinstance(value.get(key), (str, int)) and str(value[key]).strip():
+                return str(value[key])
+    return ""
+
+
+def _label(changes: list, before_root: dict, after_root: dict) -> tuple[str, str, str]:
+    """(tipo do alvo, id do alvo, frase) a partir da mudança mais significativa."""
+    def weight(change) -> int:
+        top = change[0][0]
+        return 0 if top in ("quests", "triggers", "factions", "arcs", "events") else 1 if top == "world" else 2
+
+    path, before, after, _index = sorted(changes, key=weight)[0]
+    top = path[0]
+    kind, noun = _KINDS.get(top, ("sim", str(top)))
+    target = path[1] if len(path) > 1 else ""
+    target_id = str(target.get("id") if isinstance(target, dict) else target)
+    record = _resolve(after_root, path[:2])[2]
+    if record is _MISSING:
+        record = _resolve(before_root, path[:2])[2]
+    name = _name(record) or _name(after if after is not _MISSING else before) or target_id
+    whole = len(path) <= 2
+    verb = "criado" if whole and before is _MISSING else "apagado" if whole and after is _MISSING else "alterado"
+    if noun.endswith("ão") or noun.endswith("a"):
+        verb = verb[:-1] + "a"
+    if top == "mode":
+        return kind, "mode", f"Modo de jogo: {before if before is not _MISSING else '—'} → {after}"
+    return kind, target_id, f"{noun} {verb}: {name}" if name else f"{noun} {verb}"
+
+
+def _encode(changes: list, side: int) -> list[dict]:
+    rows = []
+    for change in changes:
+        value = change[side]
+        row = {"path": change[0], "missing": value is _MISSING, "value": None if value is _MISSING else value}
+        if change[3] is not None:
+            row["index"] = change[3]
+        rows.append(row)
+    return rows
+
+
+def record_sim(conn: sqlite3.Connection, adventure_id: str, actor: str, sim_after: dict,
+               *, label: str | None = None, kind: str | None = None) -> str | None:
+    """Compara o estado que está no banco com o que vai ser gravado e loga a diferença.
+
+    Chame logo antes de `db.set_sim_state`: o "antes" é lido do banco.
+    """
+    try:
+        row = conn.execute("SELECT sim_state FROM adventures WHERE id=?", (adventure_id,)).fetchone()
+        if row is None:
+            return None
+        # O mesmo carregador dos dois lados: chave que `state.load` completa com o
+        # padrão vazio não vira edição.
+        before = _loaded(row["sim_state"])
+        after = json.loads(json.dumps(sim_after if isinstance(sim_after, dict) else {}, ensure_ascii=False))
+        changes: list = []
+        _diff(before, after, [], 3, changes)
+        if not changes:
+            return None
+        auto_kind, target_id, auto_label = _label(changes, before, after)
+        return _insert(conn, adventure_id, actor, kind or auto_kind, target_id, label or auto_label,
+                       _encode(changes, 1), _encode(changes, 2))
+    except Exception as exc:  # o log nunca derruba a edição
+        log.warning("edit log (sim) skipped on %s: %s", adventure_id, exc)
+        return None
+
+
+def _resolve(sim: dict, path: list) -> tuple[Any, Any, Any]:
+    """(contêiner, chave ou índice, valor atual ou _MISSING) do caminho."""
+    node: Any = sim
+    for depth, segment in enumerate(path):
+        last = depth == len(path) - 1
+        if isinstance(segment, dict):
+            if not isinstance(node, list):
+                return None, None, _MISSING
+            index = next((i for i, item in enumerate(node)
+                          if isinstance(item, dict) and item.get("id") == segment.get("id")), None)
+            if last:
+                return node, index, _MISSING if index is None else node[index]
+            if index is None:
+                return None, None, _MISSING
+            node = node[index]
+        else:
+            if not isinstance(node, dict):
+                return None, None, _MISSING
+            if last:
+                return node, segment, node.get(segment, _MISSING)
+            if segment not in node:
+                return None, None, _MISSING
+            node = node[segment]
+    return None, None, _MISSING
+
+
+def _sim_blocked(sim: dict, after: list[dict]) -> str:
+    for change in after:
+        _container, _key, current = _resolve(sim, change["path"])
+        if change.get("missing"):
+            if current is not _MISSING:
+                return REFUSED
+        elif current is _MISSING or not _same(current, change.get("value")):
+            return REFUSED
+    return ""
+
+
+def _restore_sim(sim: dict, before: list[dict]) -> None:
+    for change in before:
+        path = change["path"]
+        # O contêiner pode ter sumido junto (ex.: a única facção): recria o caminho.
+        node: Any = sim
+        for depth, segment in enumerate(path[:-1]):
+            if isinstance(segment, dict) or not isinstance(node, dict):
+                break
+            node = node.setdefault(segment, [] if isinstance(path[depth + 1], dict) else {})
+        container, key, _current = _resolve(sim, path)
+        if container is None:
+            continue
+        if isinstance(container, list):
+            if change.get("missing"):
+                if key is not None:
+                    del container[key]
+            elif key is not None:
+                container[key] = change["value"]
+            else:
+                at = change.get("index")
+                container.insert(min(at, len(container)) if isinstance(at, int) else len(container),
+                                 change["value"])
+        elif change.get("missing"):
+            container.pop(key, None)
+        else:
+            container[key] = change["value"]
+
+
+# --- leitura e desfazer -----------------------------------------------------
+
+def _fields(row: sqlite3.Row) -> list[str]:
+    before = db._loads(row["before_json"], None)
+    if isinstance(before, dict):
+        return [_CARD_NAMES.get(field, field) for field in before]
+    names = []
+    for change in before if isinstance(before, list) else []:
+        parts = [str(seg.get("id") if isinstance(seg, dict) else seg) for seg in change.get("path") or []]
+        names.append(" › ".join(parts[:3]))
+    return names[:8]
+
+
+def _view(conn: sqlite3.Connection, row: sqlite3.Row, sim: dict | None) -> dict:
+    blocked = ""
+    if not row["undone_at"]:
+        if row["target_kind"] == "card":
+            blocked = _card_blocked(conn, row["adventure_id"], row)
+        else:
+            blocked = _sim_blocked(sim or {}, db._loads(row["after_json"], []))
+    return {
+        "id": row["id"], "actor": row["actor"] or "", "target_kind": row["target_kind"],
+        "target_id": row["target_id"] or "", "label": row["label"] or "", "fields": _fields(row),
+        "created_at": row["created_at"], "undone_at": row["undone_at"],
+        "can_undo": not row["undone_at"] and not blocked, "blocked": blocked,
+    }
+
+
+def _loaded(raw: Any) -> dict:
+    from app.sim import state as sim_state
+    parsed = db._loads(raw, {})
+    return sim_state.load({"sim_state": parsed if isinstance(parsed, dict) else {}})
+
+
+def _sim_of(conn: sqlite3.Connection, adventure_id: str) -> dict:
+    row = conn.execute("SELECT sim_state FROM adventures WHERE id=?", (adventure_id,)).fetchone()
+    return _loaded(row["sim_state"] if row else None)
+
+
+def list_edits(conn: sqlite3.Connection, adventure_id: str, limit: int = 30) -> list[dict]:
+    rows = conn.execute(
+        "SELECT * FROM edit_log WHERE adventure_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+        (adventure_id, max(1, min(100, int(limit))))).fetchall()
+    sim = _sim_of(conn, adventure_id) if any(row["target_kind"] != "card" for row in rows) else None
+    return [_view(conn, row, sim) for row in rows]
+
+
+def undo(conn: sqlite3.Connection, adventure_id: str, edit_id: str, actor: str = "") -> dict:
+    """Devolve o valor de antes. 409 se o registro mudou de novo desde a edição."""
+    row = conn.execute("SELECT * FROM edit_log WHERE id=? AND adventure_id=?",
+                       (edit_id, adventure_id)).fetchone()
+    if row is None:
+        raise GameError.not_found("edit not found")
+    if row["undone_at"]:
+        raise GameError(409, "already_undone", "Esta edição já foi desfeita.")
+    before = db._loads(row["before_json"], None)
+    after = db._loads(row["after_json"], None)
+    if row["target_kind"] == "card":
+        blocked = _card_blocked(conn, adventure_id, row)
+        if blocked:
+            raise GameError(409, "edit_superseded", blocked)
+        db.update_card(conn, adventure_id, row["target_id"], dict(before or {}))
+        from app import events
+        events.record(conn, adventure_id, "card_updated", {"card_id": row["target_id"]},
+                      actor=actor, entity_id=row["target_id"])
+    else:
+        sim = _sim_of(conn, adventure_id)
+        blocked = _sim_blocked(sim, after if isinstance(after, list) else [])
+        if blocked:
+            raise GameError(409, "edit_superseded", blocked)
+        _restore_sim(sim, before if isinstance(before, list) else [])
+        db.set_sim_state(conn, adventure_id, sim)
+        if row["target_kind"] == "world":
+            # Trocar o mundo mexe no que os mods sobrescreveram: refaz por cima do que voltou.
+            from app import mods
+            mods.rebuild_overrides(conn, adventure_id)
+            mods.sync_adventure(conn, adventure_id)
+        from app import events
+        events.record(conn, adventure_id, "quest_updated", {"quests": sim.get("quests") or {}}, actor=actor)
+    conn.execute("UPDATE edit_log SET undone_at=? WHERE id=?", (db.utcnow(), edit_id))
+    fresh = conn.execute("SELECT * FROM edit_log WHERE id=?", (edit_id,)).fetchone()
+    return _view(conn, fresh, None)
