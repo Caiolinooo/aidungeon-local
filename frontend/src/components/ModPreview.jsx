@@ -7,7 +7,10 @@ const TONES = {
   warn: 'text-amber-300',
 }
 
-/** O que o mod entra, muda e tira, antes de aplicar. `preview` vem de /mods/preview. */
+/**
+ * O que o mod entra, muda e tira, antes de aplicar: cards, linhas do mundo e
+ * ajustes do mundo (chave de um objeto, texto do narrador). `preview` vem de /mods/preview.
+ */
 export default function ModPreview({ preview, busy, confirmLabel = 'Aplicar', onConfirm, onCancel }) {
   const sections = previewSections(preview)
   return (

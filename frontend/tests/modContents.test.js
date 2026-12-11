@@ -53,3 +53,25 @@ test('instruções por tarefa da IA aparecem no chip e na prévia', () => {
   const sections = previewSections({ adds: { ai_tasks: ['story', 'image.npc', 'nova'] } })
   assert.deepEqual(sections[0].lines, ['Orienta a IA em: narração, imagem de NPC, nova'])
 })
+
+test('ajustes do mundo aparecem com o nome da seção e o caminho da chave', () => {
+  const sections = previewSections({
+    changes: [
+      { kind: 'world_setting', label: 'death', section: 'death', fields: [
+        { field: 'respawn.local', before: 'Cais', after: 'Templo' },
+        { field: 'respawn.novo', before: null, after: { fundo: 3 } }] },
+      { kind: 'world_setting', label: 'narrator', section: 'narrator', fields: [
+        { field: 'text', before: 'Seco.', after: 'Seco. Sem piadas.' }] },
+      { kind: 'world_setting', label: 'nova', section: 'nova', fields: [{ field: 'text', before: null, after: true }] },
+    ],
+    removes: [
+      { kind: 'world_setting', label: 'climate', section: 'climate' },
+      { kind: 'world_setting', label: 'survival: thirst', section: 'survival', path: 'thirst' },
+    ],
+  })
+  assert.deepEqual(sections.map((section) => section.key), ['changes', 'removes'])
+  assert.deepEqual(sections[0].lines, [
+    'morte · respawn.local: Cais → Templo', 'morte · respawn.novo: vazio → {"fundo":3}',
+    'narrador · texto: Seco. → Seco. Sem piadas.', 'nova · texto: vazio → sim'])
+  assert.deepEqual(sections[1].lines, ['Ajuste do mundo: clima', 'Ajuste do mundo: sobrevivência: thirst'])
+})

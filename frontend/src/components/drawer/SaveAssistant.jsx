@@ -7,9 +7,10 @@ const INPUT = 'w-full rounded-lg border border-subtle bg-canvas px-2 py-1.5 text
 const BUTTON = 'rounded-lg border border-subtle px-2 py-1 text-[11px] font-semibold text-secondary hover:border-accent-pri disabled:opacity-40'
 
 /**
- * Pedido em texto do dono ("reviva o ferreiro", "dê 50 moedas à Marina"). A IA
- * propõe mudanças em cards e fichas; só entram depois de "Confirmar" e cada uma
- * aparece em "Edições recentes", de onde pode ser desfeita.
+ * Pedido em texto do dono ("reviva o ferreiro", "dê 50 moedas à Marina", "crie
+ * uma loja no cais", "ponha um farol no mapa"). A IA propõe mudanças em cards,
+ * fichas, mundo, missões, facções, eventos e mapa; só entram depois de
+ * "Confirmar" e cada uma aparece em "Edições recentes", de onde pode ser desfeita.
  */
 export default function SaveAssistant({ adventureId, busy, onRun }) {
   const [text, setText] = useState('')
@@ -54,7 +55,7 @@ export default function SaveAssistant({ adventureId, busy, onRun }) {
           onChange={(event) => setText(event.target.value)}
           rows={2}
           maxLength={1200}
-          placeholder="Ex.: reviva o ferreiro; dê 50 moedas à Marina; troque a voz do capitão."
+          placeholder="Ex.: reviva o ferreiro; dê 50 moedas à Marina; crie uma loja no cais; conclua a missão do sino; ponha um farol no mapa."
           aria-label="Pedido de mudança na partida"
           className={INPUT}
         />
@@ -70,7 +71,7 @@ export default function SaveAssistant({ adventureId, busy, onRun }) {
           <ul className="flex flex-col gap-1">
             {view.rows.map((row) => (
               <li key={row.key} className={`break-words text-xs ${row.ok ? 'text-primary' : 'text-amber-300'}`}>
-                {row.ok ? '✓' : '!'} {row.text}
+                {row.ok ? '✓' : '!'} {row.tag && <span className="mr-1 rounded border border-subtle px-1 text-[10px] text-muted">{row.tag}</span>}{row.text}
               </li>
             ))}
           </ul>

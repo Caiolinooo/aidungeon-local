@@ -72,5 +72,12 @@ test('the in-game proposal confirms only what was understood', () => {
   ])
   assert.deepEqual(view.changes, [{ kind: 'card', card_id: 'c1' }])
   assert.equal(view.canApply, true)
+  // Cada linha diz onde mexe: mundo, missão, mapa.
+  const tags = saveProposalView({ changes: [
+    { kind: 'world', text: 'Itens: adiciona “Lanterna”', change: {} }, { kind: 'quest', text: 'Missão nova', change: {} },
+    { kind: 'place', text: 'Local novo: Farol', change: {} }, { kind: 'route', text: 'Rota nova', change: {} },
+    { kind: 'actor', text: 'Marina: ouro 20 → 70', change: {} }, { kind: '', error: 'Mudança em formato que não conheço.' },
+  ] }).rows.map((row) => row.tag)
+  assert.deepEqual(tags, ['Mundo', 'Missão', 'Mapa', 'Mapa', 'Ficha', ''])
   assert.equal(saveProposalView({ changes: [{ error: 'x' }] }).canApply, false)
 })

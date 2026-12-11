@@ -982,6 +982,9 @@ def put_actor(adventure_id: str, body: ActorBody,
         pack = packs.load_pack(sim.get("pack") or "")
         stats_raw, title = _sheet_stats(conn, adventure_id, info.user)
         actor = rules.ensure_actor(sim, pack, info.user, title, stats_raw)
+        # A ficha já criada e com os bônus calculados: o log guarda só o que o corpo mudou.
+        gear.refresh(sim, actor, pack)
+        before_edit = state.snapshot(sim)
         if body.resync:
             fresh: dict = {"actors": {}}
             rules.ensure_actor(fresh, pack, info.user, title, stats_raw)
@@ -1019,6 +1022,8 @@ def put_actor(adventure_id: str, body: ActorBody,
         if body.xp is not None:
             actor["xp"] = max(0, min(1000000, int(body.xp)))
         gear.refresh(sim, actor, pack)
+        edit_log.record_sim(conn, adventure_id, info.user, sim, kind="actor", before=before_edit, depth=4,
+                            label=f"Ficha alterada: {actor.get('name') or title or info.user}"[:200])
         db.set_sim_state(conn, adventure_id, sim)
         events.record(conn, adventure_id, "actor_updated", {"username": info.user}, actor=info.user, entity_id=state.actor_key(info.user))
         saved = db.get_adventure(conn, adventure_id) or adventure

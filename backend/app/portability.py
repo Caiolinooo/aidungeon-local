@@ -9,6 +9,11 @@ Arquivo (.zip):
     state.json      linhas das tabelas da aventura (colunas como no banco)
     assets/images/<sha256>.<ext>       imagens e clipes
     assets/references/<sha256>.<ext>   fotos de referência de NPC fictício
+    assets/audio/<sha256>.<ext>        faixas da trilha própria da campanha
+
+`state["extras"]` (opcional, ver app/package_extras.py) leva as versões de mod
+instaladas, o que os mods sobrescreveram, o log de edições e a trilha própria:
+a campanha restaurada ainda desliga um mod e desfaz uma edição.
 
 Privacidade. Nunca entram: contas, senhas, chaves, settings, shares, jobs,
 intenções pendentes e o histórico de desfazer (turn_canon e world_undo, que
@@ -46,7 +51,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
-from app import access, db, likeness, settings_store
+from app import access, db, likeness, package_extras, settings_store
 from app.errors import GameError
 from app.users import is_admin
 
@@ -317,6 +322,7 @@ def build_bundle(adventure_id: str, *, media: bool = True, voices: bool = True,
             if voice.startswith("cv_") and voice not in clones:
                 found = conn.execute("SELECT * FROM cloned_voices WHERE id=?", (voice,)).fetchone()
                 clones[voice] = dict(found) if found else None
+        extra_rows = package_extras.read(conn, adventure_id)
         conn.rollback()
 
     owner = adventure.get("owner") or ""
@@ -453,6 +459,9 @@ def build_bundle(adventure_id: str, *, media: bool = True, voices: bool = True,
         else:
             omitted.append({"kind": "image", "id": image["id"], "reason": "unsupported_type"})
 
+    extras_state, extras_manifest = package_extras.pack(
+        extra_rows, users=users, pseudonymize=pseudonymize, recipient=recipient, media=media,
+        voices={v["id"] for v in voice_rows}, files=files, omitted=omitted)
     state = {
         "adventure": {k: _encode(v) for k, v in adventure.items()},
         "tables": {t: [{k: _encode(v) for k, v in r.items()} for r in rows]
@@ -460,6 +469,7 @@ def build_bundle(adventure_id: str, *, media: bool = True, voices: bool = True,
         "voices": voice_rows,
         "image_assets": image_assets,
         "reference_assets": reference_assets,
+        "extras": extras_state,
     }
     manifest = {
         "format": FORMAT,
@@ -472,6 +482,7 @@ def build_bundle(adventure_id: str, *, media: bool = True, voices: bool = True,
                    "publication_version": adventure.get("publication_version")},
         "counts": {t: len(rows) for t, rows in tables.items()} | {"voices": len(voice_rows)},
         "assets": assets,
+        "extras": extras_manifest,
         "omitted": omitted,
         "requires": {"mods": mods},
         "privacy": {
@@ -767,6 +778,7 @@ def _restore(manifest: dict, state: dict, source, *, user: str,
             if rid in ids:
                 raise PackageError("invalid_package", f"{table} com id repetido no pacote")
             ids[rid] = db.new_id()
+    package_extras.claim_ids(state, ids)
     card_ids = {ids[r["id"]] for r in rows["story_cards"]}
     image_ids = {ids[r["id"]] for r in rows["images"]}
     # Id hex citado no arquivo que não veio nele e existe aqui (carta, imagem ou
@@ -817,6 +829,8 @@ def _restore(manifest: dict, state: dict, source, *, user: str,
                                        sample_seconds=float(v.get("sample_seconds") or 0), owner=user)
                 voice_map[v["id"]] = new_voice
             counts["voices"] = len(voice_map)
+            # Versões de mod que vieram no pacote: `ids` passa a apontar para as daqui.
+            counts["mod_versions"] = package_extras.restore_mods(conn, state, user=user, ids=ids, warnings=warnings)
 
             # Aventura.
             adv = dict(adventure)
@@ -857,6 +871,7 @@ def _restore(manifest: dict, state: dict, source, *, user: str,
                 # mod privado de terceiro não roda nem deixa rastro aqui.
                 if not value or not isinstance(value, str):
                     return False
+                value = ids.get(value, value)
                 found = conn.execute(
                     "SELECT m.owner, m.visibility FROM mod_versions v JOIN mods m ON m.id=v.mod_id"
                     " WHERE v.id=?", (value,)).fetchone()
@@ -1028,6 +1043,7 @@ def _restore(manifest: dict, state: dict, source, *, user: str,
             n = 0
             seen_mods: set[str] = set()
             for r in rows["adventure_mods"]:
+                package_extras.remap_applied(conn, r, ids)
                 version_id = r.get("mod_version_id")
                 if mod_ok(version_id) and version_id not in seen_mods:
                     seen_mods.add(version_id)
@@ -1058,6 +1074,11 @@ def _restore(manifest: dict, state: dict, source, *, user: str,
                                  " VALUES(?,?,?)", (catalog_id, new_adv, card_id))
                     n += 1
             counts["character_catalog_instances"] = n
+
+            package_extras.restore_rows(
+                conn, manifest, state, source, adventure_id=new_adv, user=user, maps=maps, user_of=user_of,
+                mod_ok=mod_ok, card_ids=card_ids, image_ids=image_ids, voice_map=voice_map,
+                image_root=image_root, written=written, counts=counts, warnings=warnings)
     except Exception:
         for path in written:
             path.unlink(missing_ok=True)

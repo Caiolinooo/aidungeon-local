@@ -9,15 +9,21 @@ imagem. Cada texto entra só no prompt da sua tarefa.
       "story": "...", "action_info": "...", "npc_intents": "...", "npc_updates": "...",
       "new_npc": "...", "dialogue": "...", "summary": "...", "location": "...",
       "encounter": "...", "item": "...",
-      "image": {"npc": "...", "location": "...", "area": "...", "region": "...", "item": "..."}
+      "image": {"npc": "...", "location": "...", "area": "...", "item": "..."}
     }
+
+Só entra na lista a tarefa que algum prompt usa: um ajuste que não muda nada
+não aparece para o autor.
 """
 
 from __future__ import annotations
 
 TASKS = ("story", "action_info", "npc_intents", "npc_updates", "new_npc", "dialogue",
          "summary", "location", "encounter", "item")
-IMAGE_TASKS = ("npc", "location", "area", "region", "item")
+IMAGE_TASKS = ("npc", "location", "area", "item")
+# Já foi aceito e nenhuma geração usa (não existe ilustração de região nem de mapa).
+# Mundo e mod que ainda trazem o texto continuam válidos; ele só não é guardado.
+RETIRED_IMAGE_TASKS = ("region",)
 MAX_CHARS = 3000
 IMAGE_MAX_CHARS = 400
 # Para as telas: nome curto e o que a tarefa faz.
@@ -35,7 +41,6 @@ HELP = {
     "image.npc": ("Imagem de NPC", "Direção de arte dos retratos."),
     "image.location": ("Imagem de local", "Direção de arte dos locais."),
     "image.area": ("Imagem de área", "Direção de arte da cena em volta do jogador."),
-    "image.region": ("Imagem de região", "Direção de arte das regiões do mapa."),
     "image.item": ("Imagem de item", "Direção de arte dos itens."),
 }
 
@@ -61,6 +66,8 @@ def clean(value) -> tuple[dict, list[str]]:
                 continue
             images = {}
             for kind, text in raw.items():
+                if kind in RETIRED_IMAGE_TASKS:
+                    continue
                 if kind not in IMAGE_TASKS:
                     errors.append(f"ai_tasks.image.{kind}: use {', '.join(IMAGE_TASKS)}")
                 elif not isinstance(text, str):
@@ -93,7 +100,8 @@ def put(tasks: dict, task: str, text: str) -> None:
     """Grava (ou apaga, com texto vazio) uma tarefa num `ai_tasks`."""
     if task.startswith("image."):
         kind = task[6:]
-        if kind not in IMAGE_TASKS:
+        # O tipo aposentado ainda se apaga e se devolve: é como um mod antigo sai do mundo.
+        if kind not in IMAGE_TASKS + RETIRED_IMAGE_TASKS:
             return
         images = dict(tasks.get("image")) if isinstance(tasks.get("image"), dict) else {}
         if text:

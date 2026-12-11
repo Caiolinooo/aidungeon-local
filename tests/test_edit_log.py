@@ -146,3 +146,87 @@ def test_only_the_owner_sees_and_undoes_edits(client):
     assert client.get(f"/api/adventures/{adv['id']}/edits").status_code == 404
     with db.session() as conn:
         assert db.get_card(conn, adv["id"], card["id"])["entry"] == "Outra."
+
+
+def test_card_creation_and_deletion_are_logged_and_each_undone_on_its_own(client):
+    adv, smith = _save()
+    base = f"/api/adventures/{adv['id']}"
+    made = client.post(f"{base}/cards", json={"title": "Capitã Ilsa", "type": "character", "entry": "Comanda o cais."})
+    assert made.status_code == 201, made.text
+    ilsa = made.json()["id"]
+    with db.session() as conn:
+        db.insert_npc_memory(conn, adventure_id=adv["id"], card_id=smith["id"], kind="event", text="Viu o incêndio.")
+        pier = db.insert_card(conn, adv["id"], title="Cais", type="location")
+        forge = db.insert_card(conn, adv["id"], title="Forja", type="location")
+        conn.execute("INSERT INTO location_links(id, adventure_id, from_card_id, to_card_id, travel_text,"
+                     " travel_cost, bidirectional, discovered, created_at) VALUES('l1',?,?,?,'Pela rua','',1,1,'x')",
+                     (adv["id"], pier["id"], forge["id"]))
+    assert client.delete(f"{base}/cards/{smith['id']}").status_code == 204
+    assert client.post(f"{base}/cards/bulk", json={"action": "delete", "card_ids": [pier["id"], "nope"]}
+                       ).json() == {"updated": 1, "action": "delete"}
+
+    edits = _edits(client, adv["id"])
+    assert [(row["label"], row["target_kind"], row["can_undo"]) for row in edits] == [
+        ("Card apagado: Cais", "card_deleted", True),
+        ("Card apagado: Ferreiro", "card_deleted", True),
+        ("Card criado: Capitã Ilsa", "card_created", True),
+    ]
+    assert all(row["actor"] == TEST_AUTH_USER and row["fields"] == [] for row in edits)
+
+    # O ferreiro volta com o mesmo id, a voz e a memória; o cais volta com a rota.
+    assert _undo(client, adv["id"], edits[1]["id"]).status_code == 200
+    assert _undo(client, adv["id"], edits[0]["id"]).status_code == 200
+    with db.session() as conn:
+        back = db.get_card(conn, adv["id"], smith["id"])
+        assert (back["title"], back["voice"], back["entry"]) == ("Ferreiro", "grave", "Forja espadas.")
+        assert [m["text"] for m in db.list_npc_memories(conn, adv["id"], smith["id"])] == ["Viu o incêndio."]
+        link = conn.execute("SELECT * FROM location_links WHERE adventure_id=?", (adv["id"],)).fetchone()
+        assert (link["from_card_id"], link["to_card_id"], link["travel_text"]) == (pier["id"], forge["id"], "Pela rua")
+    again = _undo(client, adv["id"], edits[1]["id"])
+    assert again.status_code == 409 and again.json()["error"]["code"] == "already_undone"
+
+    # Desfazer a criação apaga o card, e esse apagar fica no log para trazer de volta.
+    client.patch(f"{base}/cards/{ilsa}", json={"entry": "Comanda o cais com mão leve."})
+    assert _undo(client, adv["id"], edits[2]["id"]).status_code == 200
+    with db.session() as conn:
+        assert db.get_card(conn, adv["id"], ilsa) is None
+    edits = _edits(client, adv["id"])
+    assert (edits[0]["label"], edits[0]["can_undo"]) == ("Card apagado: Capitã Ilsa", True)
+    changed = next(row for row in edits if row["label"] == "Card alterado: Capitã Ilsa")
+    assert changed["blocked"] == "O card não existe mais."
+    assert _undo(client, adv["id"], edits[0]["id"]).status_code == 200
+    with db.session() as conn:
+        assert db.get_card(conn, adv["id"], ilsa)["entry"] == "Comanda o cais com mão leve."
+        assert [row["seq"] for row in db.list_actions(conn, adv["id"])] == [0]  # nenhum turno saiu
+    assert _undo(client, adv["id"], changed["id"]).status_code == 200
+    with db.session() as conn:
+        assert db.get_card(conn, adv["id"], ilsa)["entry"] == "Comanda o cais."
+
+
+def test_sheet_edit_is_logged_per_field_and_undone(client):
+    adv, _card = _save()
+    base = f"/api/adventures/{adv['id']}/sim"
+    assert client.put(f"{base}/pack", json={"pack": "d20"}).status_code == 200
+    first = client.get(base).json()["actor"]
+    assert client.put(f"{base}/actor", json={}).status_code == 200
+    assert _edits(client, adv["id"]) == []  # salvar sem mudar nada não vira edição
+
+    assert client.put(f"{base}/actor", json={"hp": 3, "gold": 77}).status_code == 200
+    assert client.put(f"{base}/actor", json={"level": 4, "inventory": [{"name": "Lanterna", "qty": 2}]}
+                      ).status_code == 200
+    assert client.put(f"{base}/actor", json={"gold": 5}).status_code == 200
+    newest, middle, oldest = _edits(client, adv["id"])
+    assert oldest["label"].startswith("Ficha alterada: ") and oldest["target_kind"] == "actor"
+    assert oldest["fields"] == ["PV", "ouro"] and middle["fields"] == ["inventário › Lanterna", "nível"]
+    assert newest["fields"] == ["ouro"]
+    # O ouro mudou de novo depois da primeira edição: ela espera; nível e inventário voltam já.
+    assert oldest["can_undo"] is False and middle["can_undo"] is True
+    assert _undo(client, adv["id"], oldest["id"]).status_code == 409
+    assert _undo(client, adv["id"], middle["id"]).status_code == 200
+    actor = client.get(base).json()["actor"]
+    assert actor["level"] == first["level"] and actor["hp"] == 3
+    assert actor["inventory"] == first["inventory"]
+    assert _undo(client, adv["id"], newest["id"]).status_code == 200
+    assert _undo(client, adv["id"], oldest["id"]).status_code == 200
+    actor = client.get(base).json()["actor"]
+    assert actor["hp"] == first["hp"] and actor["resources"] == first["resources"]

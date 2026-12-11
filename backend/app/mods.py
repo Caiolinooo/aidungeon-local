@@ -8,11 +8,16 @@ nomes e frases (`replacements`) e, para mexer no que já existe, `patch` e
     patch:  [{target, set: {campo: valor}}]
     remove: [{target}]
     target: {voyage_id} | {type, title} (card) | {section, title} (linha do mundo)
+            | {section} (ajustes do mundo: objeto como `death`, texto como `narrator`)
+
+Numa seção de objeto, `set` leva caminhos de chave (`{"respawn.local": "Templo"}`)
+e `remove` leva `target.path`; sem `path`, sai a seção inteira. Numa seção de
+texto, `set` é `{"text": ...}` (troca) ou `{"append": ...}` (acrescenta).
 
 Aplicar insere cards e links novos, marcados com a versão de origem, e a linha
 em adventure_mods. `patch`/`remove` (e card com `replace: true`) mexem em cards
-e linhas de `sim["world"]` que já existem: cada valor sobrescrito fica em
-`adventure_mod_overrides`, e desligar ou remover o mod devolve o de antes.
+linhas e ajustes de `sim["world"]` que já existem: cada valor sobrescrito fica
+em `adventure_mod_overrides`, e desligar ou remover o mod devolve o de antes.
 No mesmo alvo vale o mod mais abaixo na ordem (`adventure_mods.position`).
 Não mexe em action, texto da aventura nem map_state.
 
@@ -291,8 +296,71 @@ def world_sections() -> dict:
     return world._LIST_SECTIONS
 
 
+# Seções com chave própria no pacote (`ai_tasks`, `replacements`): não entram por `patch`.
+_SETTING_SKIP = ("ai_tasks", "replacements")
+
+
+def setting_shape(section: Any) -> str:
+    """'dict' ou 'text' para a seção de ajustes do mundo que um mod altera; '' para o resto."""
+    from app import world_edit
+    shape = world_edit.shape(section)
+    return shape if shape in ("dict", "text") and section not in _SETTING_SKIP else ""
+
+
+def setting_sections() -> list[str]:
+    from app import world_edit
+    return [section for section in world_edit.sections() if setting_shape(section)]
+
+
+def _is_setting(target: Any) -> bool:
+    return isinstance(target, dict) and "section" in target and "title" not in target
+
+
+def _key_path(value: Any, where: str) -> str:
+    from app import world_edit
+    try:
+        return ".".join(world_edit.split_path(value))
+    except ValueError:
+        raise ValueError(f"{where} must be a key path like respawn.local") from None
+
+
+def _setting_target(raw: dict, section: str, path: str) -> dict:
+    """{section} ou {section, path}: uma seção de ajustes, inteira ou numa chave."""
+    if raw.get("title") not in (None, ""):
+        raise ValueError(f"{path}.target.title does not apply to section {section}")
+    key_path = raw.get("path")
+    if key_path in (None, ""):
+        return {"section": section}
+    if setting_shape(section) != "dict":
+        raise ValueError(f"{path}.target.path does not apply to text section {section}")
+    return {"section": section, "path": _key_path(key_path, f"{path}.target.path")}
+
+
+def _setting_values(target: dict, values: dict, path: str) -> dict:
+    """`set` de uma seção de ajustes: {caminho: valor} no objeto; {text} ou {append} no texto."""
+    section = target["section"]
+    if "path" in target:
+        raise ValueError(f"{path}.target takes no path in patch: put the key path in set")
+    if setting_shape(section) == "text":
+        if len(values) != 1 or next(iter(values)) not in ("text", "append"):
+            raise ValueError(f"{path}.set for section {section} is {{text}} or {{append}}")
+        mode, text = next(iter(values.items()))
+        if not isinstance(text, str) or len(text) > _MAX_SET_CHARS or (mode == "append" and not text.strip()):
+            raise ValueError(f"{path}.set.{mode} must be text of up to {_MAX_SET_CHARS} characters")
+        return {mode: text.strip() if mode == "append" else text}
+    clean: dict = {}
+    for key, value in values.items():
+        key_path = _key_path(key, f"{path}.set key")
+        if key_path in clean:
+            raise ValueError(f"{path}.set repeats the key {key_path}")
+        clean[key_path] = value
+    if len(json.dumps(clean, ensure_ascii=False)) > _MAX_SET_CHARS:
+        raise ValueError(f"{path}.set is too large")
+    return json.loads(json.dumps(clean, ensure_ascii=False))
+
+
 def _normalize_target(raw: Any, path: str) -> dict:
-    """{voyage_id} | {type, title} (card) | {section, title} (linha do mundo)."""
+    """{voyage_id} | {type, title} (card) | {section, title} (linha) | {section[, path]} (ajustes)."""
     if not isinstance(raw, dict):
         raise ValueError(f"{path}.target must be an object")
     voyage_id = raw.get("voyage_id")
@@ -301,6 +369,8 @@ def _normalize_target(raw: Any, path: str) -> dict:
                 or any(ord(ch) < 32 for ch in voyage_id):
             raise ValueError(f"{path}.target.voyage_id must be short text")
         return {"voyage_id": voyage_id.strip()}
+    if isinstance(raw.get("section"), str) and setting_shape(raw["section"].strip()):
+        return _setting_target(raw, raw["section"].strip(), path)
     title = _clean_text(raw.get("title"), "title", 200, required=True)
     section, kind = raw.get("section"), raw.get("type")
     if section is None and isinstance(kind, str) and kind.strip() in world_sections() \
@@ -308,7 +378,8 @@ def _normalize_target(raw: Any, path: str) -> dict:
         section = kind.strip()
     if section is not None:
         if section not in world_sections():
-            raise ValueError(f"{path}.target.section must be one of {', '.join(world_sections())}")
+            raise ValueError(f"{path}.target.section must be one of "
+                             f"{', '.join([*world_sections(), *setting_sections()])}")
         return {"section": section, "title": title}
     if not isinstance(kind, str) or not kind.strip():
         raise ValueError(f"{path}.target needs voyage_id, type+title or section+title")
@@ -329,7 +400,9 @@ def _normalize_ops(patch_in: Any, remove_in: Any) -> tuple[list[dict], list[dict
         values = row.get("set")
         if not isinstance(values, dict) or not values:
             raise ValueError(f"{path}.set must be a non-empty object")
-        if "section" in target:
+        if _is_setting(target):
+            clean = _setting_values(target, values, path)
+        elif "section" in target:
             if "name" in values:
                 raise ValueError(f"{path}.set cannot rename a world row")
             if any(not isinstance(key, str) or not key or len(key) > 60 for key in values):
@@ -1256,6 +1329,8 @@ def _adventure_cards(conn: sqlite3.Connection, adventure_id: str) -> list[dict]:
 def _target_label(target: dict) -> str:
     if "voyage_id" in target:
         return f"id {target['voyage_id']}"
+    if _is_setting(target):
+        return f"{target['section']}: {target['path']}" if target.get("path") else target["section"]
     if "section" in target:
         return f"{target['section']}: {target['title']}"
     return f"{target['type']}: {target['title']}"
@@ -1294,12 +1369,94 @@ def _valid_world_row(section: str, row: dict) -> str:
     return ""
 
 
+def _same(left: Any, right: Any) -> bool:
+    """Igualdade como o JSON guarda: 1 e true são valores diferentes."""
+    return json.dumps(left, sort_keys=True, ensure_ascii=False) == json.dumps(right, sort_keys=True,
+                                                                                 ensure_ascii=False)
+
+
+def _setting_steps(op: str, row: dict, target: dict, world: dict, base: dict) -> list[dict]:
+    """Passos de `patch`/`remove` numa seção de ajustes do mundo.
+
+    Objeto: um passo por caminho de chave (`world_key`), para que cada chave
+    volte sozinha. Texto: um passo (`world_text`). O resultado passa pelo
+    validador que o editor de mundo usa; o que ele recusa vira `invalid`.
+    """
+    import copy
+    from app import world_edit
+    section = target["section"]
+    had_section = section in world
+    current = world.get(section)
+    if setting_shape(section) == "text":
+        step = {**base, "kind": "world_text", "section": section, "had": had_section, "before": current}
+        if op == "remove":
+            if not had_section:
+                return [{**base, "kind": "world_text", "missing": True}]
+            del world[section]
+            return [step]
+        values = row.get("set") or {}
+        old = current if isinstance(current, str) else ""
+        if "append" in values:
+            if values["append"] in old:
+                return []
+            # O mundo guarda texto numa linha só (sim.world._text): junta com espaço.
+            wanted = f"{old} {values['append']}" if old.strip() else values["append"]
+        else:
+            wanted = values.get("text")
+        clean, errors = world_edit.check(section, wanted, world)
+        if errors:
+            return [{**base, "kind": "world_text", "invalid": errors[0]}]
+        if had_section and clean == current:
+            return []
+        world[section] = clean
+        return [{**step, "after": clean}]
+    if had_section and not isinstance(current, dict):
+        return [{**base, "kind": "world_key", "invalid": f"{section}: não é um objeto nesta aventura"}]
+    if op == "remove" and "path" not in target:
+        if not had_section:
+            return [{**base, "kind": "world_key", "missing": True}]
+        del world[section]
+        return [{**base, "kind": "world_key", "section": section, "path": "", "had": True,
+                 "had_section": True, "before": current}]
+    pairs = [(target["path"], None)] if op == "remove" else list((row.get("set") or {}).items())
+    out: list[dict] = []
+    for path, value in pairs:
+        key_base = {**base, "kind": "world_key", "label": f"{section}: {path}"}
+        parts = world_edit.split_path(path)
+        had_section = section in world
+        data = copy.deepcopy(world[section]) if had_section else {}
+        found, old = world_edit.get_path(data, parts)
+        depth = world_edit.existing_depth(data, parts)
+        if op == "remove":
+            if not found:
+                out.append({**key_base, "missing": True})
+                continue
+            world_edit.del_path(data, parts)
+        else:
+            if found and _same(old, value):
+                continue
+            try:
+                world_edit.set_path(data, parts, copy.deepcopy(value))
+            except ValueError as exc:
+                out.append({**key_base, "invalid": str(exc)})
+                continue
+        _checked, errors = world_edit.check(section, data, world)
+        if errors:
+            out.append({**key_base, "invalid": errors[0]})
+            continue
+        world[section] = data
+        step = {**key_base, "section": section, "path": path, "had": found, "had_section": had_section,
+                "depth": depth, "before": old}
+        out.append({**step, "after": value} if op == "patch" else step)
+    return out
+
+
 def _run_ops(package: dict, work: dict, version_id: str | None = None) -> list[dict]:
     """Resolve `replace`, `patch` e `remove` sobre `work` e devolve os passos.
 
-    `work = {"cards": [modelo de card], "world": {seção: linhas}}` é alterado no
-    lugar (as listas e linhas do mundo são trocadas por cópias, nunca mutadas).
-    Passo sem alvo vem com `missing`; linha de mundo que não valida, com `invalid`.
+    `work = {"cards": [modelo de card], "world": {seção: valor}}` é alterado no
+    lugar (listas, linhas e objetos do mundo são trocados por cópias, nunca mutados).
+    Passo sem alvo vem com `missing`; o que o validador do mundo recusa, com `invalid`.
     """
     steps: list[dict] = []
     cards: list[dict] = work["cards"]
@@ -1330,6 +1487,9 @@ def _run_ops(package: dict, work: dict, version_id: str | None = None) -> list[d
             if not isinstance(target, dict):
                 continue
             base = {"op": op, "target": target, "label": _target_label(target)}
+            if _is_setting(target):
+                steps.extend(_setting_steps(op, row, target, world, base))
+                continue
             if "section" in target:
                 section = target["section"]
                 index = _world_row(world.get(section), target["title"])
@@ -1532,6 +1692,14 @@ def _apply_ops(conn: sqlite3.Connection, adventure_id: str, version_id: str, pac
                 continue
             db.delete_card(conn, adventure_id, step["id"])
             _record_override(conn, adventure_id, version_id, "card_removed", step["id"], snapshot)
+        elif step["kind"] in ("world_key", "world_text"):
+            touched_world = True
+            target_id = f"{step['section']}:{step['path']}" if step["kind"] == "world_key" else step["section"]
+            before = {"had": bool(step["had"]), "value": step["before"]}
+            if step["kind"] == "world_key":
+                before.update(had_section=bool(step["had_section"]), depth=int(step.get("depth") or 0))
+            _record_override(conn, adventure_id, version_id, step["kind"], target_id, before,
+                             {"value": step["after"]} if "after" in step else {"gone": True})
         else:
             touched_world = True
             target_id = f"{step['section']}:{step['name']}"
@@ -1544,6 +1712,50 @@ def _apply_ops(conn: sqlite3.Connection, adventure_id: str, version_id: str, pac
     if touched_world:
         sim["world"] = work["world"]
     return steps
+
+
+def _revert_setting(world: dict, kind: str, target_id: str, before: dict, after: dict) -> None:
+    """Devolve uma chave de objeto ou um texto do mundo, se ainda está como o mod deixou."""
+    import copy
+    from app import world_edit
+    section, _, path = target_id.partition(":")
+    if kind == "world_text" or not path:
+        # Texto, ou a seção inteira que o mod tirou.
+        if after.get("gone"):
+            if section not in world:
+                world[section] = before.get("value")
+        elif section in world and world[section] == after.get("value"):
+            if before.get("had"):
+                world[section] = before.get("value")
+            else:
+                del world[section]
+        return
+    try:
+        parts = world_edit.split_path(path)
+    except ValueError:
+        return
+    if section in world and not isinstance(world[section], dict):
+        return
+    data = copy.deepcopy(world[section]) if section in world else {}
+    found, current = world_edit.get_path(data, parts)
+    if after.get("gone"):
+        if found:
+            return
+        try:
+            world_edit.set_path(data, parts, before.get("value"))
+        except ValueError:
+            return
+    elif not found or not _same(current, after.get("value")):
+        return
+    elif before.get("had"):
+        world_edit.set_path(data, parts, before.get("value"))
+    else:
+        depth = before.get("depth")
+        world_edit.del_path(data, parts, keep=depth if isinstance(depth, int) else None)
+    if not data and before.get("had_section") is False:
+        world.pop(section, None)
+    else:
+        world[section] = data
 
 
 def _revert_overrides(conn: sqlite3.Connection, adventure_id: str, sim: dict) -> int:
@@ -1580,6 +1792,9 @@ def _revert_overrides(conn: sqlite3.Connection, adventure_id: str, sim: dict) ->
                     world["ai_tasks"] = tasks
                 else:
                     world.pop("ai_tasks", None)
+        elif kind in ("world_key", "world_text") and world is not None:
+            if isinstance(before, dict) and isinstance(after, dict):
+                _revert_setting(world, kind, row["target_id"], before, after)
         elif kind in ("world", "world_removed") and world is not None:
             section, _, name = row["target_id"].partition(":")
             rows_now = world.get(section)
@@ -1826,6 +2041,7 @@ def _adventure_state(conn: sqlite3.Connection, adventure_id: str) -> dict:
         "cards": cards, "links": links, "current_card_id": current["current_card_id"] if current else None,
         "world": {section: list(world.get(section) or []) for section in world_sections()
                   if isinstance(world.get(section), list)},
+        "settings": {section: world[section] for section in setting_sections() if section in world},
         "triggers": [row.get("id") for row in quests.triggers_of(sim) if isinstance(row, dict)],
         "ai_tasks": _flat_tasks(world.get("ai_tasks")),
         "appends": enabled_appends(conn, adventure_id),
@@ -1846,6 +2062,9 @@ def _scenario_state(conn: sqlite3.Connection, scenario: dict, rows: list[dict],
     work = {"cards": cards, "world": {section: list(config[section]) for section in world_sections()
                                       if isinstance(config.get(section), list)},
             "ai_tasks": json.loads(json.dumps(config.get("ai_tasks"))) if isinstance(config.get("ai_tasks"), dict) else {}}
+    # Ajustes e textos do mundo (e os modos, que conferem `default_mode`): os passos trocam por cópia.
+    work["world"].update({section: config[section] for section in (*setting_sections(), "game_modes")
+                          if section in config})
     triggers = [row.get("id") or f"mundo:{index}" for index, row in enumerate(config.get("triggers") or [])
                 if isinstance(row, dict)]
     appends: dict[str, list[str]] = {field: [] for field in APPEND_FIELDS}
@@ -1883,7 +2102,10 @@ def _scenario_state(conn: sqlite3.Connection, scenario: dict, rows: list[dict],
                 scripts[hook] += 1
     return {
         "cards": {card["id"]: card for card in work["cards"]}, "links": links, "current_card_id": None,
-        "world": work["world"], "triggers": triggers, "ai_tasks": _flat_tasks(work["ai_tasks"]),
+        "world": {section: work["world"][section] for section in world_sections() if section in work["world"]},
+        "settings": {section: work["world"][section] for section in setting_sections()
+                     if section in work["world"]},
+        "triggers": triggers, "ai_tasks": _flat_tasks(work["ai_tasks"]),
         "appends": {field: "\n\n".join(parts) for field, parts in appends.items()},
         "replacements": replacements, "scripts": scripts, "mods": len(rows),
     }
@@ -1898,6 +2120,26 @@ def _short(value: Any, limit: int = 160) -> Any:
     if isinstance(value, str) and len(value) > limit:
         return value[:limit].rstrip() + "…"
     return value
+
+
+def _setting_diff(old: Any, new: Any, as_object: bool, prefix: str = "") -> tuple[list[dict], list[str]]:
+    """(campos que mudam, caminhos de chave que saem) entre dois valores de uma seção de ajustes."""
+    if not as_object or not isinstance(new, dict) or not isinstance(old, dict) and prefix:
+        if _same(old, new):
+            return [], []
+        return [{"field": prefix or "text", "before": _short(old), "after": _short(new)}], []
+    old = old if isinstance(old, dict) else {}
+    fields: list[dict] = []
+    gone: list[str] = []
+    for key in [*old, *(key for key in new if key not in old)]:
+        path = f"{prefix}.{key}" if prefix else str(key)
+        if key not in new:
+            gone.append(path)
+            continue
+        more, less = _setting_diff(old.get(key), new[key], True, path)
+        fields.extend(more)
+        gone.extend(less)
+    return fields, gone
 
 
 def _diff_report(before: dict, after: dict, steps: list[dict], *, max_mods: int | None = None) -> dict:
@@ -1946,6 +2188,17 @@ def _diff_report(before: dict, after: dict, steps: list[dict], *, max_mods: int 
                 fields = [{"field": field, "before": _short(row.get(field)), "after": _short(new[key].get(field))}
                           for field in sorted(set(row) | set(new[key])) if row.get(field) != new[key].get(field)]
                 changes.append({"kind": "world", "label": f"{section}: {row.get('name') or ''}", "fields": fields})
+    old_settings, new_settings = before.get("settings") or {}, after.get("settings") or {}
+    for section in sorted(set(old_settings) | set(new_settings)):
+        if section not in new_settings:
+            removes.append({"kind": "world_setting", "label": section, "type": section, "section": section})
+            continue
+        fields, gone = _setting_diff(old_settings.get(section), new_settings[section],
+                                     setting_shape(section) == "dict")
+        if fields:
+            changes.append({"kind": "world_setting", "label": section, "section": section, "fields": fields})
+        removes.extend({"kind": "world_setting", "label": f"{section}: {path}", "type": section,
+                        "section": section, "path": path} for path in gone)
     for step in steps:
         if step.get("missing"):
             dangling.append({"kind": "target", "label": step["label"],

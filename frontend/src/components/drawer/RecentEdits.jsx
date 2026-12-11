@@ -6,8 +6,8 @@ import { editRows } from './recentEdits.js'
 const LINK = 'shrink-0 rounded-lg border border-subtle px-2 py-0.5 text-[11px] font-semibold text-accent-pri hover:border-accent-pri disabled:opacity-40'
 
 /**
- * Edições que o dono fez nos painéis (cards, missões, facções, arcos, eventos,
- * mundo), com Desfazer. Desfazer devolve só aquele registro: nenhum turno sai.
+ * Edições que o dono fez nos painéis (cards criados, alterados e apagados,
+ * fichas de jogo, missões, facções, arcos, eventos, mundo, mapa), com Desfazer. Desfazer devolve só aquele registro: nenhum turno sai.
  * `refreshKey` muda quando o painel grava algo, para a lista recarregar.
  */
 export default function RecentEdits({ adventureId, busy, onRun, refreshKey }) {
