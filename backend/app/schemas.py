@@ -87,6 +87,9 @@ class StoryCardUpsert(BaseModel):
     vrm_id: str | None = None
     # v0.5.0: ficha estruturada do NPC (objeto JSON — ver docs/openapi.yaml)
     sheet: dict | None = None
+    # Fichas de cenário: arte pronta (media_images) e voz do mundo (world.voices[].id).
+    image_id: str | None = Field(default=None, max_length=64)
+    voice_id: str | None = Field(default=None, max_length=40)
 
 
 class PortraitSourceRequest(BaseModel):

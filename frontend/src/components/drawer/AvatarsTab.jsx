@@ -5,6 +5,8 @@ import { useToast } from '../Toast.jsx'
 import { useSceneClip } from '../useSceneClip.js'
 import PortraitAvatar2D from '../avatar/PortraitAvatar2D.jsx'
 import { parseSheet, visualStateOf } from '../avatar/avatarMotion.js'
+import { setCardArt } from '../../api/media.js'
+import ImagePicker from '../ImagePicker.jsx'
 
 function fieldText(value) {
   const text = String(value ?? '').trim()
@@ -20,6 +22,7 @@ export default function AvatarsTab({ adventure }) {
   const toast = useToast()
   const [cards, setCards] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
+  const [picking, setPicking] = useState(false)
 
   const reload = useCallback(async () => {
     try {
@@ -123,6 +126,29 @@ export default function AvatarsTab({ adventure }) {
       />
       {!selected.portrait?.id && (
         <p className="mt-2 text-xs text-muted">Este personagem ainda não tem retrato.</p>
+      )}
+      <button
+        type="button"
+        onClick={() => setPicking(true)}
+        className="mt-2 rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary hover:bg-elevated hover:text-primary"
+      >
+        Usar imagem da galeria como retrato
+      </button>
+      {picking && (
+        <ImagePicker
+          title={`Retrato de ${selected.title || 'personagem'}`}
+          kind="portrait"
+          onClose={() => setPicking(false)}
+          onPick={async (item) => {
+            setPicking(false)
+            try {
+              await setCardArt(adventure.id, selected.id, item.id)
+              reload()
+            } catch (e) {
+              toast(e.message)
+            }
+          }}
+        />
       )}
 
       <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">

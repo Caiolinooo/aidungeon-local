@@ -3142,6 +3142,11 @@ def process_pending(transport: Any = None, *, should_pause=None,
             job = db.claim_next_job(conn, max_priority=PRIORITY_SEE if paused else None,
                                     hold_adventures=post_turn_state.busy())
         if not job:
+            # Fila de mídia de mundo (app/media_jobs.py): um pedido por ciclo,
+            # só com a fila principal vazia e sem narrativa em curso.
+            if not paused:
+                from app import media_jobs
+                processed += media_jobs.process_pending(transport, limit=1)
             return processed
         _run_job(job, transport)
         processed += 1

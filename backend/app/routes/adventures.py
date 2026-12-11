@@ -127,6 +127,9 @@ def _copy_scenario_cards(conn, adventure_id: str, cards: list) -> dict[str, str]
             portrait_prompt=card.get("portrait_prompt") or "",
             sheet=_copy_sheet(card.get("sheet")),
         )
+        # Arte feita no editor do mundo: a aventura já nasce com ela.
+        from app import world_media
+        world_media.install_card_art(conn, adventure_id, created, card)
         key = card.get("key") or card.get("id")
         if key:
             copied[str(key)] = created["id"]

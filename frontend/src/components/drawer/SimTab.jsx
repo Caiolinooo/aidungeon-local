@@ -10,6 +10,7 @@ import { equipItem, unequipItem } from '../../api/character.js'
 import { NEED_LABEL, newsItems } from '../lifeView.js'
 import { unseenNewsKey } from './worldLifeView.js'
 import { lifeButtons, npcLifeLine } from './simTabView.js'
+import ItemImageButton from '../ItemImageButton.jsx'
 
 const PACKS = [
   { id: '', label: 'Nenhum' },
@@ -331,6 +332,7 @@ export default function SimTab({ adventure, onAdventureChange, version = 0 }) {
                     </span>
                   </span>
                   <span className="flex items-center gap-2">
+                    <ItemImageButton adventureId={id} name={row.name} imageId={itemInfo[row.name]?.image?.id || ''} disabled={busy} onChanged={load} />
                     {itemInfo[row.name]?.slot && (
                       <button
                         type="button"

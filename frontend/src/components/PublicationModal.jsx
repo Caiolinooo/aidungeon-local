@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { publishPublication } from '../api/publications.js'
+import CoverPickerButton from './CoverPickerButton.jsx'
 import Modal from './Modal.jsx'
 import { useToast } from './Toast.jsx'
 
@@ -46,6 +47,7 @@ export default function PublicationModal({ adventure, onClose }) {
           onChange={(event) => setForm({ ...form, tags: event.target.value })} />
         <input aria-label="URL da capa" value={form.cover_image} placeholder="URL da capa (opcional)" className={inputCls}
           onChange={(event) => setForm({ ...form, cover_image: event.target.value })} />
+        <CoverPickerButton onChange={(cover_image) => setForm((current) => ({ ...current, cover_image }))} />
         {published && <p className="text-sm text-emerald-400">Versão {published.selected_version} publicada. <Link className="underline" to="/catalog">Abrir catálogo</Link></p>}
         <button disabled={busy || !form.title.trim()} className="self-end rounded-lg bg-emerald-700 px-5 py-2 text-sm font-semibold disabled:opacity-50">
           {busy ? 'Publicando…' : 'Publicar versão'}

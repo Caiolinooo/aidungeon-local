@@ -89,3 +89,49 @@ export function queueMissingPortraits(adventureId) {
 export function fetchImageFile(imageId) {
   return fetchBlob(`/images/${imageId}`)
 }
+
+// ------------------------------------------------ reusar imagem / arte de item
+function form(fields) {
+  const body = new FormData()
+  for (const [key, value] of Object.entries(fields)) {
+    if (value != null && value !== '') body.append(key, value)
+  }
+  return body
+}
+
+// Capa de publicação ou de mundo a partir da galeria. Devolve { cover_image }.
+export function createCover(imageId) {
+  return request('/media/covers', { method: 'POST', body: { image_id: imageId } })
+}
+
+// Retrato (personagem) ou ilustração (local) de um card da aventura.
+export function setCardArt(adventureId, cardId, imageId) {
+  return request(`/adventures/${adventureId}/cards/${cardId}/art`, { method: 'PUT', body: { image_id: imageId } })
+}
+
+// mode: 'generate' | 'upload' (file) | 'image_id' (imageId).
+export function setItemImage(adventureId, name, { mode, imageId, file } = {}) {
+  return request(`/adventures/${adventureId}/sim/items/${encodeURIComponent(name)}/image`, {
+    method: 'POST', body: form({ mode, image_id: imageId, file }),
+  })
+}
+
+// ------------------------------------------------ mídia de mundo (cenário)
+export function requestCardMedia(scenarioId, { mode, title, cardType, entry, prompt, imageId, file } = {}) {
+  return request(`/scenarios/${scenarioId}/media/cards`, {
+    method: 'POST',
+    body: form({ mode, title, card_type: cardType, entry, prompt, image_id: imageId, file }),
+  })
+}
+
+export function listScenarioMediaJobs(scenarioId) {
+  return request(`/scenarios/${scenarioId}/media/jobs`)
+}
+
+export function cancelScenarioMediaJob(scenarioId, jobId) {
+  return request(`/scenarios/${scenarioId}/media/jobs/${jobId}`, { method: 'DELETE' })
+}
+
+export function fetchMediaImage(imageId) {
+  return fetchBlob(`/media/images/${imageId}`)
+}
