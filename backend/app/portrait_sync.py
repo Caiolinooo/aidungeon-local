@@ -63,6 +63,10 @@ def sync_card(conn, adventure_id: str, card_id: str, *,
     card = db.get_card(conn, adventure_id, card_id)
     if not card:
         return None
+    from app import portrait_history
+    if not force and portrait_history.is_own(conn, card):
+        # Retrato enviado pelo jogador fica como está: nada de variante automática.
+        return card
     sheet = npc_assets.parse_sheet(card.get("sheet") or "")
     adventure = db.get_adventure(conn, adventure_id) or {}
     try:
@@ -96,6 +100,8 @@ def sync_card(conn, adventure_id: str, card_id: str, *,
     if cached and not force:
         db.set_card_portrait(conn, card_id, cached["id"],
                              anchor_id=card.get("portrait_anchor_id") or cached["id"])
+        # A troca anotou o retrato anterior na ficha: relê antes de regravar.
+        sheet = npc_assets.parse_sheet((db.get_card(conn, adventure_id, card_id) or card).get("sheet") or "")
         sheet["portrait_state_key"] = key
         sheet["portrait_job_id"] = ""
         card = _save_sheet(conn, adventure_id, card, sheet) or card

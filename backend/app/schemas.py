@@ -166,6 +166,13 @@ class AdventureCreate(BaseModel):
     third_person: bool | None = None
     character_rules: str | None = Field(default=None, max_length=4000)
     start_id: str | None = Field(default=None, max_length=80)
+    # Abertura escrita por quem cria a aventura: entra no lugar do começo do mundo.
+    custom_start: str | None = Field(default=None, max_length=8000)
+    # Classe ou traço inicial do mundo, para o personagem criado à mão.
+    starting_trait: str | None = Field(default=None, min_length=1, max_length=60)
+    # Herói salvo da conta; nível e itens só entram com hero_carry (decisão do anfitrião).
+    hero_id: str | None = Field(default=None, min_length=1, max_length=64)
+    hero_carry: bool = False
 
 
 class AdventureUpdate(BaseModel):

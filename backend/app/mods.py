@@ -806,7 +806,8 @@ def targets(conn: sqlite3.Connection, username: str, mod_id: str) -> dict:
         "JOIN mod_versions v ON v.id=am.mod_version_id WHERE v.mod_id=?", (mod_id,))}
     adventures = []
     for row in conn.execute(
-            "SELECT id, title, owner, updated_at FROM adventures ORDER BY updated_at DESC LIMIT 300"):
+            "SELECT id, title, owner, updated_at FROM adventures WHERE deleted_at IS NULL"
+            " ORDER BY updated_at DESC LIMIT 300"):
         if not (is_admin(username) or (row["owner"] or "") in ("", username)):
             continue
         current = installed.get(row["id"])

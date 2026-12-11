@@ -1863,6 +1863,8 @@ def handle_undo(adventure_id: str) -> dict:
                 removed.append(prev)
         else:
             removed.append(last)
+        from app import redo
+        redo_stash = redo.before_undo(conn, adventure_id, removed)
         pre_restore = (db.get_adventure(conn, adventure_id) or {}).get("sim_state")
         restored = canon.restore(conn, adventure_id, [action["id"] for action in removed])
         if restored:
@@ -1902,6 +1904,9 @@ def handle_undo(adventure_id: str) -> dict:
             conn, adventure_id, "undo", {},
             entity_id=str(last["id"]), turn_seq=last["seq"],
         )
+        # O turno tirado fica guardado para um refazer, enquanto nada mais mudar.
+        redo.after_undo(conn, adventure_id, redo_stash)
+        result["redo_available"] = True
     return result
 
 

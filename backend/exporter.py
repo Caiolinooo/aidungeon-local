@@ -133,10 +133,12 @@ def export_all_zip(owner: str | None = None) -> tuple[bytes, int]:
         if owner is None:
             ids = [r["id"] for r in conn.execute(
                 "SELECT id FROM adventures WHERE COALESCE(source,'') != 'character_studio'"
+                " AND deleted_at IS NULL"
                 " ORDER BY updated_at DESC").fetchall()]
         else:
             ids = [r["id"] for r in conn.execute(
                 "SELECT id FROM adventures WHERE COALESCE(source,'') != 'character_studio'"
+                " AND deleted_at IS NULL"
                 " AND (owner=? OR owner IS NULL OR owner='')"
                 " ORDER BY updated_at DESC", (owner,)).fetchall()]
         bundles = [
