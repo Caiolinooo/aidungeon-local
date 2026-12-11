@@ -17,6 +17,7 @@ import WorldConfigEditor from '../components/WorldConfigEditor.jsx'
 import ScenarioMods from '../components/ScenarioMods.jsx'
 import ScenarioLoras from '../components/ScenarioLoras.jsx'
 import PlaytestPanel from '../components/PlaytestPanel.jsx'
+import WorldAssistant from '../components/WorldAssistant.jsx'
 import { useConfirm } from '../confirm.jsx'
 
 // Editor de Scenario.
@@ -682,6 +683,7 @@ export default function ScenarioEditor() {
       {isEdit && <ScenarioMods key={`mods-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
       {isEdit && <ScenarioLoras key={`loras-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
       {isEdit && <WorldConfigEditor key={`${id}-${worldRev}`} scenarioId={id} />}
+      {isEdit && <WorldAssistant key={`assist-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
       {isEdit && <PlaytestPanel key={`playtest-${id}`} scenarioId={id} />}
 
       {isEdit ? (

@@ -31,3 +31,31 @@ export function previewWorldUpdate(adventureId) {
 export function applyWorldUpdate(adventureId) {
   return request(`/adventures/${adventureId}/sim/world/update`, { method: 'POST', body: {} })
 }
+
+export function worldSchema() {
+  return request('/scenarios/world/schema')
+}
+
+export function askWorldAssist(scenarioId, body) {
+  return request(`/scenarios/${scenarioId}/world/assist`, { method: 'POST', body })
+}
+
+export function applyWorldAssist(scenarioId, body) {
+  return request(`/scenarios/${scenarioId}/world/assist/apply`, { method: 'POST', body })
+}
+
+export function listWorldAssist(scenarioId) {
+  return request(`/scenarios/${scenarioId}/world/assist/log`)
+}
+
+export function undoWorldAssist(scenarioId, entryId) {
+  return request(`/scenarios/${scenarioId}/world/assist/log/${entryId}/undo`, { method: 'POST', body: {} })
+}
+
+export function askSaveAssist(adventureId, text) {
+  return request(`/adventures/${adventureId}/assistant`, { method: 'POST', body: { request: text } })
+}
+
+export function applySaveAssist(adventureId, changes) {
+  return request(`/adventures/${adventureId}/assistant/apply`, { method: 'POST', body: { changes } })
+}

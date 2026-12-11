@@ -5,6 +5,7 @@ import {
 } from '../../api/quests.js'
 import { applyAdventureWorld } from '../../api/world.js'
 import RecentEdits from './RecentEdits.jsx'
+import SaveAssistant from './SaveAssistant.jsx'
 import WorldUpdate from './WorldUpdate.jsx'
 
 const INPUT = 'rounded-lg border border-subtle bg-surface px-2 py-1 text-xs outline-none focus:border-accent-pri'
@@ -283,6 +284,7 @@ export default function WorldPanel({ adventureId, view, busy, onRun }) {
       </ul>
 
       {owner && <WorldUpdate adventureId={adventureId} busy={busy} onRun={onRun} refreshKey={view} />}
+      {owner && <SaveAssistant adventureId={adventureId} busy={busy} onRun={onRun} />}
       {owner && <RecentEdits adventureId={adventureId} busy={busy} onRun={onRun} refreshKey={view} />}
 
       {owner && (

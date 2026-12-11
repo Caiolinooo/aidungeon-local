@@ -6,6 +6,13 @@ Montado em `app.main` com prefixo `/api`:
     POST   /api/adventures/{adventure_id}/edits/{edit_id}/undo
     POST   /api/adventures/{adventure_id}/sim/world/preview
     POST   /api/adventures/{adventure_id}/sim/world/update
+    POST   /api/adventures/{adventure_id}/assistant
+    POST   /api/adventures/{adventure_id}/assistant/apply
+    GET    /api/scenarios/world/schema
+    POST   /api/scenarios/{scenario_id}/world/assist
+    POST   /api/scenarios/{scenario_id}/world/assist/apply
+    GET    /api/scenarios/{scenario_id}/world/assist/log
+    POST   /api/scenarios/{scenario_id}/world/assist/log/{entry_id}/undo
     POST   /api/scenarios/{scenario_id}/playtest
     GET    /api/scenarios/{scenario_id}/playtests
     DELETE /api/scenarios/{scenario_id}/playtests/{adventure_id}
@@ -20,7 +27,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from app import access, auth, db, edit_log, playtest, world_update
+from app import access, auth, db, edit_log, playtest, save_assist, world_assist, world_schema, world_update
+from app.deps import get_http_transport
 from app.errors import GameError
 from app.users import is_admin
 
@@ -185,3 +193,112 @@ def post_world_update(adventure_id: str,
         sim = _sim_view(conn, adventure_id, info.user)
     _publish(adventure_id)
     return {"update": report, "sim": sim}
+
+
+# --- assistente que edita o mundo do cenário -------------------------------------
+
+class WorldAssistBody(BaseModel):
+    request: str = Field(min_length=1, max_length=world_assist.MAX_REQUEST_CHARS)
+    history: list[dict] = Field(default_factory=list, max_length=40)
+
+
+class WorldAssistApplyBody(BaseModel):
+    patch: list[dict] = Field(min_length=1, max_length=world_assist.MAX_OPS)
+    request: str = Field(default="", max_length=world_assist.MAX_REQUEST_CHARS)
+
+
+def _llm_settings(conn) -> dict:
+    from app import settings_store
+    return settings_store.effective_llm_settings(conn)
+
+
+@router.get("/scenarios/world/schema")
+def get_world_schema(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Seções do JSON de mundo com campos, tipos, limites e ajuda, para o editor visual."""
+    return world_schema.schema()
+
+
+@router.post("/scenarios/{scenario_id}/world/assist")
+def post_world_assist(scenario_id: str, body: WorldAssistBody,
+                      info: auth.AuthInfo = Depends(auth.require_auth),
+                      transport=Depends(get_http_transport)) -> dict:
+    """Proposta de mudança no mundo: patch, resumo e validação. Não grava nada."""
+    from app import llm_client
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        cfg = _llm_settings(conn)
+    config = scenario.get("world_config") if isinstance(scenario.get("world_config"), dict) else {}
+    try:
+        return world_assist.propose(cfg, config, body.request, body.history, transport)
+    except llm_client.LlmError as exc:
+        raise GameError(503, exc.code, exc.message) from exc
+
+
+@router.post("/scenarios/{scenario_id}/world/assist/apply")
+def post_world_assist_apply(scenario_id: str, body: WorldAssistApplyBody,
+                            info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Aplica o patch que o autor confirmou e guarda o mundo de antes."""
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        out = world_assist.apply(conn, scenario, body.patch, info.user, body.request)
+        out["entries"] = world_assist.entries(conn, db.get_scenario(conn, scenario_id))
+        return out
+
+
+@router.get("/scenarios/{scenario_id}/world/assist/log")
+def get_world_assist_log(scenario_id: str,
+                         info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        return {"entries": world_assist.entries(conn, scenario)}
+
+
+@router.post("/scenarios/{scenario_id}/world/assist/log/{entry_id}/undo")
+def post_world_assist_undo(scenario_id: str, entry_id: str,
+                           info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+        out = world_assist.undo(conn, scenario, entry_id)
+        out["entries"] = world_assist.entries(conn, db.get_scenario(conn, scenario_id))
+        return out
+
+
+# --- assistente do dono dentro da partida ------------------------------------------
+
+class SaveAssistBody(BaseModel):
+    request: str = Field(min_length=1, max_length=save_assist.MAX_REQUEST_CHARS)
+
+
+class SaveAssistApplyBody(BaseModel):
+    changes: list[dict] = Field(min_length=1, max_length=save_assist.MAX_CHANGES)
+
+
+@router.post("/adventures/{adventure_id}/assistant")
+def post_save_assist(adventure_id: str, body: SaveAssistBody,
+                     info: auth.AuthInfo = Depends(auth.require_auth),
+                     transport=Depends(get_http_transport)) -> dict:
+    """O que o pedido mudaria em cards e fichas, com antes e depois. Não grava nada."""
+    from app import llm_client
+    with db.session() as conn:
+        adventure = _managed_adventure(conn, adventure_id, info.user)
+        cfg = _llm_settings(conn)
+        try:
+            return save_assist.propose(conn, adventure, body.request, cfg, transport)
+        except llm_client.LlmError as exc:
+            raise GameError(503, exc.code, exc.message) from exc
+
+
+@router.post("/adventures/{adventure_id}/assistant/apply")
+def post_save_assist_apply(adventure_id: str, body: SaveAssistApplyBody,
+                           info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Aplica o que o dono confirmou; cada mudança fica nas edições recentes."""
+    from app import game_engine
+    with game_engine.appending(adventure_id) as conn:
+        adventure = _managed_adventure(conn, adventure_id, info.user)
+        out = save_assist.apply(conn, adventure, body.changes, info.user)
+        out["edits"] = edit_log.list_edits(conn, adventure_id)
+        out["sim"] = _sim_view(conn, adventure_id, info.user)
+    for card_id in out.pop("card_ids"):
+        _publish(adventure_id, card_id)
+    _publish(adventure_id)
+    return out
