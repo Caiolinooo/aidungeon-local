@@ -97,7 +97,7 @@ def post_undo_edit(adventure_id: str, edit_id: str,
         edit = edit_log.undo(conn, adventure_id, edit_id, info.user)
         edits = edit_log.list_edits(conn, adventure_id)
         sim = _sim_view(conn, adventure_id, info.user)
-    _publish(adventure_id, edit["target_id"] if edit["target_kind"] == "card" else None)
+    _publish(adventure_id, edit["target_id"] if edit["target_kind"].startswith("card") else None)
     return {"edit": edit, "edits": edits, "sim": sim}
 
 

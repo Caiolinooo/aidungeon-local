@@ -1,15 +1,20 @@
 """Log de edições feitas pelos painéis do dono, para desfazer uma sem desfazer turnos.
 
-Cada edição de card (PATCH) e cada mudança de missão, gatilho, facção, arco,
-evento ou opção do mundo feita pelas rotas do painel grava uma linha em
-`edit_log` com o valor de antes e o de depois só do que mudou. Desfazer devolve
-o de antes, e recusa se o registro já mudou de novo: a edição mais recente tem
-de sair primeiro.
+Cada edição de card (PATCH), cada card criado ou apagado, cada edição da ficha
+de jogo e cada mudança de missão, gatilho, facção, arco, evento ou opção do
+mundo feita pelas rotas do painel grava uma linha em `edit_log` com o valor de
+antes e o de depois só do que mudou. Desfazer devolve o de antes, e recusa se o
+registro já mudou de novo: a edição mais recente tem de sair primeiro.
 
 Formato de `before_json`/`after_json`:
 - card: `{campo: valor}` dos campos que mudaram;
+- card_created: depois = campos do card; desfazer apaga o card, e esse apagar
+  vira outra linha do log (dá para trazer o card de volta);
+- card_deleted: antes = o card e tudo o que sumiu junto (`mods._card_snapshot`);
+- link_created / link_deleted: a linha de `location_links` (rota do mapa);
 - estado do motor: `[{"path": [...], "value": v, "missing": bool, "index": n}]`.
-  Um segmento `{"id": x}` é o item daquele id numa lista (missões, gatilhos).
+  Um segmento `{"id": x}` é o item daquele id numa lista (missões, gatilhos);
+  `{"name": x}` é a linha com aquele nome numa tabela do mundo (itens, lojas).
 
 As rotas chamam um helper cada (`record_card`, `record_sim`); nada aqui muda o
 que elas respondem. Falha ao gravar o log não barra a edição.
@@ -39,6 +44,13 @@ _KINDS = {
     "quests": ("quest", "Missão"), "triggers": ("trigger", "Gatilho"), "factions": ("faction", "Facção"),
     "arcs": ("arc", "Arco"), "events": ("event", "Evento"), "world": ("world", "Mundo"),
     "mode": ("sim", "Modo de jogo"), "flags": ("sim", "Marca"), "actors": ("actor", "Personagem"),
+}
+# Tipos de alvo que moram em tabelas, não no estado do motor.
+_ROW_KINDS = ("card", "card_created", "card_deleted", "link_created", "link_deleted")
+_ACTOR_NAMES = {
+    "hp": "PV", "hp_max": "PV máximo", "gold": "ouro", "level": "nível", "xp": "XP",
+    "abilities": "atributos", "skills": "perícias", "proficient": "proficiências",
+    "inventory": "inventário", "resources": "recursos", "mods": "bônus",
 }
 # Mudam sozinhas a cada gravação e não são edição de ninguém.
 _NOISE = ("rng", "seq", "updated_at")
@@ -97,18 +109,126 @@ def _card_blocked(conn: sqlite3.Connection, adventure_id: str, row: sqlite3.Row)
     return ""
 
 
+def record_card_created(conn: sqlite3.Connection, adventure_id: str, actor: str, card: dict | None,
+                        *, label: str | None = None) -> str | None:
+    """Card novo. Desfazer apaga o card (e esse apagar também fica no log)."""
+    try:
+        if not card or not card.get("id"):
+            return None
+        return _insert(conn, adventure_id, actor, "card_created", card["id"],
+                       label or f"Card criado: {card.get('title') or 'sem título'}",
+                       None, {field: card.get(field) for field in CARD_FIELDS})
+    except Exception as exc:  # o log nunca derruba a edição
+        log.warning("edit log (card created) skipped on %s: %s", adventure_id, exc)
+        return None
+
+
+def delete_card(conn: sqlite3.Connection, adventure_id: str, card_id: str, actor: str,
+                *, label: str | None = None) -> tuple[bool, str | None]:
+    """Apaga o card guardando ele e o que some junto (rotas, memórias, posição).
+
+    Devolve (apagou?, id da edição). Sem conseguir guardar, apaga do mesmo jeito.
+    """
+    snapshot = None
+    try:
+        from app import mods
+        snapshot = mods._card_snapshot(conn, adventure_id, card_id)
+    except Exception as exc:
+        log.warning("edit log (card deleted) snapshot failed on %s: %s", adventure_id, exc)
+    if not db.delete_card(conn, adventure_id, card_id):
+        return False, None
+    if snapshot is None:
+        return True, None
+    try:
+        title = (snapshot.get("card") or {}).get("title") or "sem título"
+        return True, _insert(conn, adventure_id, actor, "card_deleted", card_id,
+                             label or f"Card apagado: {title}", snapshot, None)
+    except Exception as exc:
+        log.warning("edit log (card deleted) skipped on %s: %s", adventure_id, exc)
+        return True, None
+
+
+def _created_blocked(conn: sqlite3.Connection, adventure_id: str, row: sqlite3.Row) -> str:
+    return "" if db.get_card(conn, adventure_id, row["target_id"]) else "O card não existe mais."
+
+
+def _deleted_blocked(conn: sqlite3.Connection, row: sqlite3.Row) -> str:
+    if conn.execute("SELECT 1 FROM story_cards WHERE id=?", (row["target_id"],)).fetchone():
+        return "O card já existe de novo."
+    return ""
+
+
+# --- rotas do mapa -------------------------------------------------------------
+
+def record_link(conn: sqlite3.Connection, adventure_id: str, actor: str, link: dict | None,
+                *, created: bool, label: str) -> str | None:
+    """Rota criada (`created`) ou apagada. `link` é a linha de `location_links`."""
+    try:
+        if not link or not link.get("id"):
+            return None
+        row = {key: link[key] for key in link.keys()}
+        return _insert(conn, adventure_id, actor, "link_created" if created else "link_deleted",
+                       row["id"], label, None if created else row, row if created else None)
+    except Exception as exc:
+        log.warning("edit log (link) skipped on %s: %s", adventure_id, exc)
+        return None
+
+
+def _link_blocked(conn: sqlite3.Connection, adventure_id: str, row: sqlite3.Row) -> str:
+    if row["target_kind"] == "link_created":
+        found = conn.execute("SELECT 1 FROM location_links WHERE id=? AND adventure_id=?",
+                             (row["target_id"], adventure_id)).fetchone()
+        return "" if found else "A rota não existe mais."
+    link = db._loads(row["before_json"], {})
+    ends = [link.get("from_card_id"), link.get("to_card_id")]
+    if any(db.get_card(conn, adventure_id, str(card_id or "")) is None for card_id in ends):
+        return "Um dos locais desta rota não existe mais."
+    if conn.execute("SELECT 1 FROM location_links WHERE adventure_id=? AND (id=? OR "
+                    "(from_card_id=? AND to_card_id=?))", (adventure_id, row["target_id"], *ends)).fetchone():
+        return "A rota já existe de novo."
+    return ""
+
+
+def _row_blocked(conn: sqlite3.Connection, adventure_id: str, row: sqlite3.Row) -> str:
+    kind = row["target_kind"]
+    if kind == "card":
+        return _card_blocked(conn, adventure_id, row)
+    if kind == "card_created":
+        return _created_blocked(conn, adventure_id, row)
+    if kind == "card_deleted":
+        return _deleted_blocked(conn, row)
+    return _link_blocked(conn, adventure_id, row)
+
+
 # --- estado do motor ---------------------------------------------------------
 
-def _by_id(rows: Any) -> dict | None:
-    """{id: (índice, item)} quando a lista é de objetos com id único."""
-    if not isinstance(rows, list) or not rows:
-        return {} if isinstance(rows, list) else None
-    out: dict = {}
-    for index, row in enumerate(rows):
-        if not isinstance(row, dict) or not isinstance(row.get("id"), (str, int)) or row["id"] in out:
-            return None
-        out[row["id"]] = (index, row)
-    return out
+def _by_key(rows: Any) -> tuple[str, dict] | None:
+    """(campo, {valor: (índice, item)}) quando a lista é de objetos com chave única.
+
+    A chave é `id` (missões, gatilhos); sem id em todas as linhas, `name` (tabelas
+    do mundo: itens, lojas, encontros). Lista vazia serve para qualquer das duas.
+    """
+    if not isinstance(rows, list):
+        return None
+    if not rows:
+        return "", {}
+    for field in ("id", "name"):
+        out: dict = {}
+        for index, row in enumerate(rows):
+            value = row.get(field) if isinstance(row, dict) else None
+            if not isinstance(value, (str, int)) or isinstance(value, bool) or value in out \
+                    or (field == "name" and not value):
+                break
+            out[value] = (index, row)
+        else:
+            return field, out
+    return None
+
+
+def _segment(segment: dict) -> tuple[str, Any]:
+    """(campo, valor) de um segmento de caminho que aponta um item de lista."""
+    field = "id" if "id" in segment else next(iter(segment), "id")
+    return field, segment.get(field)
 
 
 def _diff(before: Any, after: Any, path: list, depth: int, out: list) -> None:
@@ -122,7 +242,7 @@ def _diff(before: Any, after: Any, path: list, depth: int, out: list) -> None:
             # Contêiner que nasce ou some junto com o primeiro/último item: o que
             # mudou é o item, não a tabela inteira.
             other = new_value if old_value is _MISSING else old_value
-            nested = not path and ((isinstance(other, dict) and other) or _by_id(other))
+            nested = not path and ((isinstance(other, dict) and other) or (_by_key(other) or ("", {}))[1])
             if old_value is _MISSING and nested:
                 old_value = {} if isinstance(other, dict) else []
             elif new_value is _MISSING and nested:
@@ -132,15 +252,17 @@ def _diff(before: Any, after: Any, path: list, depth: int, out: list) -> None:
             else:
                 _diff(old_value, new_value, path + [key], depth - 1, out)
         return
-    old, new = _by_id(before), _by_id(after)
-    if old is not None and new is not None and (old or new):
+    old_key, new_key = _by_key(before), _by_key(after)
+    if old_key is not None and new_key is not None and (old_key[1] or new_key[1]) \
+            and (not old_key[0] or not new_key[0] or old_key[0] == new_key[0]):
+        field, old, new = old_key[0] or new_key[0], old_key[1], new_key[1]
         for key in list(old) + [key for key in new if key not in old]:
             if key not in new:
-                out.append((path + [{"id": key}], old[key][1], _MISSING, old[key][0]))
+                out.append((path + [{field: key}], old[key][1], _MISSING, old[key][0]))
             elif key not in old:
-                out.append((path + [{"id": key}], _MISSING, new[key][1], new[key][0]))
+                out.append((path + [{field: key}], _MISSING, new[key][1], new[key][0]))
             elif not _same(old[key][1], new[key][1]):
-                out.append((path + [{"id": key}], old[key][1], new[key][1], old[key][0]))
+                out.append((path + [{field: key}], old[key][1], new[key][1], old[key][0]))
         return
     out.append((path, before, after, None))
 
@@ -163,7 +285,7 @@ def _label(changes: list, before_root: dict, after_root: dict) -> tuple[str, str
     top = path[0]
     kind, noun = _KINDS.get(top, ("sim", str(top)))
     target = path[1] if len(path) > 1 else ""
-    target_id = str(target.get("id") if isinstance(target, dict) else target)
+    target_id = str(_segment(target)[1] if isinstance(target, dict) else target)
     record = _resolve(after_root, path[:2])[2]
     if record is _MISSING:
         record = _resolve(before_root, path[:2])[2]
@@ -190,11 +312,12 @@ def _encode(changes: list, side: int) -> list[dict]:
 
 def record_sim(conn: sqlite3.Connection, adventure_id: str, actor: str, sim_after: dict,
                *, label: str | None = None, kind: str | None = None,
-               before: dict | None = None) -> str | None:
+               before: dict | None = None, depth: int = 3) -> str | None:
     """Compara o estado que está no banco com o que vai ser gravado e loga a diferença.
 
     Chame logo antes de `db.set_sim_state`: o "antes" é lido do banco. Operação em
-    vários passos (que já gravou no meio) passa o próprio `before`.
+    vários passos (que já gravou no meio) passa o próprio `before`. `depth` é até
+    onde a diferença desce: 4 separa cada campo de uma ficha de jogo.
     """
     try:
         if before is None:
@@ -208,7 +331,7 @@ def record_sim(conn: sqlite3.Connection, adventure_id: str, actor: str, sim_afte
             before = _loaded(json.dumps(before, ensure_ascii=False))
         after = json.loads(json.dumps(sim_after if isinstance(sim_after, dict) else {}, ensure_ascii=False))
         changes: list = []
-        _diff(before, after, [], 3, changes)
+        _diff(before, after, [], depth, changes)
         if not changes:
             return None
         auto_kind, target_id, auto_label = _label(changes, before, after)
@@ -227,8 +350,9 @@ def _resolve(sim: dict, path: list) -> tuple[Any, Any, Any]:
         if isinstance(segment, dict):
             if not isinstance(node, list):
                 return None, None, _MISSING
+            field, wanted = _segment(segment)
             index = next((i for i, item in enumerate(node)
-                          if isinstance(item, dict) and item.get("id") == segment.get("id")), None)
+                          if isinstance(item, dict) and item.get(field) == wanted), None)
             if last:
                 return node, index, _MISSING if index is None else node[index]
             if index is None:
@@ -287,21 +411,31 @@ def _restore_sim(sim: dict, before: list[dict]) -> None:
 # --- leitura e desfazer -----------------------------------------------------
 
 def _fields(row: sqlite3.Row) -> list[str]:
+    if row["target_kind"] in _ROW_KINDS and row["target_kind"] != "card":
+        return []
     before = db._loads(row["before_json"], None)
     if isinstance(before, dict):
         return [_CARD_NAMES.get(field, field) for field in before]
     names = []
     for change in before if isinstance(before, list) else []:
-        parts = [str(seg.get("id") if isinstance(seg, dict) else seg) for seg in change.get("path") or []]
-        names.append(" › ".join(parts[:3]))
+        parts = [str(_segment(seg)[1] if isinstance(seg, dict) else seg) for seg in change.get("path") or []]
+        if parts[:1] == ["actors"] and len(parts) > 2:
+            # Ficha de jogo: o nome do campo, não o caminho dentro do estado.
+            name = " › ".join(_ACTOR_NAMES.get(part, part) for part in parts[2:4])
+            if parts[2] == "resources" and len(parts) > 3:
+                name = _ACTOR_NAMES.get(parts[3], parts[3])
+        else:
+            name = " › ".join(parts[:3])
+        if name not in names:
+            names.append(name)
     return names[:8]
 
 
 def _view(conn: sqlite3.Connection, row: sqlite3.Row, sim: dict | None) -> dict:
     blocked = ""
     if not row["undone_at"]:
-        if row["target_kind"] == "card":
-            blocked = _card_blocked(conn, row["adventure_id"], row)
+        if row["target_kind"] in _ROW_KINDS:
+            blocked = _row_blocked(conn, row["adventure_id"], row)
         else:
             blocked = _sim_blocked(sim or {}, db._loads(row["after_json"], []))
     return {
@@ -327,7 +461,7 @@ def list_edits(conn: sqlite3.Connection, adventure_id: str, limit: int = 30) -> 
     rows = conn.execute(
         "SELECT * FROM edit_log WHERE adventure_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
         (adventure_id, max(1, min(100, int(limit))))).fetchall()
-    sim = _sim_of(conn, adventure_id) if any(row["target_kind"] != "card" for row in rows) else None
+    sim = _sim_of(conn, adventure_id) if any(row["target_kind"] not in _ROW_KINDS for row in rows) else None
     return [_view(conn, row, sim) for row in rows]
 
 
@@ -341,14 +475,29 @@ def undo(conn: sqlite3.Connection, adventure_id: str, edit_id: str, actor: str =
         raise GameError(409, "already_undone", "Esta edição já foi desfeita.")
     before = db._loads(row["before_json"], None)
     after = db._loads(row["after_json"], None)
-    if row["target_kind"] == "card":
-        blocked = _card_blocked(conn, adventure_id, row)
+    if row["target_kind"] in _ROW_KINDS:
+        from app import events
+        kind, target = row["target_kind"], row["target_id"]
+        blocked = _row_blocked(conn, adventure_id, row)
         if blocked:
             raise GameError(409, "edit_superseded", blocked)
-        db.update_card(conn, adventure_id, row["target_id"], dict(before or {}))
-        from app import events
-        events.record(conn, adventure_id, "card_updated", {"card_id": row["target_id"]},
-                      actor=actor, entity_id=row["target_id"])
+        if kind == "card":
+            db.update_card(conn, adventure_id, target, dict(before or {}))
+            events.record(conn, adventure_id, "card_updated", {"card_id": target}, actor=actor, entity_id=target)
+        elif kind == "card_created":
+            # Sai como um apagar comum: fica no log e pode voltar.
+            delete_card(conn, adventure_id, target, actor)
+            events.record(conn, adventure_id, "card_deleted", {"card_id": target}, actor=actor, entity_id=target)
+        elif kind == "card_deleted":
+            from app import mods
+            if not mods._restore_card(conn, adventure_id, before if isinstance(before, dict) else {}):
+                raise GameError(409, "edit_superseded", "O card já existe de novo.")
+            events.record(conn, adventure_id, "card_created", {"card_id": target}, actor=actor, entity_id=target)
+        elif kind == "link_created":
+            conn.execute("DELETE FROM location_links WHERE id=? AND adventure_id=?", (target, adventure_id))
+        else:
+            from app import mods
+            mods._insert_row(conn, "location_links", {**(before or {}), "adventure_id": adventure_id})
     else:
         sim = _sim_of(conn, adventure_id)
         blocked = _sim_blocked(sim, after if isinstance(after, list) else [])

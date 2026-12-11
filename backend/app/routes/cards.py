@@ -63,7 +63,8 @@ def _publish_card(adventure_id: str, card_id: str, action: str) -> None:
 
 
 @router.post("/{adventure_id}/cards", status_code=201)
-def create_card(adventure_id: str, body: StoryCardUpsert) -> dict:
+def create_card(adventure_id: str, body: StoryCardUpsert,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     _adventure_or_404(adventure_id)
     with db.session() as conn:
         card = db.insert_card(
@@ -76,6 +77,7 @@ def create_card(adventure_id: str, body: StoryCardUpsert) -> dict:
             voice=body.voice or "", vrm_id=body.vrm_id or "",
             sheet=_sheet_str(body.sheet),
         )
+        edit_log.record_card_created(conn, adventure_id, info.user, card)
         card = db.attach_portrait(conn, card)
         events.record(conn, adventure_id, "card_created", {"card_id": card["id"]}, entity_id=card["id"])
         _queue_profile(conn, adventure_id, card)
@@ -102,16 +104,22 @@ def list_cards(
 
 
 @router.post("/{adventure_id}/cards/bulk")
-def bulk_cards(adventure_id: str, body: CardBulkAction) -> dict:
+def bulk_cards(adventure_id: str, body: CardBulkAction,
+               info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     _adventure_or_404(adventure_id)
     if body.action == "retype":
         if not body.new_type or not body.new_type.strip():
             raise GameError.bad_request("invalid_payload", "new_type is required for retype action")
     with db.session() as conn:
         new_type = body.new_type.strip() if body.new_type else None
-        updated_count = db.bulk_cards_action(
-            conn, adventure_id, body.action, body.card_ids, new_type=new_type
-        )
+        if body.action == "delete":
+            # Um a um, pelo log de edições: cada card apagado pode voltar sozinho.
+            updated_count = sum(1 for card_id in dict.fromkeys(body.card_ids)
+                                if edit_log.delete_card(conn, adventure_id, card_id, info.user)[0])
+        else:
+            updated_count = db.bulk_cards_action(
+                conn, adventure_id, body.action, body.card_ids, new_type=new_type
+            )
         if updated_count:
             kind = "card_deleted" if body.action == "delete" else "card_updated"
             for card_id in body.card_ids:
@@ -347,9 +355,10 @@ def delete_portrait(adventure_id: str, card_id: str) -> Response:
 
 
 @router.delete("/{adventure_id}/cards/{card_id}", status_code=204)
-def delete_card(adventure_id: str, card_id: str) -> Response:
+def delete_card(adventure_id: str, card_id: str,
+                info: auth.AuthInfo = Depends(auth.require_auth)) -> Response:
     with db.session() as conn:
-        ok = db.delete_card(conn, adventure_id, card_id)
+        ok, _edit_id = edit_log.delete_card(conn, adventure_id, card_id, info.user)
         if ok:
             events.record(conn, adventure_id, "card_deleted", {"card_id": card_id}, entity_id=card_id)
     if not ok:
