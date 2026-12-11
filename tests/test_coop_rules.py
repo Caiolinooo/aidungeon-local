@@ -275,7 +275,8 @@ def test_one_death_keeps_the_table_and_the_dead_player_starts_over(client, monke
     assert "[Morte na mesa] Kael morreu de vez" in narrator.streams[0]["messages"][-1]["content"]
 
     view = client.get(f"/api/adventures/{aid}/coop").json()
-    assert view["me"]["dead"] == {"character": "Kael", "why": "derrubado por Ogro"}
+    assert view["me"]["dead"] == {"character": "Kael", "why": "derrubado por Ogro",
+                                  "table_over": False}
     assert [row["character"] for row in view["fallen"]] == ["Kael"]
     assert [seat["username"] for seat in view["round"]["waiting"]] == ["Mira"]   # morto não deve ação
     blocked = _intent(client, aid, "Levanto e ataco de novo", "x")
@@ -313,6 +314,7 @@ def test_table_ends_only_when_every_seat_is_dead(client, monkeypatch):
     assert sim["ended"]["result"] == "lose" and sim["ended"]["text"] == "Todos os personagens morreram."
     # Com a mesa encerrada, ninguém troca de personagem até o dono reabrir.
     assert client.post(f"/api/adventures/{aid}/coop/character/retire").status_code == 409
+    assert client.get(f"/api/adventures/{aid}/coop").json()["me"]["dead"]["table_over"] is True
 
 
 def test_solo_permadeath_still_ends_the_adventure():

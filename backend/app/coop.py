@@ -327,6 +327,12 @@ def dead_actor(adv: dict, username: str) -> dict | None:
     return actor if isinstance(actor, dict) and actor.get("dead") else None
 
 
+def table_over(adv: dict) -> bool:
+    """A aventura acabou (todos caíram, ou venceram): ninguém troca de personagem."""
+    from app.sim import ending, state as sim_state
+    return ending.ended(sim_state.load(adv)) is not None
+
+
 def _players(conn: sqlite3.Connection, adv: dict) -> list[dict]:
     """Participantes com personagem (vivos e mortos). Com dm_mode o dono é o mestre."""
     chars = {card["player_username"]: (card.get("title") or "").strip()

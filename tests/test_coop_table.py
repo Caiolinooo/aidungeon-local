@@ -51,6 +51,17 @@ def test_chat_works_on_a_shared_table_without_simultaneous_rounds(client):
     assert client.get(f"/api/adventures/{solo}/coop").json()["shared"] is False
 
 
+def test_hidden_tab_reads_do_not_count_as_presence(client, monkeypatch):
+    aid, mira = _shared(client)
+    coop.reset()
+    monkeypatch.setattr(coop, "_STARTED", coop._STARTED - 10_000)   # carência do boot já passou
+    assert mira.get(f"/api/adventures/{aid}/coop", params={"passive": "true"}).status_code == 200
+    assert mira.get(f"/api/adventures/{aid}/coop/chat", params={"passive": "true"}).status_code == 200
+    assert coop.is_present(aid, "Mira") is False
+    assert mira.get(f"/api/adventures/{aid}/coop").status_code == 200
+    assert coop.is_present(aid, "Mira") is True
+
+
 # ------------------------------------------------------------------ item 3
 def test_guest_cannot_undo_a_shared_turn_but_owner_and_solo_can(client):
     override_transport(client, make_v2_transport())

@@ -70,12 +70,14 @@ class JoinBody(BaseModel):
     code: str = Field(..., min_length=4, max_length=16)
 
 
-def _visible(conn, adventure_id: str, user: str) -> dict:
+def _visible(conn, adventure_id: str, user: str, *, passive: bool = False) -> dict:
+    """`passive`: leitura de aba oculta (só para o aviso do navegador); não conta presença."""
     adv = db.get_adventure(conn, adventure_id)
     if not adv or adv.get("source") == "character_studio" \
             or not db.can_access_adventure(conn, adv, user):
         raise GameError.not_found(f"adventure {adventure_id} not found")
-    coop.touch(adventure_id, user)
+    if not passive:
+        coop.touch(adventure_id, user)
     return adv
 
 
@@ -109,7 +111,9 @@ def _view(conn, adv: dict, user: str) -> dict:
                "is_gm": owner and bool(adv.get("dm_mode")),
                "has_character": db.player_character(conn, adv["id"], user) is not None,
                "dead": ({"character": coop._label(conn, adv["id"], user),
-                         "why": coop.death_text(mine)} if mine else None)},
+                         "why": coop.death_text(mine),
+                         # Mesa inteira caída (ou jogo solo): não há como voltar com outro.
+                         "table_over": coop.table_over(adv)} if mine else None)},
         "dm_mode": bool(adv.get("dm_mode")),
         "fallen": coop.fallen(conn, adv),
         "turn": coop.turn_view(conn, adv, user),
@@ -146,11 +150,12 @@ _notify = coop.notify
 
 
 @router.get("/{adventure_id}/coop")
-def get_coop(adventure_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+def get_coop(adventure_id: str, passive: bool = Query(False),
+             info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     # Os lugares da mesa chegam ao motor por aqui (a morte de um não encerra a dos outros).
     coop.sync_seats(adventure_id)
     with db.session() as conn:
-        adv = _visible(conn, adventure_id, info.user)
+        adv = _visible(conn, adventure_id, info.user, passive=passive)
         skipped = coop.watch_turn(conn, adv)
         if skipped:
             adv = db.get_adventure(conn, adventure_id) or adv
@@ -264,10 +269,10 @@ async def resolve(adventure_id: str, body: ResolveBody,
 
 
 @router.get("/{adventure_id}/coop/chat")
-def get_chat(adventure_id: str, after: int = Query(0, ge=0),
+def get_chat(adventure_id: str, after: int = Query(0, ge=0), passive: bool = Query(False),
              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
     with db.session() as conn:
-        _visible(conn, adventure_id, info.user)
+        _visible(conn, adventure_id, info.user, passive=passive)
         return {"messages": coop.list_chat(conn, adventure_id, after, viewer=info.user),
                 "chat_rev": coop.chat_rev(conn, adventure_id)}
 
