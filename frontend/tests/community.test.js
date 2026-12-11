@@ -175,3 +175,62 @@ test('the owner is told when a player shares a scene of the table', () => {
     notificationView({ kind: 'scene_share', payload: { adventure_id: 'a1', title: 'Farol', by: 'Mira' } }),
     { text: 'Mira compartilhou uma cena de «Farol».', to: '/play/a1' })
 })
+
+// ------------------------------------- preferências por evento, não por relógio
+import {
+  PREFS_KEY, THEME_KEY, VOICE_KEY, applyRemote, shouldPull, storageChange,
+} from '../src/prefsSync.js'
+
+test('a change in another tab applies here without ping-pong', () => {
+  const local = { theme: 'obsidian', reader: { fontSize: 19, fontFamily: 'serif' } }
+  assert.deepEqual(storageChange({ key: THEME_KEY, newValue: 'oled' }, local), { kind: 'theme', theme: 'oled' })
+  assert.equal(storageChange({ key: THEME_KEY, newValue: 'obsidian' }, local), null)   // já está assim
+  assert.equal(storageChange({ key: THEME_KEY, newValue: 'neon' }, local), null)       // tema desconhecido
+  assert.equal(storageChange({ key: THEME_KEY, newValue: null }, local), null)
+
+  assert.deepEqual(
+    storageChange({ key: PREFS_KEY, newValue: '{"fontFamily":"serif","fontSize":22}' }, local),
+    { kind: 'reader', reader: { fontSize: 22, fontFamily: 'serif' } })
+  // Mesmo conteúdo em outra ordem de chaves: nada a fazer (é o que encerra a conversa entre abas).
+  assert.equal(storageChange({ key: PREFS_KEY, newValue: '{"fontFamily":"serif","fontSize":19}' }, local), null)
+  assert.equal(storageChange({ key: PREFS_KEY, newValue: 'lixo' }, local), null)
+  assert.equal(storageChange({ key: PREFS_KEY, newValue: '[1]' }, local), null)
+
+  assert.deepEqual(storageChange({ key: VOICE_KEY, newValue: '{"speed":1.5,"volume":0.8}' }, local),
+    { kind: 'voice', voice: { speed: 1.5, volume: 0.8 } })
+  assert.equal(storageChange({ key: 'outra-coisa', newValue: 'x' }, local), null)
+})
+
+test('login or logout in another tab is a session event', () => {
+  assert.deepEqual(storageChange({ key: 'aidl_token', newValue: 'abc' }, {}), { kind: 'session' })
+  assert.deepEqual(storageChange({ key: 'aidl_token', newValue: null }, {}), { kind: 'session' })
+  assert.deepEqual(storageChange({ key: null }, {}), { kind: 'session' }) // localStorage.clear()
+})
+
+test('the account is re-read on return to the tab, not on a fast timer', () => {
+  const base = { session: 'tok', pending: false, hidden: false, now: 100000, lastPull: 0 }
+  assert.equal(shouldPull(base), true)
+  assert.equal(shouldPull({ ...base, session: '' }), false)
+  assert.equal(shouldPull({ ...base, pending: true }), false)   // mudança local ainda subindo
+  assert.equal(shouldPull({ ...base, hidden: true }), false)
+  assert.equal(shouldPull({ ...base, lastPull: 95000 }), false) // foco + visibilidade juntos
+  assert.equal(shouldPull({ ...base, lastPull: 80000 }), true)
+})
+
+test('a change made on another device wins; an unchanged stamp does nothing', () => {
+  const local = { theme: 'obsidian', reader: { fontSize: 19 } }
+  const same = applyRemote(local, { prefs: { theme: 'oled' }, updated_at: 't1' }, 't1')
+  assert.deepEqual(same, { changed: false, stamp: 't1' })
+
+  const moved = applyRemote(local, { prefs: { theme: 'oled', reader: { fontSize: 22 } }, updated_at: 't2' }, 't1')
+  assert.equal(moved.changed, true)
+  assert.equal(moved.stamp, 't2')
+  assert.equal(moved.theme, 'oled')
+  assert.deepEqual(moved.reader, { fontSize: 22 })
+
+  // Carimbo novo, mesmo conteúdo (a gravação partiu daqui): só guarda o carimbo.
+  const echo = applyRemote(local, { prefs: { theme: 'obsidian', reader: { fontSize: 19 } }, updated_at: 't3' }, 't2')
+  assert.deepEqual([echo.changed, echo.stamp], [false, 't3'])
+  // Conta sem preferências gravadas.
+  assert.deepEqual(applyRemote(local, { prefs: {}, updated_at: null }, null), { changed: false, stamp: null })
+})
