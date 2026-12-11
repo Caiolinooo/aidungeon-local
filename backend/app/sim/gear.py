@@ -430,10 +430,80 @@ def narrator_block(sim: dict | None) -> str:
     return ("[Recursos do mundo] " + " ".join(lines)) if lines else ""
 
 
+# --- usar agora -------------------------------------------------------------
+# A tela não decide o que dá para usar: lê `usable` e `usable_reason` de cada
+# item (e de cada poder) e só desenha. `use_as` diz como o item entra no jogo:
+# "action" (vira "Uso <item>" no turno) ou "equipment" (equipa pela mochila).
+
+USE_ENDED = "A aventura terminou."
+USE_DEAD = "Seu personagem morreu."
+USE_EMPTY = "Acabou."
+USE_EQUIPPED = "Está equipado."
+USE_EQUIPMENT = "É de equipar, não de usar."
+
+
+def use_block(sim: dict | None, actor: dict | None) -> str:
+    """O que impede este personagem de usar qualquer coisa agora, ou ""."""
+    from app.sim import ending
+    if ending.ended(sim):
+        return USE_ENDED
+    if isinstance(actor, dict) and actor.get("dead"):
+        return USE_DEAD
+    return ""
+
+
+def item_use(row: dict, slot: str, block: str = "") -> dict:
+    """`{use_as, usable, usable_reason}` de uma linha do inventário.
+
+    `slot` é o espaço em que o item equiparia ("" se não equipa); `block` vem de
+    `use_block`. Caído ou morrendo ainda usa item: é a poção que o levanta.
+    """
+    if row.get("equipped") or slot:
+        reason = USE_EQUIPPED if row.get("equipped") else USE_EQUIPMENT
+        return {"use_as": "equipment", "usable": False, "usable_reason": reason}
+    qty = row.get("qty")
+    if qty is not None and _int(qty, 1) <= 0:
+        reason = USE_EMPTY
+    else:
+        reason = block
+    return {"use_as": "action", "usable": not reason, "usable_reason": reason}
+
+
+def mark_powers(sim: dict | None, actor: dict | None, powers: list) -> list:
+    """Põe `usable` e `usable_reason` em cada poder de `traits.public` (precisa de `ready_in`).
+
+    Mesma ordem de `traits.use`: recarga primeiro, depois o custo em recurso.
+    """
+    block = use_block(sim, actor)
+    actor = actor if isinstance(actor, dict) else {}
+    bucket = actor.get("resources") if isinstance(actor.get("resources"), dict) else {}
+    specs = {fold(spec["name"]): spec for spec in resource_defs(sim)}
+    for power in powers if isinstance(powers, list) else []:
+        if not isinstance(power, dict):
+            continue
+        wait = _int(power.get("ready_in"))
+        cost = power.get("cost") if isinstance(power.get("cost"), dict) else None
+        reason = block
+        if not reason and wait > 0:
+            reason = f"Recarrega em {wait} {'turno' if wait == 1 else 'turnos'}"
+        if not reason and cost:
+            spec = specs.get(fold(str(cost.get("resource") or "")))
+            have = bucket.get(spec["name"]) if spec else None
+            if spec and not isinstance(have, int):
+                # Recurso ainda não aberto na ficha: o turno abre com o valor inicial.
+                have = min(spec["initial"], resource_max(sim, actor, spec))
+            if spec is None or have < _int(cost.get("amount")):
+                reason = f"Falta {spec['name'] if spec else cost.get('resource')}"
+        power["usable"] = not reason
+        power["usable_reason"] = reason
+    return powers
+
+
 def public_items(sim: dict | None, actor: dict | None, pack: dict | None) -> list[dict]:
-    """Inventário com o que o catálogo sabe de cada item."""
+    """Inventário com o que o catálogo sabe de cada item e se dá para usá-lo agora."""
     out = []
     colors = {fold(row["name"]): row["color"] for row in categories(sim)}
+    block = use_block(sim, actor)
     for row in _inventory(actor or {}):
         if not isinstance(row, dict) or not row.get("name"):
             continue
@@ -454,5 +524,6 @@ def public_items(sim: dict | None, actor: dict | None, pack: dict | None) -> lis
             "tier": item.get("tier") or "",
             "value": item.get("value"),
             "damage_type": item.get("damage_type") or "",
+            **item_use(row, slot, block),
         })
     return out

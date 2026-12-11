@@ -38,6 +38,8 @@ import {
   advanceAction, beatSpeech, beatTurnView, castTalkCard, loadAutoVoice, replyErrorText, saveAutoVoice,
 } from '../components/novelPlay.js'
 import { createLineVoice } from '../lineVoice.js'
+import SpeechLineChips from '../components/SpeechLineChips.jsx'
+import { createSpeechOnce, spokenLines } from '../components/streamSpeech.js'
 import { createLiveNarrator } from '../liveNarration.js'
 import './VisualNovel.css'
 
@@ -68,6 +70,9 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, 
   const [autoVoice, setAutoVoice] = useState(() => loadAutoVoice(false))
   const [voiceState, setVoiceState] = useState('idle')
   const [voiceError, setVoiceError] = useState('')
+  // Fala (botão de uma fala só) que está carregando ou tocando.
+  const [voiceKey, setVoiceKey] = useState('')
+  const speechOnceRef = useRef(null)
   const lineVoiceRef = useRef(null)
   const liveVoiceRef = useRef(null)
   const spokenKeyRef = useRef('')
@@ -101,10 +106,23 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, 
     setTalkCard(null)
     setVoiceError('')
     busyRef.current = false
+    // Plano e áudio pedidos nesta cena ficam guardados: ouvir de novo a mesma
+    // fala (durante o turno ou depois) não pede nada outra vez.
+    const once = createSpeechOnce({
+      plan: (text, signal) => api.voice.plan(text, adventureId, { signal }),
+      tts: (part, signal) => api.voice.ttsStream(part.text, part.voice, {
+        emotion: part.emotion, adventureId, signal,
+      }),
+    })
+    speechOnceRef.current = once
     const voice = createLineVoice({
       adventureId,
-      onState: (state) => setVoiceState(state),
+      onState: (state, key) => {
+        setVoiceState(state)
+        setVoiceKey(state === 'idle' ? '' : String(key ?? ''))
+      },
       onError: (err) => setVoiceError(err?.message || 'A voz não respondeu.'),
+      deps: { ttsStream: once.tts, plan: once.planText },
     })
     lineVoiceRef.current = voice
     return () => {
@@ -186,6 +204,37 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, 
     spokenKeyRef.current = speechKey
     lineVoiceRef.current?.speak(speech.text, { voice: speech.voice, plan: speech.plan, speed: speech.speed, key: speechKey })
   }
+
+  // Uma fala só, na voz de quem a disse. `beatKey`: o quadro a que ela
+  // pertence ('' enquanto o turno ainda chega, para o fim do turno não cortá-la).
+  const speakLine = (line, beatKey = '') => {
+    liveVoiceRef.current?.stop()
+    liveVoiceRef.current = null
+    setVoiceError('')
+    spokenKeyRef.current = beatKey
+    lineVoiceRef.current?.speak(line.text, {
+      key: line.key,
+      plan: (signal) => speechOnceRef.current.planLine(line, signal),
+    })
+  }
+  // Falas do quadro narrado e, durante o turno, as que já fecharam no stream.
+  const beatLines = useMemo(
+    () => (speech?.plan ? spokenLines(speech.text, { done: true }) : []),
+    [speech?.plan, speech?.text],
+  )
+  const streamLines = useMemo(
+    () => (phase === 'streaming' ? spokenLines(streamText) : []),
+    [phase, streamText],
+  )
+  const streamSpeech = (
+    <SpeechLineChips
+      lines={streamLines}
+      activeKey={voiceKey}
+      state={voiceState}
+      onPlay={(line) => speakLine(line)}
+      onStop={stopVoice}
+    />
+  )
 
   // Voz automática: cada quadro novo na tela é falado uma vez. O turno que
   // acabou de ser narrado ao vivo já foi falado (spokenKeyRef).
@@ -410,6 +459,7 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, 
             streamText={streamText}
             error={submitError}
             notice={notice}
+            streamExtra={streamSpeech}
             onType={setReplyType}
             onDraft={setDraft}
             onSubmit={sendReply}
@@ -455,6 +505,15 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, 
                   onAuto={toggleAutoVoice}
                 />
               )}
+              {!ended && !busy && (
+                <SpeechLineChips
+                  lines={beatLines}
+                  activeKey={voiceKey}
+                  state={voiceState}
+                  onPlay={(line) => speakLine(line, speechKey)}
+                  onStop={stopVoice}
+                />
+              )}
               {!writable && !busy && !ended && (
                 <p className="vn-note">
                   {embedded
@@ -471,6 +530,7 @@ export function VisualNovelView({ adventureId, embedded = false, onExit, onAct, 
                   streamText={streamText}
                   error={submitError}
                   notice={notice}
+                  streamExtra={streamSpeech}
                   onType={setReplyType}
                   onDraft={setDraft}
                   onSubmit={sendReply}
@@ -710,7 +770,7 @@ function BeatBody({ beat, rejected, onChoice, showChoices = true }) {
 }
 
 function ReplyForm({
-  type, draft, phase, streamText, error, notice, onType, onDraft, onSubmit,
+  type, draft, phase, streamText, error, notice, streamExtra = null, onType, onDraft, onSubmit,
 }) {
   const busy = phase !== 'idle'
   const active = REPLY_TYPES.find((item) => item.id === type) || REPLY_TYPES[0]
@@ -757,6 +817,7 @@ function ReplyForm({
         <div className="vn-stream" role="status" aria-live="polite">
           <p className="vn-speaker">Narração ao vivo</p>
           <p className="vn-text">{streamText || 'Aguardando o texto…'}</p>
+          {streamExtra}
         </div>
       )}
       <textarea

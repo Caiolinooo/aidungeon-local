@@ -668,6 +668,11 @@ def _check_sections(config: dict, clean: dict, errors: list[str]) -> None:
     death = config.get("death")
     if isinstance(death, dict) and "permadeath" in death and not isinstance(death["permadeath"], bool):
         errors.append("death.permadeath: true ou false")
+    if isinstance(death, dict) and "dying_turns" in death:
+        # Turnos para socorrer quem caiu (vitality.dying_turns); 0 desliga a contagem.
+        turns = death["dying_turns"]
+        if isinstance(turns, bool) or not isinstance(turns, int) or not 0 <= turns <= 10:
+            errors.append("death.dying_turns: número inteiro de 0 a 10")
     ending = config.get("end_game")
     if isinstance(ending, dict):
         for result in ending:

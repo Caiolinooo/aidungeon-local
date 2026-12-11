@@ -125,7 +125,8 @@ _STATIC_FIELDS = {
 # `fields` descreve as linhas de dentro, `options` as escolhas, `ref` a seção de
 # onde vem o valor.
 _EXTRA_FIELDS = {
-    "quests": [("xp", "number", None), ("delivery", "object", None)],
+    "quests": [("xp", "number", None), ("delivery", "object", None), ("reward", "object", None),
+               ("requires", "refs", None), ("arc_id", "text", 80), ("triggers", "rows", None)],
     "factions": [("rep", "number", None)],
     "items": [("value", "number", None), ("tier", "text", 40), ("text", "text", 4000), ("dice", "text", 40),
               ("ability", "text", 40), ("skill", "text", 40), ("heal", "text", 40), ("damage_type", "text", 40)],
@@ -139,6 +140,193 @@ _FIELD_DETAILS = {
         {"key": "npc", "type": "text", "max_chars": 80}, {"key": "item", "type": "text", "max_chars": 80},
         {"key": "gold", "type": "number"}]},
 }
+
+
+# Campos de seções em dicionário que o exemplo do mundo não mostra.
+_EXTRA_DICT_FIELDS = {
+    "death": [{"key": "dying_turns", "type": "number", "label": "Turnos para socorrer quem caiu",
+               "help": "De 0 a 10. Com 0 não há contagem: cair a zero de vida já é a morte."}],
+}
+
+
+# --- condições, efeitos, requisitos e recompensa ------------------------------
+#
+# As condições de um gatilho (`when`), os efeitos (`apply`, e `on_complete` dos
+# eventos) e os campos novos das missões têm forma própria: cada linha escolhe
+# um tipo (`variant_key`) e os campos mudam com ele. As tabelas espelham
+# `quests._normalize_clause` e `quests.normalize_effect`; tests/test_world_schema.py
+# passa um exemplo de cada variante pelo normalizador, então um fato ou efeito
+# novo no motor sem linha aqui aparece lá.
+
+OP_LABELS = {"": "padrão", "eq": "igual a", "ne": "diferente de", "lt": "menor que", "lte": "até",
+             "gt": "maior que", "gte": "a partir de"}
+
+
+def _f(key: str, kind: str = "text", cap=None, label: str = "", **more) -> dict:
+    out = _field(key, kind, cap)
+    if label:
+        out["label"] = label
+    out.update(more)
+    return out
+
+
+def _stage_fields() -> list[dict]:
+    return [_f("title", cap=120), _f("description", cap=500), _f("done", "bool", label="Já concluído")]
+
+
+def _clause_variants() -> list[dict]:
+    """Um registro por fato de `quests.FACTS`, na ordem do motor."""
+    from app.sim import outcomes, quests, story
+
+    def op(names=quests.OPS) -> dict:
+        return _f("op", label="Comparação", options=["", *names], option_labels=OP_LABELS)
+
+    def num(label: str = "Valor") -> dict:
+        return _f("value", "number", label=label)
+
+    def card() -> dict:
+        return _f("card_id", cap=80, label="Id do card")
+
+    def state(names) -> dict:
+        return _f("value", label="Estado", options=list(names))
+
+    table = {
+        "hp": ("Vida", [op(), num()]),
+        "gold": ("Ouro", [op(), num()]),
+        "san": ("Sanidade", [op(), num()]),
+        "resource": ("Recurso", [_f("name", cap=40, label="Recurso", ref="resources"), op(), num()]),
+        "item": ("Item na mochila", [_f("name", cap=80, label="Item"), op(),
+                                     _f("qty", "number", label="Quantidade")]),
+        "location": ("Local", [_f("title", cap=120, label="Título do local"),
+                               _f("place", cap=80, label="Lugar da cena"),
+                               _f("location_id", cap=80, label="Id do local"), card()]),
+        "relation": ("Relação", [card(), _f("stat", label="Medida", options=["", *quests._RELATION_STATS]),
+                                 _f("a", cap=80, label="NPC A"), _f("b", cap=80, label="NPC B"),
+                                 _f("other_id", cap=80, label="Id do outro card"), op(), num()]),
+        "outcome": ("Resultado do teste", [op(), _f("value", label="Faixa", options=list(outcomes.TIERS)),
+                                           _f("kind", label="Tipo de teste", options=["", "skill", "attack"])]),
+        "turn": ("Turno", [op(), num()]),
+        "flag": ("Marca", [_f("name", cap=60, label="Marca"), op(), _f("value", "scalar", label="Valor")]),
+        "quest": ("Estado de missão", [_f("quest_id", cap=80, label="Missão", ref="quests"),
+                                       op(("eq", "ne")), state(quests.STATUSES)]),
+        "event": ("Estado de evento", [_f("event_id", cap=80, label="Evento", ref="events"),
+                                       op(("eq", "ne")), state(story.EVENT_STATUSES)]),
+        "arc": ("Estado de arco", [_f("arc_id", cap=80, label="Arco", ref="arcs"),
+                                   op(("eq", "ne")), state(story.ARC_STATUSES)]),
+        "faction": ("Reputação com facção", [_f("faction_id", cap=80, label="Facção", ref="factions"),
+                                             op(), num()]),
+        "stage": ("Estágio de relação", [card(), op(), _f("value", cap=40, label="Estágio")]),
+        "level": ("Nível", [op(), num()]),
+        "party": ("Companheiro no grupo", [_f("name", cap=80, label="Companheiro"), card(),
+                                           _f("value", "bool", label="Está no grupo", default=True)]),
+        "ended": ("Aventura encerrada", [_f("value", label="Final", options=["", "win", "lose", "end"])]),
+        "semantic": ("Condição narrativa", [_f("query", cap=1000, label="O que precisa acontecer"),
+                                            _f("source", label="Onde procurar", options=["action", "story"])]),
+        "npc_state": ("Estado de NPC", [_f("name", cap=80, label="Personagem"), card(),
+                                        op(("eq", "ne")), state(quests.NPC_STATES)]),
+        "foe_type": ("Tipo de inimigo", [_f("value", cap=60, label="Tipo de criatura"),
+                                         _f("state", label="Situação", options=["engaged", "defeated"])]),
+        "in_combat": ("Em combate", [_f("value", "bool", label="Em combate", default=True)]),
+        "skill": ("Perícia", [_f("name", cap=40, label="Perícia"), op(), num()]),
+        "attribute": ("Atributo", [_f("name", cap=40, label="Atributo"), op(), num()]),
+        "xp": ("Experiência", [op(), num()]),
+    }
+    return [{"value": fact, "label": table.get(fact, (fact, []))[0], "fields": table.get(fact, (fact, []))[1]}
+            for fact in quests.FACTS]
+
+
+def _effect_variants() -> list[dict]:
+    """Um registro por tipo de `quests.EFFECT_TYPES`, na ordem do motor."""
+    from app import soundtrack
+    from app.sim import quests, story
+
+    def card() -> dict:
+        return _f("card_id", cap=80, label="Id do card")
+
+    def add(label: str = "Somar (negativo tira)") -> dict:
+        return _f("delta", "number", label=label)
+
+    def arc() -> dict:
+        return _f("arc_id", cap=80, label="Arco", ref="arcs")
+
+    table = {
+        "quest": ("Mudar missão", [
+            _f("quest_id", cap=80, label="Missão", ref="quests"),
+            _f("status", label="Novo estado", options=["", *quests.STATUSES]),
+            _f("stage_id", cap=80, label="Id do estágio"), _f("done", "bool", label="Estágio concluído"),
+            _f("progress", "number", label="Progresso (valor)"),
+            _f("progress_delta", "number", label="Progresso (somar)")]),
+        "story": ("Instrução ao narrador", [_f("text", cap=quests.STORY_EFFECT_CHARS, label="Instrução")]),
+        "flag": ("Marca", [_f("name", cap=60, label="Marca"), _f("value", "scalar", label="Valor"),
+                           _f("delta", "number", label="Somar ao contador")]),
+        "event_start": ("Iniciar evento", [_f("event_id", cap=80, label="Evento", ref="events")]),
+        "quest_add": ("Criar missão", [
+            _f("title", cap=120), _f("description", cap=2000),
+            _f("status", options=["", *quests.STATUSES]), arc(),
+            _f("stages", "rows", label="Estágios", max_rows=20, fields=_stage_fields())]),
+        "arc_reveal": ("Revelar segredo de arco", [arc(), _f("index", "number", label="Qual segredo (0 é o primeiro)")]),
+        "arc_status": ("Mudar arco", [arc(), _f("status", options=list(story.ARC_STATUSES))]),
+        "faction": ("Reputação com facção", [_f("faction_id", cap=80, label="Facção", ref="factions"), add()]),
+        "xp": ("Dar experiência", [_f("amount", "number", label="Quantidade")]),
+        "item": ("Dar ou tirar item", [_f("name", cap=80, label="Item"),
+                                       _f("qty", "number", label="Quantidade (negativa tira)")]),
+        "resource": ("Mudar recurso", [_f("name", cap=40, label="Recurso", ref="resources"), add()]),
+        "party_add": ("Entrar no grupo", [_f("name", cap=80, label="Companheiro"), card(),
+                                          _f("band", label="Força", options=["", "weak", "normal", "tough"])]),
+        "party_remove": ("Sair do grupo", [_f("name", cap=80, label="Companheiro"), card()]),
+        "end_game": ("Encerrar a aventura", [_f("result", label="Final", options=["win", "lose", "end"]),
+                                             _f("text", cap=300, label="Texto")]),
+        "realm_reveal": ("Revelar reino", [_f("name", cap=80, label="Reino", ref="realms")]),
+        "attribute": ("Mudar atributo", [_f("name", cap=40, label="Atributo"), add()]),
+        "skill": ("Mudar perícia", [_f("name", cap=40, label="Perícia"), add()]),
+        "location_move": ("Mover o grupo", [_f("title", cap=120, label="Título do local"), card(),
+                                            _f("text", cap=300, label="Texto")]),
+        "music": ("Trilha", [_f("track", cap=soundtrack.NAME_CHARS, label="Faixa (nome ou id)"),
+                             _f("clear", "bool", label="Soltar a faixa fixa")]),
+    }
+    return [{"value": kind, "label": table.get(kind, (kind, []))[0], "fields": table.get(kind, (kind, []))[1]}
+            for kind in quests.EFFECT_TYPES]
+
+
+def _when(label: str = "Quando (todas as condições valem)") -> dict:
+    return {"type": "rows", "label": label, "max_rows": 12, "variant_key": "fact", "variant_label": "Condição",
+            "variants": _clause_variants()}
+
+
+def _apply(label: str = "Efeitos") -> dict:
+    # Efeito sem `type` é o de missão, como no normalizador.
+    return {"type": "rows", "label": label, "max_rows": 8, "variant_key": "type", "variant_label": "Efeito",
+            "default_variant": "quest", "variants": _effect_variants()}
+
+
+def _details(key: str, name: str) -> dict:
+    """O que um campo composto tem dentro."""
+    if (key, name) in _FIELD_DETAILS:
+        return _FIELD_DETAILS[(key, name)]
+    if (key, name) == ("triggers", "when"):
+        return _when()
+    if (key, name) == ("triggers", "apply"):
+        return _apply()
+    if (key, name) == ("events", "on_complete"):
+        return _apply("Ao terminar")
+    if key != "quests":
+        return {}
+    if name == "stages":
+        return {"type": "rows", "max_rows": 20, "fields": _stage_fields()}
+    if name == "reward":
+        return {"label": "Recompensa", "fields": [
+            _f("gold", "number"),
+            _f("items", "rows", max_rows=8, fields=[_f("name", cap=80, label="Item"), _f("qty", "number")])]}
+    if name == "requires":
+        return {"label": "Só depois de concluir", "ref": "quests", "max_rows": 8,
+                "help": "Missões que precisam estar concluídas antes desta ficar disponível."}
+    if name == "arc_id":
+        return {"label": "Arco", "ref": "arcs"}
+    if name == "triggers":
+        return {"label": "Gatilhos desta missão", "max_rows": 12, "fields": [
+            {"key": "when", **_when()}, {"key": "apply", **_apply()},
+            _f("recurring", "bool", label="Repete")]}
+    return {}
 
 
 def _options(key: str, name: str) -> list[str] | None:
@@ -244,6 +432,8 @@ def _section(key: str) -> dict:
     elif key in world._DICT_SECTIONS or isinstance(template, dict) or key in ("skill_settings", "flags", "map"):
         fields = [_field(name, _type_of(value), None) for name, value in template.items()] \
             if isinstance(template, dict) else []
+        fields += [dict(extra) for extra in _EXTRA_DICT_FIELDS.get(key, [])
+                   if extra["key"] not in {field["key"] for field in fields}]
         out.update(kind="dict", fields=fields, open=True)
     else:
         # Chave que as tabelas do mundo ganharam e este arquivo ainda não descreve.
@@ -253,7 +443,7 @@ def _section(key: str) -> dict:
         names = [field["key"] for field in out["fields"]]
         out["fields"] += [_field(*spec) for spec in _EXTRA_FIELDS.get(key, []) if spec[0] not in names]
         for field in out["fields"]:
-            field.update(_FIELD_DETAILS.get((key, field["key"]), {}))
+            field.update(_details(key, field["key"]))
             options = _options(key, field["key"])
             if options:
                 field["options"] = options

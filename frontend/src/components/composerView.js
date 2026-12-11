@@ -39,48 +39,41 @@ export function useText(name) {
   return label ? `Uso ${label}` : ''
 }
 
-// Atalhos acima do compositor, a partir de GET /sim: o que está na mochila e
-// não é de vestir/empunhar (consumível) e os poderes do personagem. Poder em
-// recarga aparece desligado, com o tempo que falta.
+// Atalhos acima do compositor, a partir de GET /sim. Quem decide o que dá para
+// usar agora é o motor (`gear.public_items`, `gear.mark_powers`): cada item e
+// cada poder chega com `usable` e, quando não dá, `usable_reason`. Aqui só se
+// desenha: item que entra no turno como ação (`use_as: 'action'`) e poder viram
+// atalho; o que o motor recusou aparece desligado, com o motivo dele.
 export function usableChips(view) {
   if (!view || typeof view !== 'object' || !view.actor) return []
   const out = []
   const seen = new Set()
-  for (const row of Array.isArray(view.items) ? view.items : []) {
+  const push = (kind, row, label) => {
     const name = clean(row?.name)
-    const qty = Number(row?.qty ?? 1)
-    if (!name || row?.slot || row?.equipped || !(qty > 0)) continue
-    const key = `item:${name.toLocaleLowerCase('pt-BR')}`
-    if (seen.has(key)) continue
+    if (!name) return
+    const key = `${kind}:${name.toLocaleLowerCase('pt-BR')}`
+    if (seen.has(key)) return
     seen.add(key)
+    const ready = row.usable === true
     out.push({
       key,
-      kind: 'item',
+      kind,
       name,
-      label: qty > 1 ? `${name} ×${qty}` : name,
-      hint: clean(row.description) || `Usar ${name}`,
-      ready: true,
+      label: label(name),
+      hint: ready
+        ? clean(row.description) || `Usar ${name}`
+        : clean(row.usable_reason) || 'Não dá para usar agora',
+      ready,
       text: useText(name),
     })
   }
+  for (const row of Array.isArray(view.items) ? view.items : []) {
+    if (row?.use_as !== 'action') continue
+    const qty = Number(row.qty ?? 1)
+    push('item', row, (name) => (qty > 1 ? `${name} ×${qty}` : name))
+  }
   for (const row of Array.isArray(view.traits?.powers) ? view.traits.powers : []) {
-    const name = clean(row?.name)
-    if (!name) continue
-    const key = `power:${name.toLocaleLowerCase('pt-BR')}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    const wait = Number(row.ready_in) > 0 ? Number(row.ready_in) : 0
-    out.push({
-      key,
-      kind: 'power',
-      name,
-      label: name,
-      hint: wait
-        ? `Recarrega em ${wait} ${wait === 1 ? 'turno' : 'turnos'}`
-        : clean(row.description) || `Usar ${name}`,
-      ready: wait === 0,
-      text: useText(name),
-    })
+    push('power', row, (name) => name)
   }
   return out
 }

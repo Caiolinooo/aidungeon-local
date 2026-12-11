@@ -140,7 +140,9 @@ export default function WorldConfigEditor({ scenarioId }) {
             <button type="button" onClick={reload} disabled={busy} className={`${BTN} mt-1`}>Recarregar</button>
           </div>}
           {loaded && parsed.config && <WorldEntitiesEditor config={parsed.config} disabled={busy || !loaded}
-            scenarioId={scenarioId} saved={saved} onSaved={(config, res) => {
+            scenarioId={scenarioId} saved={saved} etag={etag}
+            onConflict={() => { setConflict(true); setReport(null) }}
+            onSaved={(config, res) => {
               setSaved(JSON.stringify(config))
               // O salvamento automático muda o que está gravado: o próximo salvar parte dele.
               if (res?.etag) setEtag(res.etag)

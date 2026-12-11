@@ -132,6 +132,7 @@ export function updateRow(config, section, index, fieldKey, value) {
 /** Texto que o campo mostra para tipos que se editam como texto. */
 export function fieldText(field, value) {
   if (value === undefined || value === null) return ''
+  if (field.type === 'scalar' && typeof value === 'boolean') return value ? 'verdadeiro' : 'falso'
   if (field.type === 'tags') return Array.isArray(value) ? value.join(', ') : String(value)
   if (field.type === 'json') return JSON.stringify(value, null, 2)
   return String(value)
@@ -148,6 +149,15 @@ export function parseField(field, text) {
   if (field.type === 'tags') {
     return { value: raw.split(/[,\n]/).map((item) => item.trim()).filter(Boolean) }
   }
+  if (field.type === 'scalar') {
+    // Marca: verdadeiro/falso, número ou texto, como o motor compara.
+    const word = raw.trim()
+    if (!word) return { value: undefined }
+    if (/^(true|verdadeiro)$/i.test(word)) return { value: true }
+    if (/^(false|falso)$/i.test(word)) return { value: false }
+    if (/^-?\d+([.,]\d+)?$/.test(word)) return { value: Number(word.replace(',', '.')) }
+    return { value: field.max_chars ? word.slice(0, field.max_chars) : word }
+  }
   if (field.type === 'json') {
     if (!raw.trim()) return { value: undefined }
     try {
@@ -163,9 +173,108 @@ export function parseField(field, text) {
 export function refOptions(config, ref, current) {
   const options = rowsOf(config, ref)
     .filter((row) => row && typeof row === 'object' && (row.id || row.name))
-    .map((row) => ({ value: row.id || row.name, label: row.name || row.id }))
+    .map((row) => ({ value: row.id || row.name, label: row.name || row.title || row.id }))
   if (current && !options.some((option) => option.value === current)) options.push({ value: current, label: current })
   return options
+}
+
+// --- linhas com tipo, referências múltiplas e valores iniciais ----------------
+// Condições e efeitos de gatilho: cada linha escolhe uma variante (o fato, o
+// tipo de efeito) e os campos são os dela. As variantes vêm do esquema.
+
+/** Rótulo de uma escolha: o que o esquema traduziu, senão o próprio valor. */
+export function optionLabel(field, option) {
+  const named = field && field.option_labels ? field.option_labels[option] : undefined
+  return named ?? (option || 'nenhum')
+}
+
+/** Valor com que um campo nasce quando a linha ou o objeto dele é criado. */
+export function blankValue(field) {
+  if (field.type === 'number') return 0
+  if (field.type === 'bool') return field.default === true
+  if (field.type === 'rows' || field.type === 'refs' || field.type === 'tags') return []
+  return ''
+}
+
+/** Objeto novo com todos os campos de `field.fields` (ex.: a recompensa de uma missão). */
+export function blankObject(field) {
+  return Object.fromEntries(((field && field.fields) || []).map((sub) => [sub.key, blankValue(sub)]))
+}
+
+/** Variante de uma linha: a que ela diz, senão a padrão do esquema, senão a primeira. */
+export function variantOf(field, row) {
+  const said = row && typeof row === 'object' ? row[field.variant_key] : undefined
+  if (typeof said === 'string' && said) return said
+  return field.default_variant || ((field.variants || [])[0] || {}).value || ''
+}
+
+/**
+ * Campos de uma linha de `rows`: os da variante escolhida (ou `field.fields`
+ * numa lista simples) e, por último, as chaves que a linha já tem e o esquema
+ * não conhece, para nada ficar escondido.
+ */
+export function rowSubFields(field, row) {
+  const variant = field.variants ? field.variants.find((item) => item.value === variantOf(field, row)) : null
+  const fields = [...((field.variants ? variant && variant.fields : field.fields) || [])]
+  if (!field.variants) return fields
+  const known = new Set([field.variant_key, ...fields.map((sub) => sub.key)])
+  for (const [key, value] of Object.entries(row && typeof row === 'object' ? row : {})) {
+    if (!known.has(key)) fields.push({ key, type: inferType(value), extra: true })
+  }
+  return fields
+}
+
+function fits(sub, value) {
+  if (sub.options) return sub.options.includes(value)
+  if (sub.type === 'number') return typeof value === 'number'
+  if (sub.type === 'bool') return typeof value === 'boolean'
+  if (sub.type === 'rows' || sub.type === 'refs' || sub.type === 'tags') return Array.isArray(value)
+  if (sub.type === 'scalar') return ['string', 'number', 'boolean'].includes(typeof value)
+  return typeof value === 'string'
+}
+
+/** Troca a variante da linha. Fica só o que o tipo novo também aceita (nome, valor, comparação…). */
+export function switchVariant(field, row, value) {
+  const target = (field.variants || []).find((item) => item.value === value)
+  const next = { [field.variant_key]: value }
+  for (const sub of (target && target.fields) || []) {
+    const before = row && typeof row === 'object' ? row[sub.key] : undefined
+    if (before !== undefined && fits(sub, before)) next[sub.key] = before
+  }
+  return next
+}
+
+/** Linha nova no fim de um campo `rows`. Devolve as linhas, ou as mesmas se o campo está cheio. */
+export function addSubRow(field, rows) {
+  const list = Array.isArray(rows) ? rows : []
+  if (field.max_rows && list.length >= field.max_rows) return list
+  const first = (field.variants || [])[0]
+  return [...list, field.variants && first ? { [field.variant_key]: first.value } : {}]
+}
+
+/**
+ * Escolhas de um campo `refs` (ex.: missões que esta exige). `exclude` é a
+ * própria linha. Um id marcado que não existe mais continua na lista, para
+ * poder ser desmarcado.
+ */
+export function refsOptions(config, ref, selected, exclude = '') {
+  const chosen = Array.isArray(selected) ? selected.filter((item) => typeof item === 'string') : []
+  const options = refOptions(config, ref).filter((option) => option.value !== exclude)
+    .map((option) => ({ ...option, checked: chosen.includes(option.value), missing: false }))
+  for (const value of chosen) {
+    if (!options.some((option) => option.value === value)) {
+      options.push({ value, label: value, checked: true, missing: true })
+    }
+  }
+  return options
+}
+
+/** Marca ou desmarca uma referência. Com a lista cheia (`max`), marcar não muda nada. */
+export function toggleRef(selected, value, max = 0) {
+  const chosen = Array.isArray(selected) ? selected : []
+  if (chosen.includes(value)) return chosen.filter((item) => item !== value)
+  if (max && chosen.length >= max) return chosen
+  return [...chosen, value]
 }
 
 /** Texto e tom do indicador de salvamento. */
@@ -177,14 +286,31 @@ export function saveLabel({ dirty, saving, error }) {
 }
 
 /**
- * O que o salvamento automático faz agora. Só entra quando a edição visual
- * começou de um mundo já salvo (`armed`): colar um JSON ou carregar o exemplo
- * não grava nada sem o autor mandar.
+ * O que o salvamento automático faz agora. Só entra quando uma edição visual o
+ * ligou (`armed`, ver `armsAutosave`): colar um JSON ou carregar o exemplo não
+ * grava nada sem o autor mandar. `blocked`: outra aba salvou antes (412) e nada
+ * sai daqui até recarregar.
  */
-export function autosaveStep({ dirty, armed, saving, canSave }) {
-  if (!canSave || !dirty) return 'idle'
+export function autosaveStep({ dirty, armed, saving, canSave, blocked = false }) {
+  if (!canSave || !dirty || blocked) return 'idle'
   if (saving) return 'wait'
   return armed ? 'save' : 'manual'
+}
+
+/** O servidor ainda não tem mundo gravado para este cenário (`saved` é o JSON gravado). */
+export function neverSaved(saved) {
+  return typeof saved === 'string' && ['', '{}', 'null'].includes(saved.trim())
+}
+
+/**
+ * Uma edição visual liga o salvamento automático? Sim quando parte do que está
+ * gravado, ou depois de um erro (o autor está corrigindo). Sobre um rascunho que
+ * já difere do gravado (exemplo carregado, JSON colado) só liga se o mundo nunca
+ * foi salvo: aí não há nada gravado para atropelar, e o ETag do mundo vazio
+ * recusa o envio se outra aba salvou primeiro.
+ */
+export function armsAutosave({ dirty, saveError, saved }) {
+  return !dirty || Boolean(saveError) || neverSaved(saved)
 }
 
 /** Põe um registro no começo dos recentes, sem repetir. */

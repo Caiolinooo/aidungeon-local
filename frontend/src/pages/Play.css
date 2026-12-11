@@ -133,6 +133,55 @@
   }
 }
 
+/* Versões da arte da cena fora da tela larga: faixa de altura fixa logo abaixo
+   da pintura (SceneBackdrop). Os cartões do elenco ficam presos à base do
+   palco, então sobem a altura dela: a faixa não cobre os cartões nem o botão
+   "Ocultar", e eles não a cobrem. Com a faixa aberta o palco não encolhe além
+   da altura dos cartões, para eles não saírem por cima da pintura. */
+.play-stage {
+  --scene-versions-h: 3.5rem;
+}
+
+.play-scene-versions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  height: var(--scene-versions-h);
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 0.75rem;
+  border-bottom: 1px solid rgb(var(--border-subtle-rgb));
+  background: rgb(var(--bg-canvas-rgb));
+}
+
+.play-scene-versions > * {
+  max-width: min(30rem, 100%);
+}
+
+.play-stage:has(.play-scene-media):has(.play-scene-versions) {
+  min-height: calc(9rem + var(--scene-versions-h));
+}
+
+.play-stage:has(.play-scene-media):has(.play-scene-versions) > .play-portrait-rail {
+  bottom: calc(0.5rem + var(--scene-versions-h));
+}
+
+@media (max-width: 639px) {
+  .play-stage:has(.play-scene-media):has(.play-scene-versions) {
+    min-height: calc(6.5rem + var(--scene-versions-h));
+  }
+
+  /* Teclado aberto: a cena vira uma tira e os cartões somem; a faixa também. */
+  html.kb-open .play-stage:has(.play-scene-versions) {
+    min-height: 0;
+  }
+
+  html.kb-open .play-scene-versions {
+    display: none;
+  }
+}
 
 /* Mesa compartilhada: o painel tem altura limitada e rola por dentro; a história
    nunca some. Com a rodada simultânea aberta a pintura encolhe para dar lugar. */
