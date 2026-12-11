@@ -227,3 +227,51 @@ def test_a_trait_on_the_sheet_counts_as_the_mark():
     assert triggers._flag_ok({"name": "traço:X", "value": False}, facts)
     assert not triggers._flag_ok({"name": "traço:X", "value": True}, facts)
     assert triggers._flag_ok({"name": "weather", "op": "ne", "value": "harsh"}, facts)
+
+
+def test_removed_and_replaced_records_become_remove_and_replace(tmp_db):
+    """Arquivo removido tira o registro do mundo; arquivo de registro que já existe troca o de lá."""
+    sections = [
+        {"field": "itemTypes", "label": "Items", "files": [
+            _file("items/Makarov.json", {"name": "Makarov", "category": "Weapon", "description": "Pistola compacta."}),
+            _file("items/Old_Rifle.json", None, removed=True)]},
+        {"field": "skills", "label": "Skills", "files": [_file("skills/Lockpicking.json", None, removed=True)]},
+        {"field": "triggerDefinitions", "label": "Triggers", "files": [_file("t/x.json", None, removed=True)]},
+    ]
+    package, skipped = voyage_mod.adapt(sections)
+    clean = mods.normalize_package(package)
+    assert skipped == {}
+    assert clean["cards"][0]["replace"] is True
+    assert clean["patch"] == [{"target": {"section": "items", "title": "Makarov"},
+                               "set": {"description": "Pistola compacta."}}]
+    assert clean["remove"] == [
+        {"target": {"type": "item", "title": "Old Rifle"}},
+        {"target": {"section": "items", "title": "Old Rifle"}},
+        {"target": {"type": "skill", "title": "Lockpicking"}}]
+    only_removals, _ = voyage_mod.adapt(sections[1:2])
+    assert not voyage_mod.is_empty(only_removals)
+
+    # No save: a carta e a linha do mundo que já existiam são trocadas e removidas, e voltam.
+    from app.sim import world
+    with db.session() as conn:
+        adventure = db.insert_adventure(conn, title="Save", owner=TEST_AUTH_USER)
+        old = db.insert_card(conn, adventure["id"], title="makarov", type="item", entry="Arma velha.")
+        rifle = db.insert_card(conn, adventure["id"], title="Old Rifle", type="item", entry="Enferrujado.")
+        sim = sim_state.load(db.get_adventure(conn, adventure["id"]))
+        world.install(sim, {"items": [{"name": "Makarov", "description": "Antiga."},
+                                      {"name": "Old Rifle", "description": "Enferrujado."}]})
+        db.set_sim_state(conn, adventure["id"], sim)
+        made = mods.publish_mod(conn, TEST_AUTH_USER, title="Armas", package=package)
+        applied = mods.apply_version(conn, adventure["id"], made["version"]["id"], TEST_AUTH_USER)
+        assert applied["inserted_cards"] == 0
+        cards = {card["title"]: card for card in db.list_cards(conn, adventure["id"])}
+        assert set(cards) == {"makarov"} and cards["makarov"]["id"] == old["id"]
+        assert cards["makarov"]["entry"].startswith("Pistola compacta.")
+        items = db.get_adventure(conn, adventure["id"])["sim_state"]["world"]["items"]
+        assert items == [{"name": "Makarov", "description": "Pistola compacta."}]
+
+        mods.set_enabled(conn, adventure["id"], made["version"]["id"], False)
+        cards = {card["title"]: card for card in db.list_cards(conn, adventure["id"])}
+        assert cards["makarov"]["entry"] == "Arma velha." and cards["Old Rifle"]["id"] == rifle["id"]
+        assert db.get_adventure(conn, adventure["id"])["sim_state"]["world"]["items"] == [
+            {"name": "Makarov", "description": "Antiga."}, {"name": "Old Rifle", "description": "Enferrujado."}]

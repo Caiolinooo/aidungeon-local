@@ -3,10 +3,11 @@ import { Link, useSearchParams } from 'react-router-dom'
 
 import { api } from '../api.js'
 import {
-  addScenarioMod, applyMod, generateMod, getModTargets, importVoyageMod, listMods,
-  removeAdventureMod, removeScenarioMod, updateMod,
+  addScenarioMod, applyMod, deleteMod, duplicateMod, generateMod, getModTargets, importVoyageMod, listMods,
+  previewAdventureMod, previewScenarioMod, removeAdventureMod, removeScenarioMod, updateMod,
 } from '../api/mods.js'
 import { contentChips } from '../components/modContents.js'
+import ModPreview from '../components/ModPreview.jsx'
 import VoyageBrowser, { DetailDialog, inputCls } from '../components/VoyageBrowser.jsx'
 import VoyageKey from '../components/VoyageKey.jsx'
 
@@ -61,10 +62,13 @@ function TargetList({ title, empty, rows, busy, onLabel, offLabel, onToggle }) {
   )
 }
 
-function ModDialog({ mod, me, onClose, onChanged }) {
+function ModDialog({ mod, me, onClose, onChanged, onOpen }) {
   const [targets, setTargets] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Prévia antes de ligar ou instalar: { preview, confirm, label }.
+  const [pending, setPending] = useState(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const latest = mod.versions?.[mod.versions.length - 1]
   const mine = Boolean(me && (me.admin || me.user === mod.owner))
 
@@ -103,7 +107,49 @@ function ModDialog({ mod, me, onClose, onChanged }) {
             {mod.visibility === 'private' ? 'Tornar público' : 'Tornar privado'}
           </button>
         )}
+        <button
+          disabled={busy}
+          className="text-emerald-400 hover:underline disabled:opacity-50"
+          onClick={() => run(async () => {
+            const made = await duplicateMod(mod.id)
+            await onChanged()
+            onOpen(made.mod.id)
+          })}
+        >
+          Duplicar
+        </button>
+        {mine && !confirmDelete && (
+          <button disabled={busy} className="text-red-400 hover:underline disabled:opacity-50" onClick={() => setConfirmDelete(true)}>
+            Apagar
+          </button>
+        )}
       </div>
+      {confirmDelete && (
+        <div role="alertdialog" aria-label="Apagar mod" className="flex flex-wrap items-center gap-3 rounded-lg border border-red-900 bg-red-950/30 p-3 text-sm">
+          <span className="min-w-0 flex-1 text-zinc-200">
+            O mod sai do catálogo. Aventuras e mundos que já usam continuam com ele.
+          </span>
+          <button disabled={busy} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs" onClick={() => setConfirmDelete(false)}>
+            Cancelar
+          </button>
+          <button
+            disabled={busy}
+            className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            onClick={() => run(async () => { await deleteMod(mod.id); await onChanged(); onClose() })}
+          >
+            Apagar mod
+          </button>
+        </div>
+      )}
+      {pending && (
+        <ModPreview
+          preview={pending.preview}
+          busy={busy}
+          confirmLabel={pending.label}
+          onCancel={() => setPending(null)}
+          onConfirm={() => run(async () => { await pending.confirm(); setPending(null) })}
+        />
+      )}
       <Chips rows={contentChips(mod.contents)} />
       <p className="whitespace-pre-line break-words text-sm text-zinc-300">
         {mod.description || 'Sem descrição.'}
@@ -119,9 +165,14 @@ function ModDialog({ mod, me, onClose, onChanged }) {
             busy={busy}
             onLabel="Ligar ao mundo"
             offLabel="Desligar"
-            onToggle={(row) => run(() => (row.mod_version_id
-              ? removeScenarioMod(row.id, row.mod_version_id)
-              : addScenarioMod(row.id, latest.id)))}
+            onToggle={(row) => run(async () => {
+              if (row.mod_version_id) return removeScenarioMod(row.id, row.mod_version_id)
+              setPending({
+                preview: await previewScenarioMod(row.id, latest.id),
+                label: `Ligar a ${row.title || 'este mundo'}`,
+                confirm: () => addScenarioMod(row.id, latest.id),
+              })
+            })}
           />
           <p className="-mt-2 text-xs text-zinc-500">
             Mod ligado a um mundo já vem instalado em toda aventura nova criada dele.
@@ -133,9 +184,14 @@ function ModDialog({ mod, me, onClose, onChanged }) {
             busy={busy}
             onLabel="Instalar"
             offLabel="Remover"
-            onToggle={(row) => run(() => (row.mod_version_id
-              ? removeAdventureMod(row.id, row.mod_version_id)
-              : applyMod(row.id, latest.id)))}
+            onToggle={(row) => run(async () => {
+              if (row.mod_version_id) return removeAdventureMod(row.id, row.mod_version_id)
+              setPending({
+                preview: await previewAdventureMod(row.id, latest.id),
+                label: `Instalar em ${row.title || 'esta aventura'}`,
+                confirm: () => applyMod(row.id, latest.id),
+              })
+            })}
           />
         </>
       )}
@@ -304,7 +360,7 @@ function LocalMods({ me, openId, onOpen }) {
           </li>
         ))}
       </ul>
-      {open && <ModDialog mod={open} me={me} onClose={() => onOpen('')} onChanged={load} />}
+      {open && <ModDialog key={open.id} mod={open} me={me} onClose={() => onOpen('')} onChanged={load} onOpen={onOpen} />}
       {creating && (
         <GenerateDialog
           onClose={() => setCreating(false)}
