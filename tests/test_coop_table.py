@@ -160,7 +160,7 @@ def test_round_timer_counts_from_first_intent_and_skips_who_is_late(client, monk
     view = client.patch(f"/api/adventures/{aid}/coop", json={"round_timer_s": 60}).json()
     assert view["round_timer_s"] == 60
     assert view["round"]["timer"] == {"seconds": 60, "running": False, "remaining_s": 60,
-                                      "deadline": None, "expired": False}
+                                      "deadline": None, "expired": False, "paused": False}
 
     _intent(client, aid, "acende a tocha", "a")
     seen = mira.get(f"/api/adventures/{aid}/coop").json()["round"]     # todos veem a contagem
@@ -188,20 +188,179 @@ def test_round_timer_counts_from_first_intent_and_skips_who_is_late(client, monk
     assert off["round"]["timer"] is None
 
 
-def test_game_master_still_resolves_after_the_timer(client, monkeypatch):
-    override_transport(client, make_v2_transport())
+def _gm_table(client, **config):
+    """Mestre `tester` (sem personagem) + Mira (Lira) + Rui (Tavo), cronômetro de 60 s."""
     aid, mira = _table(client, dm=True, owner_character=False)
     with db.session() as conn:
         users.create_user(conn, "Rui", "rui-pass")
     client.post(f"/api/adventures/{aid}/sharing", json={"username": "Rui"})
     rui = _second(client, "Rui", "rui-pass")
     _character(rui, aid, "Tavo")
-    client.patch(f"/api/adventures/{aid}/coop", json={"round_timer_s": 60})
+    res = client.patch(f"/api/adventures/{aid}/coop", json={"round_timer_s": 60, **config})
+    assert res.status_code == 200, res.text
+    return aid, mira, rui
+
+
+def _round(c, aid):
+    return c.get(f"/api/adventures/{aid}/coop").json()["round"]
+
+
+def test_game_master_still_resolves_after_the_timer(client, monkeypatch):
+    # Regra "esperar o mestre": o tempo zera e só o mestre resolve.
+    override_transport(client, make_v2_transport())
+    aid, mira, _rui = _gm_table(client, gm_timeout="wait")
+    view = mira.get(f"/api/adventures/{aid}/coop").json()
+    assert view["gm_timeout"] == "wait" and "espera o mestre" in view["gm_timeout_text"]
     _intent(mira, aid, "observa", "a")
     _later(monkeypatch, 90)
-    assert mira.get(f"/api/adventures/{aid}/coop").json()["round"]["can_resolve"] is False
+    late = _round(mira, aid)
+    assert late["timer"]["expired"] is True and late["can_resolve"] is False
+    assert late["blocked_reason"] == "o mestre resolve a rodada"
     assert _resolve(mira, aid).status_code == 409
+    assert _stories(aid) == []
     assert "event: done" in _resolve(client, aid).text
+
+
+def test_timer_with_a_game_master_resolves_on_its_own_by_default(client, monkeypatch):
+    override_transport(client, make_v2_transport())
+    aid, mira, rui = _gm_table(client)
+    view = rui.get(f"/api/adventures/{aid}/coop").json()
+    assert view["gm_timeout"] == "resolve" and "resolve sozinha" in view["gm_timeout_text"]
+    # Só o dono troca a regra, e só para um dos dois valores.
+    assert mira.patch(f"/api/adventures/{aid}/coop", json={"gm_timeout": "wait"}).status_code == 403
+    assert client.patch(f"/api/adventures/{aid}/coop", json={"gm_timeout": "talvez"}).status_code == 422
+
+    _intent(mira, aid, "observa a ponte", "a")
+    # Antes do tempo acabar a rodada ainda é do mestre.
+    early = _round(mira, aid)
+    assert early["can_resolve"] is False and early["blocked_reason"] == "o mestre resolve a rodada"
+    assert _resolve(rui, aid).status_code == 409
+
+    _later(monkeypatch, 61)
+    late = _round(rui, aid)
+    assert late["timer"]["expired"] is True and late["waiting"] == []
+    assert [(s["username"], s.get("timed_out")) for s in late["absent"]] == [("Rui", True)]
+    assert late["can_resolve"] is True          # qualquer lugar dispara, mesmo quem não enviou
+    assert "event: done" in _resolve(rui, aid).text
+    stories = _stories(aid)
+    assert len(stories) == 1 and stories[0]["actor"] == "Mira"   # assinada por quem agiu
+    assert "observa a ponte" in stories[0]["text"]
+    assert "Tavo (ausente) fica em segundo plano" in stories[0]["text"]
+    fresh = _round(client, aid)
+    assert fresh["number"] == 2 and fresh["timer"]["running"] is False
+
+
+def test_timer_with_a_game_master_follows_the_absence_policy_and_returned_actions(client, monkeypatch):
+    override_transport(client, make_v2_transport())
+    aid, mira, rui = _gm_table(client, absence_policy="present")
+    with db.session() as conn:
+        users.create_user(conn, "Nina", "nina-pass")
+    client.post(f"/api/adventures/{aid}/sharing", json={"username": "Nina"})
+    nina = _second(client, "Nina", "nina-pass")
+    _character(nina, aid, "Odara")
+    real = coop.is_present
+    monkeypatch.setattr(coop, "is_present",
+                        lambda adv, user: False if user == "Rui" else real(adv, user))
+    _intent(mira, aid, "acende a tocha", "a")
+    _intent(nina, aid, "mata o rei", "n")
+    # O mestre devolveu a ação da Nina: ela não vale como aprovada.
+    client.post(f"/api/adventures/{aid}/coop/players/Nina",
+                json={"status": "returned", "reply": "o rei não está aqui"})
+    before = _round(mira, aid)
+    # Rui some pela política de presença (sem esperar o relógio); Nina ainda deve ação.
+    assert [(s["username"], s.get("timed_out")) for s in before["absent"]] == [("Rui", None)]
+    assert [s["username"] for s in before["waiting"]] == ["Nina"]
+    assert before["can_resolve"] is False
+
+    _later(monkeypatch, 61)
+    late = _round(mira, aid)
+    assert sorted((s["username"], bool(s.get("timed_out"))) for s in late["absent"]) == [
+        ("Nina", True), ("Rui", False)]
+    assert late["can_resolve"] is True
+    assert "event: done" in _resolve(mira, aid).text
+    text = _stories(aid)[0]["text"]
+    assert "acende a tocha" in text and "mata o rei" not in text
+    assert "Tavo (ausente) fica em segundo plano" in text
+    assert "Odara (ausente) fica em segundo plano" in text
+
+
+def test_game_master_pauses_and_resumes_the_round_timer(client, monkeypatch):
+    override_transport(client, make_v2_transport())
+    aid, mira, rui = _gm_table(client)
+    pause = lambda c, paused: c.put(f"/api/adventures/{aid}/coop/timer", json={"paused": paused})
+    assert pause(mira, True).status_code == 403                    # só o dono/mestre
+    _intent(mira, aid, "observa a ponte", "a")
+    _later(monkeypatch, 20)
+    paused = pause(client, True)
+    assert paused.status_code == 200, paused.text
+    timer = paused.json()["round"]["timer"]
+    assert timer["paused"] is True and timer["running"] is False
+    assert timer["remaining_s"] == 40 and timer["deadline"] is None
+
+    # Pausado, o tempo não anda nem zera: ninguém resolve no lugar do mestre.
+    _later(monkeypatch, 300)
+    held = _round(rui, aid)
+    assert held["timer"] == {"seconds": 60, "running": False, "remaining_s": 40,
+                             "deadline": None, "expired": False, "paused": True}
+    assert [s["username"] for s in held["waiting"]] == ["Rui"] and held["absent"] == []
+    assert held["can_resolve"] is False and _resolve(rui, aid).status_code == 409
+    assert pause(client, True).json()["round"]["timer"]["remaining_s"] == 40   # pausar de novo não muda
+
+    # Retomar devolve o tempo que faltava.
+    resumed = pause(client, False).json()["round"]["timer"]
+    assert resumed["paused"] is False and resumed["running"] is True
+    assert resumed["remaining_s"] == 40 and resumed["deadline"]
+    _later(monkeypatch, 39)
+    assert _round(rui, aid)["can_resolve"] is False
+    _later(monkeypatch, 2)
+    assert _round(rui, aid)["timer"]["expired"] is True
+    assert "event: done" in _resolve(rui, aid).text
+    # A rodada seguinte começa sem pausa.
+    assert _round(client, aid)["timer"]["paused"] is False
+
+
+def test_pause_before_the_first_action_holds_the_full_time(client, monkeypatch):
+    override_transport(client, make_v2_transport())
+    aid, mira, _rui = _gm_table(client)
+    url = f"/api/adventures/{aid}/coop/timer"
+    assert client.put(url, json={"paused": True}).json()["round"]["timer"] == {
+        "seconds": 60, "running": False, "remaining_s": 60, "deadline": None,
+        "expired": False, "paused": True}
+    _later(monkeypatch, 30)
+    _intent(mira, aid, "observa", "a")           # o relógio liga já pausado, com o tempo cheio
+    _later(monkeypatch, 200)
+    held = _round(mira, aid)["timer"]
+    assert held["paused"] is True and held["remaining_s"] == 60 and held["expired"] is False
+    # Trocar o tempo com a rodada pausada mantém a pausa e recomeça cheio.
+    changed = client.patch(f"/api/adventures/{aid}/coop", json={"round_timer_s": 120}).json()
+    assert changed["round"]["timer"]["paused"] is True
+    assert changed["round"]["timer"]["remaining_s"] == 120
+    resumed = client.put(url, json={"paused": False}).json()["round"]["timer"]
+    assert resumed["running"] is True and 118 <= resumed["remaining_s"] <= 120
+
+    # Sem cronômetro não há o que pausar, e desligar o tempo esquece a pausa.
+    client.put(url, json={"paused": True})
+    assert client.patch(f"/api/adventures/{aid}/coop", json={"round_timer_s": 0}).json()["round"]["timer"] is None
+    off = client.put(url, json={"paused": True})
+    assert off.status_code == 409 and off.json()["error"]["code"] == "timer_off"
+    back = client.patch(f"/api/adventures/{aid}/coop", json={"round_timer_s": 60}).json()
+    assert back["round"]["timer"]["paused"] is False and back["round"]["timer"]["running"] is True
+
+
+def test_owner_pauses_the_timer_on_a_table_without_a_game_master(client, monkeypatch):
+    override_transport(client, make_v2_transport())
+    aid, mira = _table(client)
+    client.patch(f"/api/adventures/{aid}/coop", json={"round_timer_s": 60})
+    assert client.get(f"/api/adventures/{aid}/coop").json()["gm_timeout_text"] == ""   # regra só com mestre
+    _intent(client, aid, "acende a tocha", "a")
+    client.put(f"/api/adventures/{aid}/coop/timer", json={"paused": True})
+    _later(monkeypatch, 120)
+    held = _round(mira, aid)
+    assert held["timer"]["paused"] is True and held["can_resolve"] is False
+    assert [s["username"] for s in held["waiting"]] == ["Mira"]
+    client.put(f"/api/adventures/{aid}/coop/timer", json={"paused": False})
+    _later(monkeypatch, 61)
+    assert _round(mira, aid)["can_resolve"] is True
 
 
 # ------------------------------------------------------------------ item 7
@@ -431,3 +590,23 @@ def test_migration_049_adds_the_table_columns_to_an_old_database(tmp_path, monke
     assert {"max_seats", "round_timer_s", "turn_timeout_s", "pvp", "chat_rev"} <= cols["coop_tables"]
     assert {"timer_started_at", "npc_lines"} <= cols["coop_rounds"]
     assert {"kind", "to_user", "reply_to", "edited_at", "deleted_at"} <= cols["coop_chat"]
+
+
+def test_migration_058_adds_the_gm_timeout_rule_and_the_timer_pause(tmp_path, monkeypatch):
+    import sqlite3
+    path = tmp_path / "old.db"
+    monkeypatch.setenv("AIDUNGEON_DB_PATH", str(path))
+    db.init_db()
+    conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO adventures(id, title, created_at, updated_at) VALUES('a1','Mesa','x','x')")
+    conn.execute("INSERT INTO coop_tables(adventure_id, enabled, updated_at) VALUES('a1', 1, 'x')")
+    conn.execute("ALTER TABLE coop_tables DROP COLUMN gm_timeout")
+    conn.execute("ALTER TABLE coop_rounds DROP COLUMN timer_paused_at")
+    conn.execute("DELETE FROM schema_migrations WHERE number=58")
+    conn.commit()
+    conn.close()
+    db.init_db()
+    with db.session() as conn:
+        # Mesa que já existia ganha o padrão: resolver sozinha.
+        assert coop.table_config(conn, "a1")["gm_timeout"] == "resolve"
+        assert coop.current_round(conn, "a1")["timer_paused_at"] is None

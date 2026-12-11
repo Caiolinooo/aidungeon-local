@@ -29,6 +29,11 @@ class CoopConfig(BaseModel):
     round_timer_s: Literal[0, 60, 120, 300] | None = None
     turn_timeout_s: Literal[0, 60, 120, 300] | None = None
     pvp: bool | None = None
+    gm_timeout: Literal["resolve", "wait"] | None = None
+
+
+class TimerBody(BaseModel):
+    paused: bool
 
 
 class IntentBody(BaseModel):
@@ -102,6 +107,7 @@ def _view(conn, adv: dict, user: str) -> dict:
     out: dict[str, Any] = {
         **cfg,
         "policy_text": coop.policy_text(cfg["absence_policy"]),
+        "gm_timeout_text": coop.gm_timeout_text(cfg, adv),
         "participants": participants,
         "shared": len(participants) > 1,
         "seats_taken": len(participants),
@@ -173,7 +179,8 @@ def patch_coop(adventure_id: str, body: CoopConfig,
         coop.set_config(conn, adventure_id, by=info.user, enabled_=body.enabled,
                         absence_policy=body.absence_policy, max_seats=body.max_seats,
                         round_timer_s=body.round_timer_s, turn_timeout_s=body.turn_timeout_s,
-                        pvp=body.pvp, players=len(db.adventure_participants(conn, adv)))
+                        pvp=body.pvp, gm_timeout=body.gm_timeout,
+                        players=len(db.adventure_participants(conn, adv)))
         if body.enabled:
             coop.current_round(conn, adventure_id)
         view = _view(conn, adv, info.user)
@@ -233,6 +240,19 @@ def put_note(adventure_id: str, body: NoteBody,
         _active(conn, adv)
         coop.set_gm_note(conn, adventure_id, body.gm_note)
         return _view(conn, adv, info.user)
+
+
+@router.put("/{adventure_id}/coop/timer")
+def put_timer(adventure_id: str, body: TimerBody,
+              info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Dono/mestre pausa ou retoma o cronômetro da rodada aberta."""
+    with db.session() as conn:
+        adv = _owned(conn, adventure_id, info.user)
+        _active(conn, adv)
+        coop.set_timer_paused(conn, adventure_id, body.paused)
+        view = _view(conn, adv, info.user)
+    _notify(adventure_id, info.user)
+    return view
 
 
 @router.post("/{adventure_id}/coop/resolve")

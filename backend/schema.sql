@@ -697,6 +697,9 @@ CREATE TABLE IF NOT EXISTS user_prefs(
 );
 ALTER TABLE coop_tables ADD COLUMN open_table INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE coop_tables ADD COLUMN open_note TEXT NOT NULL DEFAULT '';
+-- 058: regra do tempo esgotado com mestre e pausa do cronômetro (migrations/058_coop_gm_timer.sql)
+ALTER TABLE coop_tables ADD COLUMN gm_timeout TEXT NOT NULL DEFAULT 'resolve';
+ALTER TABLE coop_rounds ADD COLUMN timer_paused_at TEXT;
 -- Conversa privada com NPC e voz por jogador (migration 052).
 ALTER TABLE npc_memories ADD COLUMN username TEXT NOT NULL DEFAULT '';
 

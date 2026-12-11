@@ -12,7 +12,8 @@ export const getCoop = (id, { passive = false } = {}) =>
   request(passive ? `${base(id)}?passive=true` : base(id))
 
 // Só as chaves enviadas mudam: enabled, absence_policy, max_seats (2–8),
-// round_timer_s e turn_timeout_s (0, 60, 120, 300) e pvp.
+// round_timer_s e turn_timeout_s (0, 60, 120, 300), pvp e gm_timeout
+// ('resolve' ou 'wait': o que o cronômetro faz quando zera numa mesa com mestre).
 export const setCoop = (id, cfg = {}) =>
   request(base(id), { method: 'PATCH', body: cfg })
 
@@ -29,6 +30,10 @@ export const markPlayer = (id, username, { status, reply = '' }) =>
 
 export const putNote = (id, gm_note) =>
   request(`${base(id)}/note`, { method: 'PUT', body: { gm_note: gm_note || '' } })
+
+// Dono/mestre: pausa ou retoma o cronômetro da rodada aberta. Devolve a mesa.
+export const pauseTimer = (id, paused) =>
+  request(`${base(id)}/timer`, { method: 'PUT', body: { paused: Boolean(paused) } })
 
 // Devolve { messages: [...], chat_rev }.
 export const listChat = (id, after = 0, { passive = false } = {}) =>
