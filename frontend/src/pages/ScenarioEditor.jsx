@@ -18,6 +18,8 @@ import ScenarioMods from '../components/ScenarioMods.jsx'
 import ScenarioLoras from '../components/ScenarioLoras.jsx'
 import PlaytestPanel from '../components/PlaytestPanel.jsx'
 import WorldAssistant from '../components/WorldAssistant.jsx'
+import ScenarioNotes from '../components/ScenarioNotes.jsx'
+import PublishCheck from '../components/PublishCheck.jsx'
 import { useConfirm } from '../confirm.jsx'
 
 // Editor de Scenario.
@@ -685,6 +687,8 @@ export default function ScenarioEditor() {
       {isEdit && <WorldConfigEditor key={`${id}-${worldRev}`} scenarioId={id} />}
       {isEdit && <WorldAssistant key={`assist-${id}`} scenarioId={id} onChange={() => setWorldRev((value) => value + 1)} />}
       {isEdit && <PlaytestPanel key={`playtest-${id}`} scenarioId={id} />}
+      {isEdit && <PublishCheck key={`check-${id}`} scenarioId={id} />}
+      {isEdit && <ScenarioNotes key={`notes-${id}`} scenarioId={id} />}
 
       {isEdit ? (
         <div className="mt-6 flex flex-wrap items-center justify-end gap-2">

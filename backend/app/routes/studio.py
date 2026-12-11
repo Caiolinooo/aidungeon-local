@@ -13,6 +13,12 @@ Montado em `app.main` com prefixo `/api`:
     POST   /api/scenarios/{scenario_id}/world/assist/apply
     GET    /api/scenarios/{scenario_id}/world/assist/log
     POST   /api/scenarios/{scenario_id}/world/assist/log/{entry_id}/undo
+    GET    /api/scenarios/{scenario_id}/notes
+    PUT    /api/scenarios/{scenario_id}/notes
+    POST   /api/scenarios/{scenario_id}/check
+    GET    /api/keys
+    POST   /api/keys
+    DELETE /api/keys/{key_id}
     POST   /api/scenarios/{scenario_id}/playtest
     GET    /api/scenarios/{scenario_id}/playtests
     DELETE /api/scenarios/{scenario_id}/playtests/{adventure_id}
@@ -302,3 +308,81 @@ def post_save_assist_apply(adventure_id: str, body: SaveAssistApplyBody,
         _publish(adventure_id, card_id)
     _publish(adventure_id)
     return out
+
+
+# --- bloco de notas do autor -----------------------------------------------------
+# Fica só nesta tabela: não entra no cenário devolvido pela API, na exportação,
+# na publicação nem no que o narrador lê.
+
+NOTES_MAX_CHARS = 20000
+
+
+class NotesBody(BaseModel):
+    notes: str = Field(default="", max_length=NOTES_MAX_CHARS)
+
+
+def _notes(conn, scenario_id: str) -> dict:
+    row = conn.execute("SELECT notes FROM scenarios WHERE id=?", (scenario_id,)).fetchone()
+    return {"notes": (row["notes"] if row else "") or "", "max_chars": NOTES_MAX_CHARS}
+
+
+@router.get("/scenarios/{scenario_id}/notes")
+def get_scenario_notes(scenario_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        _managed_scenario(conn, scenario_id, info.user)
+        return _notes(conn, scenario_id)
+
+
+@router.put("/scenarios/{scenario_id}/notes")
+def put_scenario_notes(scenario_id: str, body: NotesBody,
+                       info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    with db.session() as conn:
+        _managed_scenario(conn, scenario_id, info.user)
+        # Nota não é conteúdo: a data de alteração do cenário fica como está.
+        conn.execute("UPDATE scenarios SET notes=? WHERE id=?", (body.notes, scenario_id))
+        return _notes(conn, scenario_id)
+
+
+# --- conferência por etapa -----------------------------------------------------------
+
+class CheckBody(BaseModel):
+    stage: str = "draft"
+
+
+@router.post("/scenarios/{scenario_id}/check")
+def post_scenario_check(scenario_id: str, body: CheckBody,
+                        info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    """Erros que bloqueiam nesta etapa (draft ou publish) e avisos."""
+    from app import studio_checks
+    with db.session() as conn:
+        scenario = _managed_scenario(conn, scenario_id, info.user)
+    return studio_checks.check_scenario(scenario, body.stage)
+
+
+# --- chaves de API para ferramentas de autor ---------------------------------------
+# Estas rotas ficam fora do alcance das próprias chaves: só a sessão cria e revoga.
+
+class KeyBody(BaseModel):
+    label: str = Field(default="", max_length=60)
+
+
+@router.get("/keys")
+def get_api_keys(info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    from app import api_keys
+    with db.session() as conn:
+        return {"keys": api_keys.list_for(conn, info.user), "paths": list(api_keys._PATHS)}
+
+
+@router.post("/keys", status_code=201)
+def post_api_key(body: KeyBody, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    from app import api_keys
+    with db.session() as conn:
+        return api_keys.create(conn, info.user, body.label)
+
+
+@router.delete("/keys/{key_id}")
+def delete_api_key(key_id: str, info: auth.AuthInfo = Depends(auth.require_auth)) -> dict:
+    from app import api_keys
+    with db.session() as conn:
+        api_keys.revoke(conn, info.user, key_id)
+        return {"keys": api_keys.list_for(conn, info.user)}

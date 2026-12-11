@@ -59,3 +59,27 @@ export function askSaveAssist(adventureId, text) {
 export function applySaveAssist(adventureId, changes) {
   return request(`/adventures/${adventureId}/assistant/apply`, { method: 'POST', body: { changes } })
 }
+
+export function getScenarioNotes(scenarioId) {
+  return request(`/scenarios/${scenarioId}/notes`)
+}
+
+export function putScenarioNotes(scenarioId, notes) {
+  return request(`/scenarios/${scenarioId}/notes`, { method: 'PUT', body: { notes } })
+}
+
+export function checkScenario(scenarioId, stage) {
+  return request(`/scenarios/${scenarioId}/check`, { method: 'POST', body: { stage } })
+}
+
+export function listApiKeys() {
+  return request('/keys')
+}
+
+export function createApiKey(label) {
+  return request('/keys', { method: 'POST', body: { label } })
+}
+
+export function revokeApiKey(keyId) {
+  return request(`/keys/${keyId}`, { method: 'DELETE' })
+}

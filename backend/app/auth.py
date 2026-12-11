@@ -137,6 +137,13 @@ def require_auth(request: Request) -> AuthInfo:
     scheme, _, token = header.partition(" ")
     if cfg is None or scheme.lower() != "bearer" or not token.strip():
         raise GameError(401, "unauthorized", "missing or invalid bearer token")
+    from app import api_keys
+    if api_keys.is_key(token.strip()):
+        # Chave de ferramenta de autor: só vale nas rotas de cenário, mundo e mods.
+        owner = api_keys.resolve(token.strip(), request.url.path, cfg["user"])
+        if not owner:
+            raise GameError(401, "unauthorized", "missing or invalid bearer token")
+        return AuthInfo(user=owner, exp=0)
     ok, user, exp = verify_token(token, cfg["secret"])
     if not ok:
         raise GameError(401, "unauthorized", "missing or invalid bearer token")

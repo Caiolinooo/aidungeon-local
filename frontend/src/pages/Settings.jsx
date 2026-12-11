@@ -18,6 +18,7 @@ import ProviderModelPicker from '../components/settings/ProviderModelPicker.jsx'
 import ProviderProfilesTab from '../components/settings/ProviderProfilesTab.jsx'
 import GameQuality from '../components/settings/GameQuality.jsx'
 import ErrorBoundary from '../components/ErrorBoundary.jsx'
+import ApiKeysPanel from '../components/ApiKeysPanel.jsx'
 import RuntimeSettings, {
   configFromRuntimeResponse,
   extractCatalog,
@@ -837,6 +838,7 @@ export default function Settings() {
                   labelCls={labelCls}
                 />
               )}
+              {activeTab === 'profiles' && <ApiKeysPanel />}
 
               {/* TAB 1: LLM & Samplers */}
               {activeTab === 'llm' && (
