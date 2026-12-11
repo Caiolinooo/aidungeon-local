@@ -89,6 +89,24 @@ export default function TurnResultCard({ view, children }) {
           ))}
         </div>
       )}
+      {(view.actors || []).length > 0 && (
+        <ul className="mt-1 flex min-w-0 flex-col gap-1" aria-label="Resultado de cada jogador">
+          {view.actors.map((actor, index) => (
+            <li key={`${actor.username}-${index}`} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="max-w-[10rem] shrink-0 truncate text-xs font-semibold text-primary">{actor.name}</span>
+              {actor.outcome && <OutcomeBadge outcome={actor.outcome} />}
+              {actor.refused ? (
+                <span className="min-w-0 text-xs text-warn-300" title={actor.refused}>ação recusada: {actor.refused}</span>
+              ) : !actor.outcome && actor.effects.length === 0 ? (
+                <span className="text-xs text-muted">sem rolagem</span>
+              ) : null}
+              {actor.effects.map((effect, i) => (
+                <EffectChip key={`${effect.kind}-${i}`} effect={effect} />
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
       {children && (
         <div className="mt-1">
           <button

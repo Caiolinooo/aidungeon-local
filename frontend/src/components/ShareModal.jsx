@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
+import * as coopApi from '../api/coop.js'
+import { SEAT_OPTIONS, TIMER_OPTIONS, seatsText, timerLabel } from './coopTable.js'
 import Modal from './Modal.jsx'
 import { useToast } from './Toast.jsx'
 
@@ -7,6 +9,7 @@ const SHARE_ERRORS = {
   user_not_found: 'Usuário não encontrado',
   already_shared: 'Este usuário já participa da aventura',
   cannot_share_owner: 'Não é possível compartilhar com o dono',
+  table_full: 'A mesa está cheia. Aumente o limite de lugares para convidar mais gente.',
 }
 
 function shareErrorText(e) {
@@ -16,7 +19,8 @@ function shareErrorText(e) {
   return msg || fallback || 'Não foi possível compartilhar'
 }
 
-// Modal de compartilhamento: participantes, adicionar/remover e jogo por turno.
+// Modal de compartilhamento: participantes, adicionar/remover, jogo por turno e
+// as regras da mesa (lugares, tempo da vez, combate entre jogadores).
 export default function ShareModal({ adventureId, owner, onClose, onChanged }) {
   const toast = useToast()
   const [sharing, setSharing] = useState(null)
@@ -24,6 +28,33 @@ export default function ShareModal({ adventureId, owner, onClose, onChanged }) {
   const [busy, setBusy] = useState(false)
   const [savingTurn, setSavingTurn] = useState(false)
   const [savingDm, setSavingDm] = useState(false)
+  const [table, setTable] = useState(null)
+  const [savingTable, setSavingTable] = useState(false)
+
+  // Leitura passiva: abrir este modal não conta como presença na rodada.
+  const loadTable = () => coopApi.getCoop(adventureId, { passive: true })
+    .then((view) => { setTable(view); return view })
+    .catch(() => null)
+
+  useEffect(() => {
+    let cancelled = false
+    coopApi.getCoop(adventureId, { passive: true })
+      .then((view) => { if (!cancelled) setTable(view) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [adventureId])
+
+  const setRule = async (cfg) => {
+    if (savingTable) return
+    setSavingTable(true)
+    try {
+      setTable(await coopApi.setCoop(adventureId, cfg))
+    } catch (e) {
+      toast(e.message || 'Não foi possível mudar a regra da mesa')
+    } finally {
+      setSavingTable(false)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -46,6 +77,7 @@ export default function ShareModal({ adventureId, owner, onClose, onChanged }) {
       const dict = await api.shareAdventure(adventureId, name)
       setUsername('')
       apply(dict)
+      loadTable()
     } catch (e) {
       toast(shareErrorText(e))
     } finally {
@@ -58,6 +90,7 @@ export default function ShareModal({ adventureId, owner, onClose, onChanged }) {
     setBusy(true)
     try {
       apply(await api.unshareAdventure(adventureId, name))
+      loadTable()
     } catch (e) {
       toast(shareErrorText(e))
     } finally {
@@ -116,6 +149,7 @@ export default function ShareModal({ adventureId, owner, onClose, onChanged }) {
   }
 
   const ownerName = sharing?.owner || owner || ''
+  const tableOwner = Boolean(table?.me?.is_owner)
   const seen = new Set()
   const listed = []
   if (ownerName) {
@@ -220,7 +254,72 @@ export default function ShareModal({ adventureId, owner, onClose, onChanged }) {
               Vez de {sharing.turn_user || '—'}
             </p>
           ) : null}
+          {sharing?.turn_mode && tableOwner ? (
+            <label className="mt-2 flex items-center justify-between gap-3 text-xs text-zinc-400">
+              <span>Passar a vez sozinho depois de</span>
+              <select
+                value={table.turn_timeout_s || 0}
+                disabled={savingTable}
+                onChange={(e) => setRule({ turn_timeout_s: Number(e.target.value) })}
+                aria-label="Tempo de cada vez"
+                className="rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-emerald-600"
+              >
+                {TIMER_OPTIONS.map((s) => (
+                  <option key={s} value={s}>{s ? timerLabel(s) : 'nunca'}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
         </div>
+
+        {tableOwner && (
+          <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-zinc-100">Lugares na mesa</div>
+                <p className="mt-0.5 text-xs text-zinc-500">{seatsText(table)} ocupados, contando você</p>
+              </div>
+              <select
+                value={table.max_seats || 5}
+                disabled={savingTable}
+                onChange={(e) => setRule({ max_seats: Number(e.target.value) })}
+                aria-label="Limite de lugares na mesa"
+                className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-emerald-600"
+              >
+                {SEAT_OPTIONS.map((n) => (
+                  <option key={n} value={n} disabled={n < (table.seats_taken || 1)}>{n} lugares</option>
+                ))}
+              </select>
+            </div>
+            <div className="mt-3 flex items-center justify-between gap-3 border-t border-zinc-800 pt-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-zinc-100">Combate entre jogadores</div>
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  {table.pvp
+                    ? 'um jogador pode atacar ou roubar o personagem de outro'
+                    : 'desligado: as regras recusam ataque e roubo contra outro jogador'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={!!table.pvp}
+                aria-label="Combate entre jogadores"
+                disabled={savingTable}
+                onClick={() => setRule({ pvp: !table.pvp })}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+                  table.pvp ? 'bg-accent-pri' : 'bg-zinc-700'
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+                    table.pvp ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
           <div className="flex items-center justify-between gap-3">

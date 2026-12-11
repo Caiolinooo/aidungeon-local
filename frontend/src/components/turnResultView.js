@@ -185,16 +185,35 @@ export function mergeTurnRules(chip, stored) {
   return { ...live, ...saved }
 }
 
-// Visão do cartão do turno. null quando não há desfecho nem efeitos.
+// Rodada da mesa: um bloco por jogador, com o dado e os efeitos dele.
+// `refused`: a regra da mesa barrou a ação (ex.: ataque a outro jogador).
+export function actorView(actor) {
+  if (!actor || typeof actor !== 'object') return null
+  const name = text(actor.character, 60) || text(actor.username, 60)
+  if (!name) return null
+  return {
+    username: text(actor.username, 60),
+    name,
+    outcome: outcomeView(actor.outcome),
+    effects: (Array.isArray(actor.effects) ? actor.effects : []).map(effectView).filter(Boolean),
+    refused: text(actor.refused, 200),
+  }
+}
+
+// Visão do cartão do turno. null quando não há desfecho nem efeitos. Numa
+// rodada da mesa (`rules.actors`), `actors` traz um bloco por jogador.
 export function presentTurn(rules) {
   if (!rules || typeof rules !== 'object') return null
   const outcome = outcomeView(rules.outcome)
   const effects = (Array.isArray(rules.effects) ? rules.effects : [])
     .map(effectView)
     .filter(Boolean)
-  if (!outcome && effects.length === 0) return null
+  const actors = (Array.isArray(rules.actors) ? rules.actors : []).map(actorView).filter(Boolean)
+  if (!outcome && effects.length === 0 && actors.length === 0) return null
   const turn = int(rules.turn)
-  return { turn: turn != null && turn > 0 ? turn : null, outcome, effects }
+  const view = { turn: turn != null && turn > 0 ? turn : null, outcome, effects }
+  if (actors.length > 0) view.actors = actors
+  return view
 }
 
 function ratio(value, max) {

@@ -7,10 +7,14 @@ import { request } from '../api.js'
 
 const base = (id) => `/adventures/${id}/coop`
 
-export const getCoop = (id) => request(base(id))
+// `passive`: leitura com a aba oculta (aviso do navegador); não conta presença.
+export const getCoop = (id, { passive = false } = {}) =>
+  request(passive ? `${base(id)}?passive=true` : base(id))
 
-export const setCoop = (id, { enabled, absence_policy } = {}) =>
-  request(base(id), { method: 'PATCH', body: { enabled, absence_policy } })
+// Só as chaves enviadas mudam: enabled, absence_policy, max_seats (2–8),
+// round_timer_s e turn_timeout_s (0, 60, 120, 300) e pvp.
+export const setCoop = (id, cfg = {}) =>
+  request(base(id), { method: 'PATCH', body: cfg })
 
 // Devolve { intent, coop }.
 export const putIntent = (id, { type = 'do', text, client_id = '' }) =>
@@ -26,13 +30,38 @@ export const markPlayer = (id, username, { status, reply = '' }) =>
 export const putNote = (id, gm_note) =>
   request(`${base(id)}/note`, { method: 'PUT', body: { gm_note: gm_note || '' } })
 
-// Devolve { messages: [...] }.
-export const listChat = (id, after = 0) =>
-  request(`${base(id)}/chat?after=${Math.max(0, Number(after) || 0)}`)
+// Devolve { messages: [...], chat_rev }.
+export const listChat = (id, after = 0, { passive = false } = {}) =>
+  request(`${base(id)}/chat?after=${Math.max(0, Number(after) || 0)}${passive ? '&passive=true' : ''}`)
 
-// Devolve { message }.
-export const postChat = (id, { text, client_id = '' }) =>
-  request(`${base(id)}/chat`, { method: 'POST', body: { text, client_id } })
+// Devolve { message }. `to_user` faz um sussurro; `reply_to` responde a uma mensagem.
+export const postChat = (id, { text, client_id = '', to_user = '', reply_to = null }) =>
+  request(`${base(id)}/chat`, {
+    method: 'POST', body: { text, client_id, to_user, ...(reply_to ? { reply_to } : {}) },
+  })
+
+export const editChat = (id, messageId, text) =>
+  request(`${base(id)}/chat/${messageId}`, { method: 'PATCH', body: { text } })
+
+export const deleteChat = (id, messageId) =>
+  request(`${base(id)}/chat/${messageId}`, { method: 'DELETE' })
+
+// "Fulano está escrevendo…": o servidor aceita um aviso a cada 2 s por jogador.
+export const sendTyping = (id) => request(`${base(id)}/typing`, { method: 'POST', body: {} })
+
+// Dono: pula a vez de quem travou a mesa. Devolve { skipped, coop }.
+export const skipTurn = (id) => request(`${base(id)}/turn/skip`, { method: 'POST', body: {} })
+
+// Mestre fala como NPC. Devolve { action, coop } (action só fora da rodada).
+export const speakAsNpc = (id, npc_id, text) =>
+  request(`${base(id)}/npc-line`, { method: 'POST', body: { npc_id, text } })
+
+export const removeNpcLine = (id, index) =>
+  request(`${base(id)}/npc-line/${index}`, { method: 'DELETE' })
+
+// Personagem morto: solta a ficha antiga para criar outra na mesma campanha.
+export const retireCharacter = (id) =>
+  request(`${base(id)}/character/retire`, { method: 'POST', body: {} })
 
 // Devolve { code, expires_at }.
 export const createInvite = (id) => request(`${base(id)}/invites`, { method: 'POST', body: {} })

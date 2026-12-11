@@ -23,7 +23,8 @@ import PublicationModal from '../components/PublicationModal.jsx'
 import ModsModal from '../components/ModsModal.jsx'
 import DmTray from '../components/DmTray.jsx'
 import CoopPanel, { useCoopTable } from '../components/CoopTable.jsx'
-import { shouldAutoResolve } from '../components/coopTable.js'
+import { useTableNotifications } from '../hooks/useTableNotifications.js'
+import { canUndoAtTable, shouldAutoResolve } from '../components/coopTable.js'
 import CharacterModal from '../components/CharacterModal.jsx'
 import GamePanel from '../components/GamePanel.jsx'
 import Drawer, { InspectorPane } from '../components/Drawer.jsx'
@@ -490,7 +491,8 @@ export default function Play() {
   const turnPhasesRef = useRef([])
   const narratingRef = useRef(false)
   const generating = gen !== null
-  const coop = useCoopTable(id, { enabled: !!id })
+  const coop = useCoopTable(id, { enabled: !!id, turnUser: adventure?.turn_user || '' })
+  useTableNotifications({ adventureId: id, view: coop.view, chat: coop.chat, turnUser: adventure?.turn_user, name: adventure?.title })
   const currentUser = session?.user || ''
   genRef.current = gen
   currentUserRef.current = currentUser
@@ -914,6 +916,7 @@ export default function Play() {
     }
     const notifyCoop = () => window.dispatchEvent(new CustomEvent('aidl:coop-sync', { detail: id }))
     es.addEventListener('coop_changed', notifyCoop)
+    es.addEventListener('coop_typing', (ev) => window.dispatchEvent(new CustomEvent('aidl:coop-typing', { detail: { id, ...parse(ev) } })))
     es.addEventListener('ready', notifyCoop)
     es.addEventListener('intent_pending', onIntentPending)
     es.addEventListener('intent_approved', onIntentClosed)
@@ -1750,6 +1753,8 @@ export default function Play() {
   const myTurn = !!(adventure.turn_mode && currentUser && currentUser === (adventure.turn_user || ''))
   const canRetry = !generating && !turnBlocked && !needsCharacter && lastAction?.type === 'continue'
   const canUndo = !generating && actions.some((a) => a.type !== 'start')
+  // Mesa compartilhada: só o dono desfaz (o servidor recusa os demais).
+  const mayUndo = canUndoAtTable({ participants: coop.view?.participants?.length, isOwner: coop.view?.me?.is_owner })
   const canSee = !generating && !seeing && actions.some((a) => a.type === 'continue')
   const lastAiTextId = lastMatchingAction(actions, (a) => a.type === 'continue')?.id
   const latestStoryText = lastMatchingAction(
@@ -1837,7 +1842,7 @@ export default function Play() {
               </button>
             ) : (
               <>
-                <button
+                {mayUndo && <button
                   onClick={doUndo}
                   disabled={!canUndo}
                   aria-label="Desfazer o último turno"
@@ -1845,7 +1850,7 @@ export default function Play() {
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-secondary transition hover:bg-elevated hover:text-primary disabled:cursor-not-allowed disabled:opacity-30"
                 >
                   <Undo2 className="w-4 h-4" />
-                </button>
+                </button>}
                 <button
                   onClick={doRetry}
                   disabled={!canRetry}
@@ -1995,6 +2000,8 @@ export default function Play() {
           onOpenMap={openMap}
           onOpenNovel={openNovel}
           novelOpen={novelOpen}
+          onOpenChat={coop.shared ? coop.openChat : undefined}
+          chatUnread={coop.chatUnread}
         />
 
         {/* Quem está na cena, como no Voyage: cartões em fileira acima da cena;
@@ -2253,7 +2260,7 @@ export default function Play() {
         )}
 
 
-        <CoopPanel coop={coop} busy={generating} onResolve={resolveRound} />
+        <CoopPanel coop={coop} busy={generating} onResolve={resolveRound} onNewCharacter={promptCharacter} />
 
         <DmTray
           enabled={dmMode}
