@@ -29,6 +29,23 @@ export const TASK_NAMES = {
   'image.region': 'imagem de região', 'image.item': 'imagem de item',
 }
 
+/** Nome das seções de ajustes do mundo que um mod altera por chave ou por inteiro. */
+export const SETTING_NAMES = {
+  narrator: 'narrador', summary_focus: 'foco do resumo', ask_narrator_prompt: 'pergunta ao narrador',
+  quest_guidance: 'orientação das missões', climate: 'clima', scarcity: 'fartura', default_mode: 'modo inicial',
+  start_view: 'visão inicial', death: 'morte', end_game: 'fim de jogo', level_progression: 'progressão de nível',
+  item_settings: 'ajustes de itens', location_settings: 'ajustes de locais', character_creation: 'criação de personagem',
+  power_learning: 'aprendizado de poderes', attribute_names: 'nomes dos atributos', survival: 'sobrevivência',
+  life: 'vida dos NPCs', skill_settings: 'perícias', combat: 'combate', success_levels: 'faixas de resultado',
+  music: 'trilha',
+}
+
+/** "morte" para a seção inteira, "morte: respawn.local" para uma chave dela. */
+function settingLabel(row) {
+  const name = SETTING_NAMES[row.section] || row.section || row.label
+  return row.path ? `${name}: ${row.path}` : name
+}
+
 function shown(value) {
   if (value === true) return 'sim'
   if (value === false) return 'não'
@@ -56,9 +73,15 @@ export function previewSections(preview) {
     ...(adds.scripts || []).map((hook) => `Muda ${FIELD_NAMES[hook] || hook}`),
     (adds.ai_tasks || []).length ? `Orienta a IA em: ${adds.ai_tasks.map((task) => TASK_NAMES[task] || task).join(', ')}` : '',
   ].filter(Boolean)
-  const changed = (preview.changes || []).flatMap((row) => (row.fields || []).map((field) =>
-    `${row.label} · ${FIELD_NAMES[field.field] || field.field}: ${shown(field.before)} → ${shown(field.after)}`))
-  const removed = (preview.removes || []).map((row) => (row.kind === 'card' ? `Card: ${row.label}` : row.label))
+  const changed = (preview.changes || []).flatMap((row) => (row.fields || []).map((field) => (
+    // Ajuste do mundo: o campo é o caminho da chave; texto inteiro vem como "text".
+    row.kind === 'world_setting'
+      ? `${settingLabel(row)} · ${field.field === 'text' ? 'texto' : field.field}: ${shown(field.before)} → ${shown(field.after)}`
+      : `${row.label} · ${FIELD_NAMES[field.field] || field.field}: ${shown(field.before)} → ${shown(field.after)}`)))
+  const removed = (preview.removes || []).map((row) => {
+    if (row.kind === 'world_setting') return `Ajuste do mundo: ${settingLabel(row)}`
+    return row.kind === 'card' ? `Card: ${row.label}` : row.label
+  })
   const dangling = (preview.dangling || []).map((row) => `${row.label}: ${row.reason}`)
   const limits = (preview.limits || []).map((row) => `${row.what}: ${row.count} (máximo ${row.max})`)
   return [

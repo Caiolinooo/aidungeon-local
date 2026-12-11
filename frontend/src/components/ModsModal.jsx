@@ -147,7 +147,7 @@ export default function ModsModal({ adventureId, onClose }) {
         </section>
         <form onSubmit={publish} className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold">Publicar mod por JSON</h3>
-          <p className="text-xs text-zinc-500">Instruções (append), gatilhos, trocas de nomes, cards, links e scripts. Com patch e remove o mod altera ou tira cards e linhas do mundo que já existem; desligar o mod devolve tudo. Não envie saves ou jogadores.</p>
+          <p className="text-xs text-zinc-500">Instruções (append), gatilhos, trocas de nomes, cards, links e scripts. Com patch e remove o mod altera ou tira cards, linhas e ajustes do mundo que já existem; desligar o mod devolve tudo. Não envie saves ou jogadores.</p>
           <input required aria-label="Título do mod" placeholder="Título" value={title} onChange={(event) => setTitle(event.target.value)} className={inputCls} />
           <textarea required aria-label="Pacote JSON do mod" value={packageText} onChange={(event) => setPackageText(event.target.value)} rows={16} className={`${inputCls} font-mono text-xs`} />
           <button disabled={busy || !title.trim()} className="self-end rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold disabled:opacity-50">Publicar</button>
