@@ -38,6 +38,7 @@ import TurnResultCard from '../components/TurnResultCard.jsx'
 import SceneConversation from '../components/SceneConversation.jsx'
 import { castCardAction } from '../components/sceneTalk.js'
 import { friendlyTurnError, turnErrorKind } from '../components/playMessages.js'
+import { talkKey, talkTargets } from '../components/feedTalk.js'
 import RecapCard, { useRecap } from '../components/RecapCard.jsx'
 import {
   IDEAS_FAILED_TEXT, NO_IDEAS_TEXT, choiceFill, choiceTypeLabel, usableChoices,
@@ -364,6 +365,7 @@ function MenuItem({ icon: Icon, children, onClick, to, disabled = false, classNa
 
 const StoryFeedItem = memo(function StoryFeedItem({
   action, check, rules, beat, onEdit, disabled, isLatest, adventureId, speakers,
+  talkCards, onTalk,
 }) {
   const turnView = useMemo(
     () => (isPlayerAction(action) ? presentTurn(rules) : null),
@@ -379,6 +381,8 @@ const StoryFeedItem = memo(function StoryFeedItem({
         isLatest={isLatest}
         adventureId={adventureId}
         speakers={speakers}
+        talkCards={talkCards}
+        onTalk={onTalk}
       />
       {isPlayerAction(action) && check && <ActionCheckNote check={check} />}
       {isPlayerAction(action) && (rules || (action.quality_flags || []).length > 0) && (
@@ -1780,6 +1784,11 @@ export default function Play() {
     ...(simHud?.foes || []).map((row) => row?.name),
   ].filter((name) => typeof name === 'string' && name.trim()).join('\u0000')
   const speakerNames = useMemo(() => (speakerKey ? [...new Set(speakerKey.split('\u0000'))] : []), [speakerKey])
+  // NPCs com quem dá para conversar pelo feed (nome de quem fala e menu "…").
+  const talkList = talkTargets(adventure?.story_cards, playerCard?.id || '')
+  const talkListKey = talkKey(talkList)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const talkCards = useMemo(() => talkList, [talkListKey])
 
   if (error) {
     return (
@@ -2183,6 +2192,8 @@ export default function Play() {
                     isLatest={a.id === lastAiTextId}
                     adventureId={id}
                     speakers={speakerNames}
+                    talkCards={talkCards}
+                    onTalk={setTalkCard}
                   />
                 )
               })}
