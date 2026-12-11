@@ -1,13 +1,21 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Minus } from 'lucide-react'
+import { Minus, X } from 'lucide-react'
 import { useDialog } from '../hooks/useDialog.js'
 
 // Modal genérico: overlay escuro + painel central; fecha no clique fora ou no ✕.
 // minimizable default true em modais grandes (wide). Minimizado = chip fixo no
 // canto inferior direito; o painel usa display:none e não desmonta.
 // Passe minimized + onMinimizedChange para controlar; senão o estado é interno.
+// No celular o painel é uma folha presa embaixo, de ponta a ponta. `icon` e
+// `subtitle` enriquecem o cabeçalho; `footer` fica fixo abaixo da rolagem, para
+// a ação principal não sumir em formulários longos.
+const chromeBtn = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-secondary transition hover:bg-surface hover:text-primary'
+
 export default function Modal({
   title,
+  subtitle,
+  icon: Icon,
+  footer,
   onClose,
   children,
   wide = false,
@@ -36,7 +44,7 @@ export default function Modal({
   return (
     <>
       <div
-        className="fixed inset-0 z-40 flex items-end justify-center bg-canvas/70 p-3 sm:items-center sm:p-4"
+        className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 backdrop-blur-sm animate-fade-in sm:items-center sm:p-4"
         style={isMinimized ? { display: 'none' } : undefined}
         onPointerDown={(e) => {
           if (e.target === e.currentTarget) {
@@ -51,18 +59,26 @@ export default function Modal({
           aria-modal="true"
           aria-labelledby={title ? titleId : undefined}
           tabIndex={-1}
-          className={`flex max-h-[min(85dvh,var(--app-height,85dvh))] w-full flex-col overflow-hidden rounded-xl border border-subtle bg-elevated shadow-2xl ${
-            wide ? 'max-w-2xl' : 'max-w-lg'
+          className={`modal-panel flex max-h-[min(92dvh,var(--app-height,92dvh))] w-full animate-modal-in flex-col overflow-hidden rounded-t-2xl border border-subtle bg-elevated shadow-2xl outline-none sm:max-h-[min(88dvh,var(--app-height,88dvh))] sm:rounded-2xl ${
+            wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'
           }`}
         >
-          <div className="flex items-center justify-between gap-2 border-b border-subtle px-5 py-3">
-            <h2 id={titleId} className="min-w-0 flex-1 truncate text-lg font-semibold text-primary">{title}</h2>
-            <div className="flex shrink-0 items-center gap-2">
+          <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-zinc-600 sm:hidden" />
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle py-2 pl-5 pr-2 sm:py-2.5 sm:pr-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              {Icon && <Icon className="h-5 w-5 shrink-0 text-accent-pri" aria-hidden="true" />}
+              <div className="min-w-0">
+                <h2 id={titleId} className="truncate text-base font-semibold tracking-wide text-primary sm:text-lg">{title}</h2>
+                {subtitle && <p className="truncate text-xs text-muted">{subtitle}</p>}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
               {canMinimize && (
                 <button
                   type="button"
                   onClick={() => setMinimized(true)}
-                  className="inline-flex min-h-11 min-w-11 items-center justify-center text-secondary hover:text-primary"
+                  data-dialog-chrome=""
+                  className={chromeBtn}
                   aria-label="Minimizar"
                 >
                   <Minus className="h-5 w-5" aria-hidden="true" />
@@ -71,14 +87,20 @@ export default function Modal({
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center text-secondary hover:text-primary"
+                data-dialog-chrome=""
+                className={chromeBtn}
                 aria-label="Fechar"
               >
-                ✕
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
           </div>
-          <div className="overflow-y-auto px-5 py-4">{children}</div>
+          <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 ${footer ? '' : 'pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4'}`}>{children}</div>
+          {footer && (
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-subtle px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:pb-3">
+              {footer}
+            </div>
+          )}
         </div>
       </div>
       {isMinimized && (

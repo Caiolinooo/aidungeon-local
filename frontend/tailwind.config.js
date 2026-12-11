@@ -54,10 +54,12 @@ export default {
       keyframes: {
         'fade-in': { from: { opacity: '0' }, to: { opacity: '1' } },
         'slide-in-top': { from: { opacity: '0', transform: 'translateY(-8px)' }, to: { opacity: '1', transform: 'none' } },
+        'modal-in': { from: { opacity: '0', transform: 'translateY(14px) scale(0.985)' }, to: { opacity: '1', transform: 'none' } },
       },
       animation: {
         'fade-in': 'fade-in 200ms ease-out',
         'slide-in-top': 'slide-in-top 220ms ease-out',
+        'modal-in': 'modal-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
       },
     },
   },

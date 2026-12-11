@@ -42,8 +42,13 @@ export function useDialog(open, onClose) {
       node.focus()
     }
 
+    // Um campo marcado com data-autofocus recebe o foco; se o primeiro item for
+    // só o fechar/minimizar do cabeçalho, o foco fica no painel (sem anel no ✕
+    // e sem abrir o teclado do celular num campo que a pessoa não tocou).
     const items = focusableElements(node)
-    if (items.length > 0) items[0].focus()
+    const wanted = node.querySelector('[data-autofocus]')
+    if (wanted instanceof HTMLElement) wanted.focus()
+    else if (items.length > 0 && !items[0].hasAttribute('data-dialog-chrome')) items[0].focus()
     else focusContainer()
 
     const onKeyDown = (event) => {

@@ -2,6 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Controles nativos e foco de teclado na cor do tema (antes: azul e branco do navegador).
+   :where() mantém especificidade zero: qualquer classe utilitária continua mandando. */
+@layer base {
+  :where(input[type='checkbox'], input[type='radio'], input[type='range'], progress) {
+    accent-color: rgb(var(--accent-primary-rgb));
+  }
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid rgb(var(--border-focus-rgb) / 0.85);
+    outline-offset: 2px;
+  }
+}
+
 /* Theme ramps are RGB triplets so Tailwind opacity modifiers keep working. */
 :root,
 [data-theme="obsidian"],
@@ -372,6 +384,7 @@ a,
   }
   .animate-pulse,
   .animate-fade-in,
+  .animate-modal-in,
   .animate-slide-in-top {
     animation: none !important;
   }
