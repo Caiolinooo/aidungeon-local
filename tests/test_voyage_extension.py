@@ -155,9 +155,9 @@ def test_an_edit_made_in_the_v38_part_wins_over_the_native_copy(client):
     state = document["world"]["initialGameState"]
     # Alguém edita o arquivo fora daqui: troca o texto de um arco e o de uma ficha.
     arc = next(e["components"]["Arc"] for e in state["entities"].values() if "Arc" in e["components"])
-    arc["conclusion"] = "O porto afunda."
+    arc["expectedConclusion"] = "O porto afunda."
     npc = next(e["components"]["NPC"] for e in state["entities"].values() if "NPC" in e["components"])
-    npc["description"] = "Comanda a guarda e esconde o sino."
+    npc["basicInfo"] = "Comanda a guarda e esconde o sino."
     assert "arcs" in state[KEY]["mapped"]
 
     preview = client.post(PREVIEW, json={"document": document}).json()

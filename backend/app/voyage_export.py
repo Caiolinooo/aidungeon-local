@@ -14,6 +14,14 @@ O que o formato nativo tem e o V38 não vai num bloco de extensão
 inteiro ao importar aqui. Com `extension=False` o bloco não é escrito e o
 relatório diz o que ficou de fora.
 
+Os nomes de campo são os do esquema real (voyage_schema.py, reconstruído das
+respostas do validador oficial). Tudo que a exportação cria sai completo: o
+registro novo leva os campos obrigatórios do componente e, se é definição de
+mundo, a marca `Template`; a seção nova leva os campos obrigatórios dela, com
+o que este mundo usa. Registro e seção que já estavam no documento de origem
+só mudam onde o autor mudou. Dado nativo sem campo real não vira campo
+inventado: fica no bloco de extensão.
+
 A versão escrita é a do contrato conferido (voyage_version.CURRENT). Documento
 de origem mais antigo: sem edição nenhuma sai como veio; com edição, as listas
 antigas viram entidades e o arquivo passa a declarar a versão atual.
@@ -23,7 +31,7 @@ from __future__ import annotations
 import copy
 import json
 
-from app import voyage_creator, voyage_extension, voyage_file, voyage_version
+from app import stats, voyage_creator, voyage_extension, voyage_file, voyage_schema, voyage_version
 from app.sim import world_ids
 from app.sim.state import fold
 
@@ -31,18 +39,56 @@ from app.sim.state import fold
 EXPORTED = (
     "Título, descrição, tags e pano de fundo",
     "Personagens, locais (com áreas e posição), lore e perícias",
-    "Inícios (com local, itens, missões e modo)",
+    "Inícios (com local, itens e missões)",
     "Missões e objetivos, gatilhos, itens, traços, habilidades e recursos",
     "Facções (com segredo), modos de jogo, personagens prontos, regiões, reinos e tipos de NPC",
     "Arcos, eventos, vozes, encontros e as regras: desfechos, vínculos, progressão, morte e finais",
     "Orientação de IA por tarefa, troca de nomes e material de autoria",
-    "Seções próprias deste jogo (lojas, clima, sobrevivência, rotas, mods, LoRAs, flags…), num bloco à parte",
+    "Seções próprias deste jogo (lojas, clima, sobrevivência, rotas, mods, LoRAs, flags…) e o que o formato "
+    "não tem campo para levar (descrição e XP de missão, valor de item, modo do início…), num bloco à parte",
 )
+# Lado da região de um mundo feito aqui, em km (o motor não tem grade de regiões).
+_REGION_SIZE = 20
+_RESOURCE_FIELDS = {"max": "maxValue", "initial": "initialValue", "recharge": "rechargeRate",
+                    "gain_per_level": "gainPerLevel"}
+# Seção nativa -> seção do documento, para as que saem inteiras quando o documento não as tem.
+_SECTION_TARGET = {
+    "skill_settings": "skillSettings", "level_progression": "progressionSettings",
+    "location_settings": "locationSettings", "item_settings": "itemSettings", "encounters": "encounterElements",
+    "death": "death", "end_game": "endGame", "success_levels": "successLevelSettings",
+    "relationship_stages": "relationshipStages", "replacements": "nameFilterSettings",
+    "attribute_names": "attributeSettings", "random_names": "randomNames", "author_seeds": "authorSeeds",
+    "tips": "tipSettings", "character_creation": "characterCreationSettings",
+}
 # Limites de etiqueta do contrato (CreateWorld.tags).
 _MAX_TAGS, _TAG_CHARS = 10, 25
 _OPS = {"eq": "equals", "ne": "notEquals", "lt": "lessThan", "lte": "lessThanOrEqual",
         "gt": "greaterThan", "gte": "greaterThanOrEqual"}
 _TRAIT_FLAG = "traço:"
+# As cinco raridades do motor (item_meta.TIERS). O formato real exige de 1 a 10 faixas, com texto e
+# id sem acento; as faixas de valor são escolha nossa, o motor não tem preço por raridade.
+TIER_IDS = {"épico": "epico", "lendário": "lendario"}
+_ITEM_TIERS = {
+    "comum": {"displayName": "Comum", "color": "#9ca3af", "generationAllowed": True,
+              "description": "Coisa do dia a dia: ferramenta, comida, roupa, arma simples.",
+              "rarityGuidance": "A maior parte do que se acha ou se compra.", "valueRange": {"min": 0, "max": 50}},
+    "incomum": {"displayName": "Incomum", "color": "#22c55e", "generationAllowed": True,
+                "description": "Peça bem-feita ou especializada, melhor que a comum.",
+                "rarityGuidance": "Aparece com artesãos, guardas e em achados bons.",
+                "valueRange": {"min": 50, "max": 250}},
+    "raro": {"displayName": "Raro", "color": "#3b82f6", "generationAllowed": True,
+             "description": "Item notável, com uma qualidade que muda o que o dono consegue fazer.",
+             "rarityGuidance": "Recompensa de missão, tesouro guardado ou obra de mestre.",
+             "valueRange": {"min": 250, "max": 1000}},
+    "epico": {"displayName": "Épico", "color": "#a855f7", "generationAllowed": True,
+              "description": "Item de fama, com história própria e poder evidente.",
+              "rarityGuidance": "Um por região, no máximo: em mãos de chefes ou em lugares perigosos.",
+              "valueRange": {"min": 1000, "max": 5000}},
+    "lendario": {"displayName": "Lendário", "color": "#f59e0b", "generationAllowed": False,
+                 "description": "Item único, do qual as pessoas do mundo já ouviram falar.",
+                 "rarityGuidance": "Só entra na história por decisão do autor ou no fim de um arco.",
+                 "valueRange": {"min": 5000, "max": 50000}},
+}
 _KIND_OF_CARD = {"character": "NPC", "location": "Location", "other": "WorldLore", "skill": "Skill"}
 _SECTION_KIND = {
     "items": "ItemDefinition", "premade_characters": "PremadeCharacter", "powers": "Ability",
@@ -79,17 +125,48 @@ def _locate(document: dict) -> tuple[dict, dict]:
     return holder, holder["initialGameState"]
 
 
-def _put(component: dict, names: tuple, value) -> None:
-    """Escreve no nome de campo que o documento já usa; sem nenhum, no primeiro."""
-    key = next((name for name in names if name in component), names[0])
+def _put(component: dict, names: tuple, value) -> bool:
+    """Escreve no nome de campo que o documento já usa; sem nenhum, no primeiro.
+
+    `names` começando com None: o esquema real não tem este campo. Só escreve
+    onde o documento já usa um dos nomes antigos; senão não escreve nada e
+    devolve False (o valor vai no bloco de extensão).
+    """
+    used = next((name for name in names if name is not None and name in component), None)
+    key = used if used is not None else names[0]
+    if key is None:
+        return False
     if value is None:
         component.pop(key, None)
     else:
         component[key] = value
+    return True
+
+
+def _bond_out(value):
+    """Vínculo do motor (0 a 100) na escala do documento real (-100 a 100)."""
+    return max(-100, min(100, int(round(value * 2 - 100))))
+
+
+def _number(value) -> bool:
+    return type(value) in (int, float)
+
+
+def _free_cell(want: tuple, taken: set) -> tuple:
+    """A célula livre mais perto de `want`."""
+    for radius in range(64):
+        ring = [(want[0] + dx, want[1] + dy) for dx in range(-radius, radius + 1) for dy in range(-radius, radius + 1)
+                if max(abs(dx), abs(dy)) == radius]
+        for cell in sorted(ring, key=lambda c: ((c[0] - want[0]) ** 2 + (c[1] - want[1]) ** 2, c)):
+            if cell not in taken:
+                return cell
+    return want
 
 
 class _Export:
-    def __init__(self, scenario: dict, document: dict, base):
+    def __init__(self, scenario: dict, document: dict, base, native: bool = False):
+        self.native = native
+        self.creating = False
         self.scenario = scenario
         self.config = scenario.get("world_config") or {}
         self.cards = [card for card in scenario.get("story_cards") or [] if isinstance(card, dict)]
@@ -115,6 +192,7 @@ class _Export:
         self.event_source = {row.get("id"): row.get("voyage_id") for row in self._rows(self.config, "events")}
         self.arc_source = {row.get("id"): row.get("voyage_id") for row in self._rows(self.config, "arcs")}
         self.attributes = self._attribute_labels()
+        self._grid()
 
     # --- utilidades ---------------------------------------------------------
 
@@ -125,18 +203,78 @@ class _Export:
 
     def _attribute_labels(self) -> dict:
         """Chave nativa (str…) -> como o documento chama o atributo."""
-        lookup, _names = voyage_creator._attributes(self.state.get("attributeSettings"), [])
+        source = self.state.get("attributeSettings")
+        lookup, _names = voyage_creator._attributes(source, [])
         out = {}
-        rows = self.state.get("attributeSettings")
-        rows = rows if isinstance(rows, list) else (rows or {}).get("attributes") if isinstance(rows, dict) else []
+        rows = source if isinstance(source, list) else voyage_creator._first(source, "attributeNames", "attributes")
         for row in rows if isinstance(rows, list) else []:
-            if not isinstance(row, dict):
-                continue
-            label = voyage_creator._s(row, "id", "key") or voyage_creator._s(row, "name")
+            label = row if isinstance(row, str) else \
+                voyage_creator._s(row, "id", "key") or voyage_creator._s(row, "name")
             key = lookup.get(label)
             if key:
                 out.setdefault(key, label)
+        if not out and not isinstance(source, (dict, list)):
+            # Documento sem a seção: ela sai com os seis atributos, pelo nome que o mundo dá a cada um.
+            out = self._six_attributes()
         return out
+
+    def _six_attributes(self) -> dict:
+        names = self.config.get("attribute_names") if isinstance(self.config.get("attribute_names"), dict) else {}
+        out = {}
+        for key in stats.ABILITIES:
+            row = names.get(key)
+            name = row if isinstance(row, str) else row.get("name") if isinstance(row, dict) else None
+            out[key] = name if isinstance(name, str) and name.strip() else stats.ABILITY_LABELS[key]
+        return out
+
+    def _grid(self) -> None:
+        """Lado da região e célula de cada uma.
+
+        `x` e `y` da região são obrigatórios no esquema. Região nova sem célula
+        ganha a célula livre mais perto do centro dos locais dela; as que o
+        documento já tem não mudam.
+        """
+        settings = self.state.get("locationSettings") if isinstance(self.state.get("locationSettings"), dict) else {}
+        size = voyage_creator._n(settings, "regionSize", "regionSizeKm")
+        if size is None:
+            size = (self.config.get("location_settings") or {}).get("region_size") \
+                if isinstance(self.config.get("location_settings"), dict) else None
+        if not _number(size) or size <= 0:
+            size = _REGION_SIZE if self.native else 0
+        self.region_size = size
+        self.cells: dict[str, tuple] = {}
+        for ident, entity in self.entities.items():
+            region = entity.get("components", {}).get("Region") if isinstance(entity, dict) else None
+            x, y = voyage_creator._n(region, "x", "cellX"), voyage_creator._n(region, "y", "cellY")
+            if x is not None and y is not None:
+                self.cells[ident] = (x, y)
+        rows = [row for row in self._rows(self.config, "regions") if isinstance(row.get("voyage_id"), str)]
+        for row in rows:
+            cell = row.get("cell")
+            if isinstance(cell, dict) and _number(cell.get("x")) and _number(cell.get("y")):
+                self.cells[row["voyage_id"]] = (cell["x"], cell["y"])
+        known = {row.get("voyage_id") for row in self._rows(self.base_config, "regions")}
+        spots: dict[str, list] = {}
+        for card in self.cards:
+            if card.get("type") != "location":
+                continue
+            sheet = _sheet(card)
+            point = sheet.get("coordinates") if isinstance(sheet.get("coordinates"), dict) else {}
+            region = self._id_of("regions", sheet.get("region_id"), sheet.get("region"))
+            if region and _number(point.get("x")) and _number(point.get("y")):
+                spots.setdefault(region, []).append((point["x"], point["y"]))
+        taken = set(self.cells.values())
+        for row in rows:
+            ident = row["voyage_id"]
+            if ident in self.cells or ident in known:
+                continue
+            points = spots.get(ident) or []
+            want = (0, 0)
+            if points and size:
+                want = (int(sum(p[0] for p in points) / len(points) // size),
+                        int(sum(p[1] for p in points) / len(points) // size))
+            self.cells[ident] = _free_cell(want, taken)
+            taken.add(self.cells[ident])
 
     def _component(self, entity_id: str, kind: str) -> dict | None:
         entity = self.entities.get(entity_id)
@@ -148,6 +286,9 @@ class _Export:
         self.taken.add(ident)
         component: dict = {}
         entity = {"components": {kind: component}}
+        if voyage_schema.is_definition(kind):
+            # Definição de mundo: sem a marca, o validador não reconhece traço, missão, arco nem evento.
+            entity["components"]["Template"] = {}
         if self.uses_entity_id:
             entity = {"id": ident, **entity}
         if self.next_order is not None:
@@ -179,10 +320,43 @@ class _Export:
             if not isinstance(row, dict):
                 continue
             ident = self._id_of("items", row.get("id"), row.get("name"))
-            entry = {"item": ident} if ident else {"name": row.get("name")}
-            entry["quantity"] = row.get("qty") if type(row.get("qty")) is int else 1
-            out.append(entry)
+            if not ident:
+                # A linha real é {item: id, quantity}: item sem definição no mundo não tem como ir.
+                self.report["notes"].append(f"Item '{row.get('name')}' não está definido no mundo: ficou fora da lista.")
+                continue
+            out.append({"item": ident, "quantity": row.get("qty") if type(row.get("qty")) is int else 1})
         return out
+
+    def _requirements(self, component: dict, level) -> None:
+        """Nível mínimo em `requirements`; os outros requisitos do documento ficam."""
+        if any(name in component for name in ("minLevel", "requiredLevel")) and "requirements" not in component:
+            _put(component, ("minLevel", "requiredLevel"), level)
+            return
+        rest = [need for need in component.get("requirements") or [] if not (
+            isinstance(need, dict) and need.get("type") == "characterLevel")] \
+            if isinstance(component.get("requirements"), list) else []
+        component["requirements"] = rest + ([{"type": "characterLevel", "amount": level}] if type(level) is int else [])
+
+    def _bonuses(self, component: dict, rows) -> None:
+        """Bônus de atributo, perícia e recurso; o que a importação não lê do documento fica."""
+        lookup, _names = voyage_creator._attributes(self.state.get("attributeSettings"), [])
+        refs = self._refs()
+        kept = [row for row in component.get("bonuses") or []
+                if voyage_creator._bonus(row, lambda label: lookup.get(label) or voyage_creator.attribute_key(label),
+                                         refs, lambda label: label) is None] \
+            if isinstance(component.get("bonuses"), list) else []
+        out = []
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or not _number(row.get("value")):
+                continue
+            kind, target = row.get("type"), row.get("target")
+            if kind == "attribute" and target in self.attributes:
+                out.append({"type": "attribute", "variable": self.attributes[target], "value": row["value"]})
+            elif kind == "skill" and isinstance(target, str):
+                out.append({"type": "skill", "variable": target, "value": row["value"]})
+            elif kind == "resource_max" and self._id_of("resources", None, target):
+                out.append({"type": "resource", "variable": self._id_of("resources", None, target), "value": row["value"]})
+        component["bonuses"] = out + kept
 
     def _modifiers(self, table, label, resolve=lambda key: key) -> list[dict]:
         return [{label: resolve(key), "modifier": value} for key, value in (table or {}).items()]
@@ -195,8 +369,85 @@ class _Export:
         self._starts()
         for section, kind in _SECTION_KIND.items():
             self._section(section, kind)
+        self._owners()
         self._default_mode()
         self._settings()
+        if self.native:
+            # Documento novo: toda seção obrigatória sai, com o que este mundo usa.
+            for name, field in voyage_schema.SECTIONS.items():
+                if field.required and name not in self.state:
+                    self.state[name] = self._build(name)
+            self._reconcile()
+
+    def _reconcile(self) -> None:
+        """Acerta o que o validador cobra entre seções e entidades, num documento feito aqui.
+
+        Nada de história é inventado: os tipos de dano e as categorias são os que o
+        mundo já usa, e o limite de atributo sobe até caber o personagem pronto.
+        """
+        def rows(kind):
+            return [entity["components"][kind] for entity in self.entities.values() if isinstance(entity, dict)
+                    and isinstance(entity.get("components"), dict) and isinstance(entity["components"].get(kind), dict)]
+
+        combat = self.state.get("combatSettings")
+        if isinstance(combat, dict):
+            types = [name for name in combat.get("damageTypes") or [] if isinstance(name, str)]
+            for row in rows("NPCType"):
+                for field in ("resistances", "vulnerabilities", "immunities"):
+                    for name in row.get(field) if isinstance(row.get(field), list) else []:
+                        if isinstance(name, str) and name and name not in types:
+                            types.append(name)
+            combat["damageTypes"] = types
+        attributes = self.state.get("attributeSettings")
+        if isinstance(attributes, dict) and _number(attributes.get("maxStartingAttribute")):
+            top = max((value for row in rows("PremadeCharacter") if isinstance(row.get("attributes"), dict)
+                       for value in row["attributes"].values() if _number(value)), default=0)
+            if top > attributes["maxStartingAttribute"]:
+                attributes["maxStartingAttribute"] = top
+        items = self.state.get("itemSettings")
+        if isinstance(items, dict) and isinstance(items.get("itemSlots"), list):
+            used: dict[str, dict[str, int]] = {}
+            for row in rows("ItemDefinition"):
+                if row.get("tier") in TIER_IDS:
+                    row["tier"] = TIER_IDS[row["tier"]]
+                if isinstance(row.get("slot"), str) and isinstance(row.get("category"), str) and row["category"]:
+                    count = used.setdefault(row["slot"], {})
+                    count[row["category"]] = count.get(row["category"], 0) + 1
+            categories = [name for name in items.get("itemCategories") or [] if isinstance(name, str)]
+            for slot in items["itemSlots"]:
+                if not isinstance(slot, dict):
+                    continue
+                count = used.get(slot.get("slot"))
+                if count:
+                    # O espaço é da categoria dos itens que o ocupam (a mais comum, se houver mais de uma).
+                    slot["category"] = max(sorted(count), key=lambda name: count[name])
+                if isinstance(slot.get("category"), str) and slot["category"] not in categories:
+                    categories.append(slot["category"])
+            items["itemCategories"] = categories
+        size = (self.state.get("locationSettings") or {}).get("regionSize") \
+            if isinstance(self.state.get("locationSettings"), dict) else None
+        if _number(size) and size > 0:
+            by_region: dict[str, list[dict]] = {}
+            for row in rows("Location"):
+                if _number(row.get("x")) and _number(row.get("y")):
+                    by_region.setdefault(str(row.get("region") or ""), []).append(row)
+            squeezed = 0
+            for places in by_region.values():
+                far = max(max(abs(row["x"]), abs(row["y"])) for row in places)
+                if far > size / 2:
+                    # A região real tem tamanho fixo: os locais mantêm o desenho, em escala menor.
+                    for row in places:
+                        row["x"], row["y"] = round(row["x"] * size / 2 / far, 3), round(row["y"] * size / 2 / far, 3)
+                    squeezed += 1
+            if squeezed:
+                self.report["notes"].append(
+                    f"{squeezed} região(ões) maior(es) que {size:g} km: os locais saíram em escala para caber. "
+                    "A posição exata viaja no bloco de extensão.")
+        music = self.state.get("gameplayMusicSettings")
+        if isinstance(music, dict) and not music.get("tracks"):
+            self.report["notes"].append(
+                "O Voyage exige ao menos uma faixa de música com endereço HTTPS, e este mundo não tem faixa "
+                "hospedada. Envie uma faixa no Studio antes de publicar lá.")
 
     def touched(self) -> bool:
         return any(self.report[key] for key in ("changed", "added", "removed", "sections"))
@@ -246,12 +497,17 @@ class _Export:
             if base is not None and _canon(base) == _canon(row):
                 continue
             component = self._component(ident, kind) if base is not None else None
+            self.creating = component is None
             if component is None:
                 ident, component = self._new_entity(kind, ident)
                 base = {}
             else:
                 self.report["changed"].append({"id": ident, "kind": kind})
             write(ident, component, row, base)
+            if self.creating:
+                # Registro novo sai completo: os obrigatórios que o mundo não dá entram com o padrão.
+                voyage_schema.fill_component(kind, component)
+            self.creating = False
 
     def _cards(self) -> None:
         def keyed(cards):
@@ -268,13 +524,23 @@ class _Export:
         if card.get("title") != base.get("title"):
             self._rename(component, card.get("title") or "", base.get("title"))
         if (card.get("entry") or "") != (base.get("entry") or ""):
-            names = ("text", "content", "description") if card["type"] == "other" and "description" not in component \
-                else ("description",)
+            if card["type"] in ("character", "location"):
+                names = ("basicInfo", "description")
+            else:
+                names = ("text", "content", "description") if card["type"] == "other" and "description" not in component \
+                    else ("description",)
             _put(component, names, card.get("entry") or "")
         if card["type"] == "character":
-            for field, names in (("personality", ("personality",)), ("notes", ("hiddenInfo", "secret", "hidden"))):
-                if (sheet.get(field) or "") != (old.get(field) or ""):
-                    _put(component, names, sheet.get(field) or "")
+            if (sheet.get("personality") or "") != (old.get("personality") or ""):
+                text = sheet.get("personality") or ""
+                if isinstance(component.get("personality"), str):
+                    component["personality"] = text  # documento no formato antigo
+                else:
+                    # O formato real é uma lista de traços. Só parte nas vírgulas se a leitura junta de volta igual.
+                    parts = [part.strip() for part in text.split(",")]
+                    component["personality"] = parts if all(parts) and ", ".join(parts) == text else [text] if text else []
+            if (sheet.get("notes") or "") != (old.get("notes") or ""):
+                _put(component, ("hiddenInfo", "secret", "hidden"), sheet.get("notes") or "")
             for field, kind, names in (("location", "location", ("currentLocation", "location", "locationId")),
                                        ("faction", "factions", ("faction", "factionId")),
                                        ("npc_type", "npc_types", ("type", "npcType", "npcTypeId"))):
@@ -296,11 +562,8 @@ class _Export:
             x, y = point.get("x"), point.get("y")
             if type(x) in (int, float) and type(y) in (int, float):
                 # A ficha guarda km absolutos; o documento, km dentro da região.
-                region = self._component(self._id_of("regions", sheet.get("region_id"), sheet.get("region")), "Region") or {}
-                settings = self.state.get("locationSettings") if isinstance(self.state.get("locationSettings"), dict) else {}
-                size = voyage_creator._n(settings, "regionSize", "regionSizeKm") or 0
-                cx = voyage_creator._n(region, "x", "cellX") or 0
-                cy = voyage_creator._n(region, "y", "cellY") or 0
+                cx, cy = self.cells.get(self._id_of("regions", sheet.get("region_id"), sheet.get("region"))) or (0, 0)
+                size = self.region_size
                 component["x"], component["y"] = round(x - cx * size, 3), round(y - cy * size, 3)
         if bool(sheet.get("hidden")) != bool(old.get("hidden")):
             if "initialKnown" in component:
@@ -350,15 +613,23 @@ class _Export:
                 component["storyStart"] = start.get("text") or ""
         setup, old = start.get("setup") or {}, (base.get("setup") or {})
         if setup.get("location") != old.get("location") or setup.get("location_id") != old.get("location_id"):
-            _put(component, ("location", "startingLocation", "startLocation", "locationId"),
-                 self._id_of("location", setup.get("location_id"), setup.get("location")) or None)
+            place = self._id_of("location", setup.get("location_id"), setup.get("location"))
+            former = ("location", "startingLocation", "startLocation", "locationId")
+            if any(name in component for name in former) and "locations" not in component:
+                _put(component, former, place or None)  # documento no formato antigo
+            else:
+                # O formato real é uma lista: troca o local que a importação leu e mantém os outros.
+                rest = [p for p in component.get("locations") or [] if isinstance(p, str) and p != old.get("location_id")] \
+                    if isinstance(component.get("locations"), list) else []
+                component["locations"] = ([place] if place else []) + rest
         if _canon(setup.get("items")) != _canon(old.get("items")):
             _put(component, ("startingItems", "items", "partyItems"), self._items(setup.get("items")))
         if _canon(setup.get("quests")) != _canon(old.get("quests")):
             _put(component, ("startingQuests", "quests"),
                  [self.quest_source.get(q) or q for q in setup.get("quests") or []])
         if setup.get("mode") != old.get("mode"):
-            _put(component, ("gameMode", "mode", "gameModeId"), self.mode_source.get(setup.get("mode")) or None)
+            # O StoryStart real não tem campo de modo: fora de documento antigo, o bloco leva.
+            _put(component, (None, "gameMode", "mode", "gameModeId"), self.mode_source.get(setup.get("mode")) or None)
 
     def _section(self, section: str, kind: str) -> None:
         def keyed(config):
@@ -379,9 +650,13 @@ class _Export:
                 _put(component, names, row.get(field))
 
     def _write_items(self, _ident, component, row, base) -> None:
-        self._plain(component, row, base, (("name", ("name",)), ("description", ("description",)), ("value", ("value",)),
-                                           ("slot", ("slot",)), ("category", ("category",)), ("tier", ("tier",)),
-                                           ("damage_type", ("damageType",))))
+        # `value` e `damageType` não existem no ItemDefinition real: o bloco leva.
+        self._plain(component, row, base, (("name", ("name",)), ("description", ("description",)),
+                                           ("value", (None, "value")), ("slot", ("slot",)),
+                                           ("category", ("category",)), ("tier", ("tier",)),
+                                           ("damage_type", (None, "damageType"))))
+        if _canon(row.get("bonuses")) != _canon(base.get("bonuses")):
+            self._bonuses(component, row.get("bonuses"))
 
     def _write_premade_characters(self, _ident, component, row, base) -> None:
         self._plain(component, row, base, (("name", ("name", "properName")), ("description", ("description",)),
@@ -399,33 +674,38 @@ class _Export:
             else:
                 component["attributes"] = table
         if _canon(row.get("items")) != _canon(base.get("items")):
-            _put(component, ("items", "startingItems", "inventory"), self._items(row.get("items")))
+            # O PremadeCharacter real não tem lista de itens: fora de documento antigo, o bloco leva.
+            if any(name in component for name in ("items", "startingItems", "inventory")):
+                _put(component, ("items", "startingItems", "inventory"), self._items(row.get("items")))
 
     def _write_powers(self, _ident, component, row, base) -> None:
         self._plain(component, row, base, (("name", ("name",)), ("description", ("description",)),
                                            ("cooldown", ("cooldown", "cooldownTurns")),
                                            ("bonus", ("bonus", "rollBonus", "modifier")),
-                                           ("min_level", ("minLevel", "requiredLevel")),
-                                           ("damage_type", ("damageType",))))
+                                           ("damage_type", (None, "damageType"))))
+        if row.get("min_level") != base.get("min_level"):
+            self._requirements(component, row.get("min_level"))
 
-    def _write_regions(self, _ident, component, row, base) -> None:
-        self._plain(component, row, base, (("name", ("name",)), ("description", ("description",)),
+    def _write_regions(self, ident, component, row, base) -> None:
+        self._plain(component, row, base, (("name", ("name",)), ("description", ("basicInfo", "description")),
                                            ("known", ("initialKnown",))))
-        if _canon(row.get("cell")) != _canon(base.get("cell")) and isinstance(row.get("cell"), dict):
-            component["x"], component["y"] = row["cell"].get("x"), row["cell"].get("y")
+        cell = self.cells.get(ident)
+        if cell and (self.creating or _canon(row.get("cell")) != _canon(base.get("cell"))):
+            component["x"], component["y"] = cell
         if row.get("realm") != base.get("realm"):
             _put(component, ("realm", "realmId"), self._id_of("realms", None, row.get("realm")) or None)
         if _canon(row.get("npc_level")) != _canon(base.get("npc_level")) and isinstance(row.get("npc_level"), list):
-            _put(component, ("minLevel", "npcMinLevel"), row["npc_level"][0])
-            _put(component, ("maxLevel", "npcMaxLevel"), row["npc_level"][-1])
+            # A Region real não tem faixa de nível: fora de documento antigo, o bloco leva.
+            _put(component, (None, "minLevel", "npcMinLevel"), row["npc_level"][0])
+            _put(component, (None, "maxLevel", "npcMaxLevel"), row["npc_level"][-1])
 
     def _write_realms(self, _ident, component, row, base) -> None:
-        self._plain(component, row, base, (("name", ("name",)), ("description", ("description",)),
+        self._plain(component, row, base, (("name", ("name",)), ("description", ("basicInfo", "description")),
                                            ("known", ("initialKnown", "known"))))
 
     def _write_npc_types(self, _ident, component, row, base) -> None:
         self._plain(component, row, base, (("name", ("name",)), ("description", ("description",)),
-                                           ("hp_mult", ("healthScale", "hpMultiplier", "healthMultiplier"))))
+                                           ("hp_mult", (None, "healthScale", "hpMultiplier", "healthMultiplier"))))
         keys = ("resistances", "vulnerabilities", "immunities")
         if any(_canon(row.get(key)) != _canon(base.get(key)) for key in keys):
             # Registro novo sai com as três listas do contrato; a tabela de respostas só
@@ -445,15 +725,18 @@ class _Export:
 
     def _write_trait_categories(self, _ident, component, row, base) -> None:
         self._plain(component, row, base, (("name", ("name",)), ("description", ("description",)),
-                                           ("start", ("startingPicks", "picksAtStart", "initialPicks", "start"))))
+                                           ("start", ("maxSelections", "startingPicks", "picksAtStart",
+                                                      "initialPicks", "start"))))
 
     def _write_traits(self, _ident, component, row, base) -> None:
         self._plain(component, row, base, (("name", ("name",)), ("description", ("description",)),
-                                           ("narrative", ("traitNarrativeEffects", "narrative")),
-                                           ("min_level", ("minLevel", "requiredLevel"))))
+                                           ("narrative", ("traitNarrativeEffects", "narrative"))))
+        if row.get("min_level") != base.get("min_level"):
+            self._requirements(component, row.get("min_level"))
         if row.get("category") != base.get("category") or row.get("category_id") != base.get("category_id"):
-            ident = self._id_of("trait_categories", row.get("category_id"), row.get("category"))
-            _put(component, ("category", "categoryId"), ident or row.get("category"))
+            # O traço real não diz a categoria (a categoria lista os traços: _owners).
+            ident = self._category_of(row)
+            _put(component, (None, "category", "categoryId"), ident or row.get("category"))
         for field, label, resolve in (
                 ("attributes", "attribute", lambda key: self.attributes.get(key, key)),
                 ("skills", "skill", lambda key: key),
@@ -465,11 +748,48 @@ class _Export:
         if _canon(row.get("powers")) != _canon(base.get("powers")) or _canon(row.get("power_ids")) != _canon(base.get("power_ids")):
             ids = row.get("power_ids") if isinstance(row.get("power_ids"), list) else []
             names = row.get("powers") if isinstance(row.get("powers"), list) else []
-            _put(component, ("abilities", "powers"),
-                 [self._id_of("powers", ids[i] if i < len(ids) else None, name) or name for i, name in enumerate(names)])
+            _put(component, ("abilities", "powers"), [ident for ident in (
+                self._id_of("powers", ids[i] if i < len(ids) else None, name) for i, name in enumerate(names)) if ident])
         if _canon(row.get("excludes")) != _canon(base.get("excludes")):
             _put(component, ("excludedBy", "excludes"),
-                 [self._id_of("traits", None, name) or name for name in row.get("excludes") or []])
+                 [ident for ident in (self._id_of("traits", None, name) for name in row.get("excludes") or []) if ident])
+
+    def _category_of(self, trait: dict) -> str:
+        """Id da categoria do traço: o id guardado, o `id` nativo da categoria ou o nome dela."""
+        categories = self._rows(self.config, "trait_categories")
+        stored = trait.get("category_id")
+        if isinstance(stored, str) and any(row.get("voyage_id") == stored for row in categories):
+            return stored
+        wanted = fold(str(trait.get("category") or ""))
+        if not wanted:
+            return ""
+        # Aqui o traço cita a categoria pelo `id` dela (que, sem id, é o nome sem acento).
+        for names in (("id",), ("name",)):
+            for row in categories:
+                if any(fold(str(row.get(name) or "")) == wanted for name in names) and row.get("voyage_id"):
+                    return row["voyage_id"]
+        return ""
+
+    def _owners(self) -> None:
+        """`TraitCategory.traits`: a lista de cada categoria, onde a pertença mudou."""
+        owner = self._category_of
+        before = {row.get("voyage_id"): (row.get("category"), row.get("category_id"))
+                  for row in self._rows(self.base_config, "traits")}
+        rows = [row for row in self._rows(self.config, "traits") if isinstance(row.get("voyage_id"), str)]
+        moved = {row["voyage_id"] for row in rows
+                 if before.get(row["voyage_id"]) != (row.get("category"), row.get("category_id"))}
+        gone = set(before) - {row["voyage_id"] for row in rows}
+        if not moved and not gone:
+            return
+        for category in self._rows(self.config, "trait_categories"):
+            component = self._component(category.get("voyage_id"), "TraitCategory")
+            if component is None:
+                continue
+            old = voyage_creator._ref_ids(component.get("traits"))
+            new = [t for t in old if t not in moved and t not in gone] \
+                + [row["voyage_id"] for row in rows if row["voyage_id"] in moved and owner(row) == category["voyage_id"]]
+            if new != old:
+                component["traits"] = new
 
     def _write_game_modes(self, _ident, component, row, base) -> None:
         self._plain(component, row, base, (("name", ("name", "properName")), ("description", ("description",)),
@@ -483,41 +803,51 @@ class _Export:
         if now == before:
             return
         chosen = self.mode_source.get(now)
-        for ident, entity in self.entities.items():
-            mode = entity.get("components", {}).get("GameMode") if isinstance(entity, dict) else None
-            if isinstance(mode, dict) and (ident == chosen or mode.get("isDefault") or mode.get("default")):
+        modes = {ident: entity["components"]["GameMode"] for ident, entity in self.entities.items()
+                 if isinstance(entity, dict) and isinstance(entity.get("components", {}).get("GameMode"), dict)}
+        # O GameMode real não tem marca de padrão: só documento antigo a usa; nos outros, o bloco leva.
+        if not any("isDefault" in mode or "default" in mode for mode in modes.values()):
+            return
+        for ident, mode in modes.items():
+            if ident == chosen or mode.get("isDefault") or mode.get("default"):
                 _put(mode, ("isDefault", "default"), ident == chosen)
 
     def _write_factions(self, _ident, component, row, base) -> None:
-        self._plain(component, row, base, (("name", ("name", "properName")), ("secret", ("hiddenInfo", "secret"))))
-        if (row.get("description") or "") != (base.get("description") or ""):
-            names = ("basicInfo", "description") if "basicInfo" in component and not component.get("description") \
-                else ("description",)
-            _put(component, names, row.get("description") or "")
-        if _canon(row.get("members")) != _canon(base.get("members")) or _canon(row.get("member_ids")) != _canon(base.get("member_ids")):
+        self._plain(component, row, base, (("name", ("name", "properName")), ("secret", ("hiddenInfo", "secret")),
+                                           ("description", ("basicInfo", "description"))))
+        if "members" in component and (_canon(row.get("members")) != _canon(base.get("members"))
+                                       or _canon(row.get("member_ids")) != _canon(base.get("member_ids"))):
+            # A Faction real não lista membros (é o NPC que aponta a facção): só documento antigo tem a lista.
             ids = row.get("member_ids") if isinstance(row.get("member_ids"), list) else []
             names = row.get("members") if isinstance(row.get("members"), list) else []
             component["members"] = [ident for ident in (
                 self._id_of("character", ids[i] if i < len(ids) else None, name) for i, name in enumerate(names)) if ident]
 
     def _write_resources(self, _ident, component, row, base) -> None:
-        # O recurso é guardado como veio: os campos voltam com o mesmo nome.
+        # Nomes reais do componente; o motor guarda `max`, `initial`, `recharge` e `gain_per_level`.
+        real = voyage_schema.COMPONENTS["Resource"]["fields"]
         for key, value in row.items():
-            if key != "voyage_id" and _canon(value) != _canon(base.get(key)):
-                component[key] = value
+            if key == "voyage_id" or _canon(value) == _canon(base.get(key)):
+                continue
+            target = _RESOURCE_FIELDS.get(key, key)
+            if target == "color" and not value:
+                continue  # sem cor escolhida: fica a do documento, ou a padrão
+            if target in real or key in component:
+                component[target if key not in component else key] = value
         for key in base:
             if key not in row and key != "voyage_id":
                 component.pop(key, None)
 
     def _write_arcs(self, _ident, component, row, base) -> None:
-        self._plain(component, row, base, (("title", ("name", "title")), ("theme", ("theme", "description")),
-                                           ("premise", ("premise", "setup")),
-                                           ("conclusion", ("conclusion", "resolution", "ending")),
+        # O Arc real não tem título: fora de documento antigo, o bloco leva.
+        self._plain(component, row, base, (("title", (None, "name", "title")), ("theme", ("theme", "description")),
+                                           ("premise", ("surfacePremise", "premise", "setup")),
+                                           ("conclusion", ("expectedConclusion", "conclusion", "resolution", "ending")),
                                            ("secrets", ("secrets", "reveals", "revelations")),
-                                           ("min_quests", ("minQuests", "minimumQuests"))))
+                                           ("min_quests", ("minQuestsForConclusion", "minQuests", "minimumQuests"))))
 
     def _write_events(self, _ident, component, row, base) -> None:
-        self._plain(component, row, base, (("title", ("name", "title")),
+        self._plain(component, row, base, (("title", ("title", "name")),
                                            ("beats", ("beats", "instructions", "description", "prompt")),
                                            ("target_turns", ("targetTurns", "duration", "turns"))))
 
@@ -526,10 +856,11 @@ class _Export:
                                            ("speed", ("speed",))))
 
     def _write_quests(self, _ident, component, row, base) -> None:
-        self._plain(component, row, base, (("title", ("name", "title")), ("description", ("description",)),
-                                           ("status", ("status",)), ("xp", ("xp",))))
+        # Descrição, XP e arco não existem no Quest real: fora de documento antigo, o bloco leva.
+        self._plain(component, row, base, (("title", ("name", "title")), ("description", (None, "description")),
+                                           ("status", ("status",)), ("xp", (None, "xp"))))
         if row.get("arc_id") != base.get("arc_id"):
-            _put(component, ("arc", "arcId"), self.arc_source.get(row.get("arc_id")) or None)
+            _put(component, (None, "arc", "arcId"), self.arc_source.get(row.get("arc_id")) or None)
         stages = [s for s in row.get("stages") or [] if isinstance(s, dict)]
         before = {s.get("id"): s for s in base.get("stages") or [] if isinstance(s, dict)}
         if _canon(stages) == _canon(list(base.get("stages") or [])):
@@ -540,26 +871,33 @@ class _Export:
             target = self._component(stage_id, "Objective") if stage_id in before else None
             if target is None:
                 stage_id, target = self._new_entity("Objective", stage_id if isinstance(stage_id, str) else None)
-                target["name"] = stage.get("title") or ""
-                if stage.get("done"):
-                    target["completed"] = True
+                target["text"] = stage.get("title") or ""
+                target["status"] = "completed" if stage.get("done") else "active"
             elif _canon(stage) != _canon(before[stage_id]):
                 if stage.get("title") != before[stage_id].get("title"):
-                    _put(target, ("name", "description"), stage.get("title") or "")
+                    _put(target, ("text", "name", "description"), stage.get("title") or "")
                 if bool(stage.get("done")) != bool(before[stage_id].get("done")):
-                    target["completed"] = bool(stage.get("done"))
+                    if "completed" in target and "status" not in target:
+                        target["completed"] = bool(stage.get("done"))  # documento no formato antigo
+                    else:
+                        target["status"] = "completed" if stage.get("done") else "active"
                 self.report["changed"].append({"id": stage_id, "kind": "Objective"})
             kept.append(stage_id)
         for stage_id in before:
             if stage_id not in kept:
                 self._remove(stage_id, "Objective")
-        component["objectives"] = kept
+        # O formato real é {id: true}; a lista só continua onde o documento já a usa.
+        component["objectives"] = kept if isinstance(component.get("objectives"), list) else {i: True for i in kept}
 
     # --- gatilhos -----------------------------------------------------------
 
     def _write_triggers(self, ident, component, row, base) -> None:
         self._plain(component, row, base, (("name", ("name", "title")),))
-        if bool(row.get("recurring")) != bool(base.get("recurring")):
+        if self.creating and not row.get("name"):
+            # `name` é obrigatório no TriggerDefinition: gatilho sem nome sai com o id que tem aqui.
+            component["name"] = str(row.get("id") or ident)
+        if bool(row.get("recurring")) != bool(base.get("recurring")) and "recurring" in component:
+            # O validador não declarou `recurring`: só continua onde o documento já o usa.
             component["recurring"] = bool(row.get("recurring"))
         label = row.get("name") or ident
         if _canon(row.get("when")) != _canon(base.get("when")):
@@ -576,6 +914,11 @@ class _Export:
                 else:
                     out.append(made)
             component["conditions"] = out
+            if len(out) < len(row.get("when") or []):
+                # Sem uma das condições o gatilho dispararia fora de hora no V38: sai sem efeitos.
+                component["effects"] = []
+                self.report["notes"].append(f"Gatilho '{label}': saiu sem efeitos, porque falta uma condição.")
+                return
         if _canon(row.get("apply")) != _canon(base.get("apply")):
             source = component.get("effects") if isinstance(component.get("effects"), list) else []
             refs = self._refs()
@@ -647,14 +990,15 @@ class _Export:
             return {"type": kind, "key": name, "operator": op or "equals", "value": value}
         if fact == "item":
             ident = self._id_of("items", clause.get("item_id"), clause.get("name"))
-            return {"type": "player-item", "item": ident or clause.get("name"), "operator": op or "greaterThanOrEqual",
-                    "quantity": clause.get("qty", 1)}
+            return {"type": "player-item", "item": ident, "operator": op or "greaterThanOrEqual",
+                    "value": clause.get("qty", 1)} if ident else None
         if fact == "location":
             ident = self._id_of("location", clause.get("location_id"), clause.get("title") or clause.get("label"))
-            return {"type": "party-location", "location": ident, "operator": "equals"} if ident else None
+            return {"type": "party-location", "operator": "equals", "value": ident} if ident else None
         if fact == "quest":
             quest = self.quest_source.get(clause.get("quest_id"))
-            return {"type": "quest-status", "quest": quest, "operator": op or "equals", "value": value} if quest else None
+            return {"type": "quest-status", "questId": quest, "operator": op or "equals", "value": value} \
+                if quest and isinstance(value, str) else None
         if fact == "party":
             ident = self._id_of("character", clause.get("card_id"), clause.get("name"))
             return {"type": "party-member", "npc": ident,
@@ -678,8 +1022,8 @@ class _Export:
         if kind == "item":
             qty = effect.get("qty") if type(effect.get("qty")) is int else 1
             ident = self._id_of("items", effect.get("item_id"), effect.get("name"))
-            return {"type": "item-add" if qty > 0 else "item-remove", "item": ident or effect.get("name"),
-                    "quantity": abs(qty)}
+            return {"type": "item-add" if qty > 0 else "item-remove", "item": ident, "quantity": abs(qty)} \
+                if ident else None
         if kind == "xp":
             return {"type": "player-experience", "operator": "add", "value": effect.get("amount")}
         if kind == "resource":
@@ -705,27 +1049,26 @@ class _Export:
             status = effect.get("status")
             if status in ("available", "accepted", "planned"):
                 return {"type": {"available": "quest-init", "accepted": "quest-accept", "planned": "quest-plan"}[status],
-                        "value": quest}
-            if status in ("completed", "failed"):
-                return {"type": "quest-complete" if status == "completed" else "quest-fail", "questId": quest}
+                        "operator": "set", "value": quest}
+            if status == "completed":
+                return {"type": "quest-complete", "questId": quest}
+            if status == "failed":
+                return None  # a união de efeitos do validador não tem falha de missão
             if effect.get("stage_id") and effect.get("done"):
                 return {"type": "quest-objective-complete", "questId": quest, "objectiveId": effect["stage_id"]}
             if effect.get("progress_delta"):
                 return {"type": "quest-progress", "questId": quest}
             return None
         if kind == "end_game":
-            out = {"type": {"win": "win-game", "lose": "lose-game"}.get(effect.get("result"), "end-game")}
-            return {**out, "instruction": effect["text"]} if effect.get("text") else out
+            # O efeito real não leva texto: a instrução do final fica no bloco de extensão.
+            return {"type": {"win": "win-game", "lose": "lose-game"}.get(effect.get("result"), "end-game")}
         if kind in ("party_add", "party_remove"):
             ident = self._id_of("character", effect.get("card_id"), effect.get("name"))
-            return {"type": kind.replace("_", "-"), "npc": ident} if ident else None
-        if kind == "faction":
-            faction, delta = self.faction_source.get(effect.get("faction_id")), effect.get("delta") or 0
-            return {"type": "faction-reputation", "faction": faction, "operator": "add" if delta >= 0 else "subtract",
-                    "value": abs(delta)} if faction else None
+            return {"type": "npc-in-party", "operator": "set", "value": kind == "party_add", "npc": ident} if ident else None
         if kind == "event_start":
             event = self.event_source.get(effect.get("event_id"))
-            return {"type": "narrative-event-start", "event": event} if event else None
+            return {"type": "narrative-event-start", "eventId": event} if event else None
+        # Reputação de facção (`faction`) e os efeitos só deste jogo não estão na união do validador.
         return None
 
     # --- seções que não são entidades -----------------------------------------
@@ -736,22 +1079,44 @@ class _Export:
     def _settings(self) -> None:
         state, config, base = self.state, self.config, self.base_config
         wrote = self.report["sections"].append
+
+        def created(key: str) -> bool:
+            """Seção que o documento não tem: sai inteira, com o que este mundo usa."""
+            target = _SECTION_TARGET[key]
+            if target in state:
+                return False
+            state[target] = self._build(target)
+            wrote(target)
+            return True
+
         if self._changed("narrator"):
             state["narratorStyle"] = config.get("narrator") or ""
             wrote("narratorStyle")
         if self._changed("quest_guidance"):
             state.setdefault("storySettings", {})["questGenerationGuidance"] = config.get("quest_guidance") or ""
             wrote("storySettings.questGenerationGuidance")
-        if self._changed("death"):
-            state["death"] = config.get("death") or {}
+        if self._changed("death") and not created("death"):
+            now = config.get("death") if isinstance(config.get("death"), dict) else {}
+            before = base.get("death") if isinstance(base.get("death"), dict) else {}
+            section = state["death"] if isinstance(state.get("death"), dict) else {}
+            for field in {*now, *before}:
+                # Só os dois campos reais, e o que o documento já tinha: o resto é deste jogo e vai no bloco.
+                if _canon(now.get(field)) != _canon(before.get(field)) and (
+                        field in ("permadeath", "instructions") or field in section):
+                    if field in now:
+                        section[field] = now[field]
+                    else:
+                        section.pop(field, None)
+            state["death"] = section
             wrote("death")
-        if self._changed("character_creation"):
+        if self._changed("character_creation") and not created("character_creation"):
             allowed = (config.get("character_creation") or {}).get("custom_allowed", True)
             if allowed != (base.get("character_creation") or {}).get("custom_allowed", True) or "character_creation" not in base:
                 state.setdefault("characterCreationSettings", {})["customizationEnabled"] = allowed
                 wrote("characterCreationSettings")
-        if self._changed("end_game"):
-            ending = state.setdefault("endGame", {})
+        if self._changed("end_game") and not created("end_game"):
+            ending = state["endGame"] if isinstance(state.get("endGame"), dict) else {}
+            state["endGame"] = ending
             for result, names in (("win", ("win", "victory", "winText")), ("lose", ("lose", "defeat", "loseText")),
                                   ("end", ("end", "neutral", "endText"))):
                 row = (config.get("end_game") or {}).get(result)
@@ -760,84 +1125,132 @@ class _Export:
                 if isinstance(ending.get(key), dict):
                     target = next((n for n in ("instructions", "text", "prompt") if n in ending[key]), "instructions")
                     ending[key][target] = text or ""
-                elif text or key in ending:
-                    ending[key] = text or ""
+                elif isinstance(ending.get(key), str):
+                    ending[key] = text or ""  # documento no formato antigo
+                elif text:
+                    ending[key] = {"endCondition": result, "instructions": text}
             wrote("endGame")
-        if self._changed("success_levels"):
+        if self._changed("success_levels") and not created("success_levels"):
             self._success_levels()
             wrote("successLevelSettings")
-        if self._changed("relationship_stages"):
+        if self._changed("relationship_stages") and not created("relationship_stages"):
             source = state.get("relationshipStages")
             rows = source if isinstance(source, list) else (source or {}).get("stages") if isinstance(source, dict) else None
             sample = next((row for row in rows or [] if isinstance(row, dict)), {})
-            low = next((name for name in ("min", "minValue", "minScore", "threshold") if name in sample), "min")
+            low = next((name for name in ("minScore", "min", "minValue", "threshold") if name in sample), "minScore")
             # A validação não guarda o id do estágio: o nome acha a linha de origem.
             known = {fold(voyage_creator._s(row, "name")): row for row in rows or [] if isinstance(row, dict)}
             new = [{**known.get(fold(str(row.get("name") or "")), {}), "name": row.get("name"), low: row.get("min")}
                    for row in config.get("relationship_stages") or [] if isinstance(row, dict)]
+            if low == "minScore":
+                # O vínculo do motor vai de 0 a 100; o do documento real, de -100 a 100.
+                for index, row in enumerate(new):
+                    if _number(row[low]):
+                        row[low] = -100 if index == 0 else _bond_out(row[low])
+                # O estágio real tem os dois limites: cada um vai até onde o seguinte começa.
+                for index, row in enumerate(new):
+                    if index + 1 < len(new) and _number(new[index + 1][low]):
+                        row["maxScore"] = new[index + 1][low] - 1
+                    else:
+                        row["maxScore"] = 100
             if isinstance(source, dict):
                 source["stages" if "stages" in source or "list" not in source else "list"] = new
             else:
                 state["relationshipStages"] = new
             wrote("relationshipStages")
-        for key, target, table in (
-                ("skill_settings", "skillSettings", {
-                    "start_xp": ("startXp", "startingXp"), "xp_per_level": ("xpPerLevel",),
-                    "max_level": ("maxLevel", "levelCap"), "learn_chance": ("learnChance", "chanceToLearn"),
-                    "char_xp_per_level": ("charXpPerLevel", "characterXpPerLevel")}),
-                ("level_progression", "progressionSettings", {
-                    "first_level_xp": ("firstLevelXp", "baseXp"),
-                    "extra_xp_per_level": ("extraXpPerLevel", "xpIncreasePerLevel"),
-                    "max_level": ("maxLevel", "levelCap"), "attribute_every": ("attributeEvery", "attributePointsEvery"),
-                    "attribute_points": ("attributePoints", "attributePointsPerLevel"),
-                    "trait_every": ("traitEvery", "traitPickEvery"), "trait_picks": ("traitPicks", "traitPicksPerLevel"),
-                    "quest_xp": ("questXp",), "discovery_xp": ("discoveryXp",), "titles": ("titles",)}),
-                ("location_settings", "locationSettings", {
-                    "encounter_chance": ("encounterChance",), "speed_kmh": ("speedKmh", "travelSpeed", "travelSpeedKmh"),
+        for key, table in (
+                ("skill_settings", {
+                    "start_xp": ("startingXPToLevelUpSkill", "startXp", "startingXp"),
+                    "xp_per_level": ("additionalXPRequiredPerSkillLevel", "xpPerLevel"),
+                    "max_level": ("maxSkillLevel", "maxLevel", "levelCap"),
+                    "learn_chance": ("baseChanceToLearnNewSkill", "learnChance", "chanceToLearn"),
+                    "char_xp_per_level": ("charXPPerSkillLevel", "charXpPerLevel", "characterXpPerLevel")}),
+                ("level_progression", {
+                    "first_level_xp": ("startingCharacterLevelUpRequirement", "firstLevelXp", "baseXp"),
+                    "extra_xp_per_level": ("extraRequiredXPPerCharacterLevel", "extraXpPerLevel", "xpIncreasePerLevel"),
+                    "max_level": ("maxCharacterLevel", "maxLevel", "levelCap"),
+                    "attribute_every": ("attributePointEveryLevels", "attributeEvery", "attributePointsEvery"),
+                    "attribute_points": ("attributePointsPerGrant", "attributePoints", "attributePointsPerLevel"),
+                    "trait_every": ("traitPickEveryLevels", "traitEvery", "traitPickEvery"),
+                    "trait_picks": ("traitPicksPerGrant", "traitPicks", "traitPicksPerLevel"),
+                    # XP de missão não tem campo em progressionSettings: o bloco leva.
+                    "quest_xp": (None, "questXp"), "discovery_xp": ("locationDiscoveryXP", "discoveryXp")}),
+                ("location_settings", {
+                    # Chance de encontro e velocidade de viagem não existem em locationSettings: o bloco leva.
+                    "encounter_chance": (None, "encounterChance"),
+                    "speed_kmh": (None, "speedKmh", "travelSpeed", "travelSpeedKmh"),
                     "encounters_enabled": ("encountersEnabled", "generateEncounters"),
                     "region_size": ("regionSize", "regionSizeKm")})):
-            if not self._changed(key):
+            if not self._changed(key) or created(key):
                 continue
+            target = _SECTION_TARGET[key]
             now, before = config.get(key) or {}, base.get(key) or {}
             section = state.get(target) if isinstance(state.get(target), dict) else {}
             for field, names in table.items():
                 if field in now and _canon(now.get(field)) != _canon(before.get(field)):
                     _put(section, (*names, field) if field in section else names, now[field])
+            if key == "level_progression" and _canon(now.get("titles")) != _canon(before.get("titles")):
+                rows = [row for row in now.get("titles") or [] if isinstance(row, dict)]
+                if "titles" in section and "milestoneTitles" not in section:
+                    section["titles"] = rows  # documento no formato antigo
+                else:
+                    section["milestoneTitles"] = [{"levelGranted": row.get("level"), "title": row.get("title")}
+                                                  for row in rows]
+            if key == "skill_settings" and _canon(now.get("xp")) != _canon(before.get("xp")):
+                ids = self._tier_ids()
+                rewards = section.get("skillXPRewards") if isinstance(section.get("skillXPRewards"), dict) else {}
+                for tier, amount in (now.get("xp") or {}).items() if isinstance(now.get("xp"), dict) else []:
+                    if ids.get(tier):
+                        rewards[ids[tier]] = amount
+                section["skillXPRewards"] = rewards
             if section:
                 state[target] = section
                 wrote(target)
-        if self._changed("item_settings"):
+        if self._changed("item_settings") and not created("item_settings"):
             now, before = config.get("item_settings") or {}, base.get("item_settings") or {}
-            section = state.setdefault("itemSettings", {})
-            for field, names in (("slots", ("itemSlots",)), ("currency", ("currency", "currencyName")),
-                                 ("tiers", ("tiers", "itemTiers")), ("categories", ("categories", "itemCategories"))):
-                if _canon(now.get(field)) != _canon(before.get(field)):
-                    _put(section, names, now.get(field))
+            section = state["itemSettings"] if isinstance(state.get("itemSettings"), dict) else {}
+            state["itemSettings"] = section
+            if _canon(now.get("slots")) != _canon(before.get("slots")):
+                section["itemSlots"] = self._slots(now.get("slots"), section.get("itemSlots"))
+            if _canon(now.get("currency")) != _canon(before.get("currency")):
+                _put(section, ("currencyName", "currency"), now.get("currency"))
+            if _canon(now.get("categories")) != _canon(before.get("categories")):
+                _put(section, ("itemCategories", "categories"), now.get("categories"))
+            if _canon(now.get("tiers")) != _canon(before.get("tiers")):
+                # As faixas reais são um objeto com campos que o motor não tem: só a lista antiga é reescrita.
+                name = next((n for n in ("tiers", "itemTiers") if isinstance(section.get(n), list)), None)
+                if name:
+                    section[name] = now.get("tiers")
             if _canon(now.get("starting_items")) != _canon(before.get("starting_items")):
                 _put(section, ("startingItems", "initialItems"), self._items(now.get("starting_items")))
             wrote("itemSettings")
-        if self._changed("encounters"):
+        if self._changed("encounters") and not created("encounters"):
             source = state.get("encounterElements")
-            plain = isinstance(source, list) and source and all(isinstance(row, str) for row in source)
-            rows = []
-            for row in self._rows(config, "encounters"):
-                if plain and not row.get("description") and not row.get("hostile"):
-                    rows.append(row.get("name"))
-                    continue
-                entry = {"name": row.get("name")}
-                if row.get("description"):
-                    entry["description"] = row["description"]
-                if row.get("hostile"):
-                    entry["hostile"] = True
-                if row.get("voyage_id") and not str(row["voyage_id"]).startswith("enc"):
-                    entry["id"] = row["voyage_id"]
-                rows.append(entry)
-            if isinstance(source, dict):
-                source["elements" if "elements" in source or "list" not in source else "list"] = rows
+            if isinstance(source, dict) and not isinstance(voyage_creator._first(source, "elements", "list"), list):
+                # O formato real: {nome: descrição}. O resto de cada encontro é deste jogo e vai no bloco.
+                state["encounterElements"] = {str(row.get("name")): row.get("description") or ""
+                                              for row in self._rows(config, "encounters") if row.get("name")}
             else:
-                state["encounterElements"] = rows
+                plain = isinstance(source, list) and source and all(isinstance(row, str) for row in source)
+                rows = []
+                for row in self._rows(config, "encounters"):
+                    if plain and not row.get("description") and not row.get("hostile"):
+                        rows.append(row.get("name"))
+                        continue
+                    entry = {"name": row.get("name")}
+                    if row.get("description"):
+                        entry["description"] = row["description"]
+                    if row.get("hostile"):
+                        entry["hostile"] = True
+                    if row.get("voyage_id") and not str(row["voyage_id"]).startswith("enc"):
+                        entry["id"] = row["voyage_id"]
+                    rows.append(entry)
+                if isinstance(source, dict):
+                    source["elements" if "elements" in source or "list" not in source else "list"] = rows
+                else:
+                    state["encounterElements"] = rows
             wrote("encounterElements")
-        if self._changed("replacements"):
+        if self._changed("replacements") and not created("replacements"):
             source = state.get("nameFilterSettings") if isinstance(state.get("nameFilterSettings"), dict) else {}
             wrapped = not source or any(isinstance(spec, dict) for spec in source.values())
             table = {}
@@ -848,51 +1261,206 @@ class _Export:
                     table[term] = options
             state["nameFilterSettings"] = table
             wrote("nameFilterSettings")
-        if self._changed("attribute_names"):
+        if self._changed("attribute_names") and not created("attribute_names"):
             self._attribute_names()
             wrote("attributeSettings")
         if self._changed("ai_tasks"):
             self._ai_tasks()
             wrote("aiInstructions")
-        for key, target in (("random_names", "randomNames"), ("author_seeds", "authorSeeds"), ("tips", "tipSettings")):
-            if self._changed(key):
-                if config.get(key) in (None, {}, []):
-                    state.pop(target, None)
-                else:
-                    state[target] = config[key]
+        for key in ("random_names", "author_seeds", "tips"):
+            if self._changed(key) and not created(key):
+                target = _SECTION_TARGET[key]
+                # Vazio: a seção é obrigatória, então sai a forma vazia em vez de sumir.
+                state[target] = self._build(target) if config.get(key) in (None, {}, []) else config[key]
                 wrote(target)
         if self._changed("archetypes"):
             for kind, target in (("character", "characterArchetypes"), ("location", "locationArchetypes"),
                                  ("region", "regionArchetypes")):
                 value = (config.get("archetypes") or {}).get(kind)
-                if value:
+                if value and (target in state or not self.native):
                     state[target] = value
-                else:
-                    state.pop(target, None)
+                elif target in state or self.native:
+                    state[target] = self._build(target)
             wrote("archetypes")
-        # Uma regra só para o que o motor não conhece: volta para onde estava.
-        for key, value in (config.get("_unknown") or {}).items() if isinstance(config.get("_unknown"), dict) else []:
-            if key not in state:
-                state[key] = value
-                wrote(key)
+        # Chave que o motor não conhece (`_unknown`) não é campo do V38: vai no bloco de extensão, não no topo.
+
+    def _tier_ids(self) -> dict:
+        """Faixa nativa -> id da faixa no documento (o próprio nome, num documento feito aqui)."""
+        from app.sim import outcomes
+        if "successLevelSettings" not in self.state:
+            return {tier: tier for tier in outcomes.TIERS}
+        mapped, _notes = voyage_creator.snap_levels(copy.deepcopy(self.state["successLevelSettings"]))
+        return {tier: row.get("voyage_id") for tier, row in mapped.items() if row.get("voyage_id")}
+
+    def _slots(self, slots, source=None) -> list[dict]:
+        """Espaços de equipamento no formato real ({slot, category, quantity})."""
+        from app.sim import gear
+        rows = [dict(row) for row in slots if isinstance(row, dict) and row.get("slot")] if isinstance(slots, list) else []
+        if not rows and source is None:
+            # Mundo sem espaços próprios usa os do motor, mais os que os itens citam.
+            rows = [dict(row) for row in gear.DEFAULT_SLOTS]
+        named = {row["slot"] for row in rows}
+        for item in self._rows(self.config, "items") if source is None else []:
+            if isinstance(item.get("slot"), str) and item["slot"] and item["slot"] not in named:
+                named.add(item["slot"])
+                rows.append({"slot": item["slot"], "category": item.get("category") or item["slot"], "qty": 1})
+        if isinstance(source, list) and any(isinstance(row, dict) and "qty" in row for row in source):
+            return rows  # documento no formato antigo
+        out = []
+        for row in rows:
+            amount = row.get("qty", row.get("quantity", 1))
+            entry = {key: value for key, value in row.items() if key not in ("qty", "quantity")}
+            entry.setdefault("category", entry["slot"])
+            out.append({**entry, "quantity": amount if _number(amount) else 1})
+        return out
+
+    @staticmethod
+    def _filled(target: str, value):
+        """`value` com os obrigatórios que faltam, no padrão do esquema."""
+        holder = {} if value is None else {target: value}
+        voyage_schema.fill_sections(holder, only=(target,))
+        return holder[target]
+
+    def _build(self, target: str):
+        """A seção inteira, construída do que este mundo usa.
+
+        Onde o motor tem a regra, sai o valor dele (o padrão, ou o que o autor
+        trocou). Campo obrigatório sem regra equivalente aqui sai com o padrão
+        neutro de voyage_schema: nenhum texto de história é inventado.
+        """
+        from app.sim import outcomes, packs, progress, society
+        config = self.config
+
+        def part(key) -> dict:
+            return config[key] if isinstance(config.get(key), dict) else {}
+
+        out = None
+        if target == "skillSettings":
+            now = {**society.SKILL_DEFAULTS, **part("skill_settings")}
+            xp = {**society.SKILL_DEFAULTS["xp"], **(now["xp"] if isinstance(now.get("xp"), dict) else {})}
+            ids = self._tier_ids()
+            out = {"skillXPRewards": {ids[tier]: xp.get(tier, 0) for tier in outcomes.TIERS if ids.get(tier)},
+                   "maxSkillLevel": now["max_level"], "maxSkillSuccessLevel": now["max_level"],
+                   "charXPPerSkillLevel": now["char_xp_per_level"],
+                   "additionalXPRequiredPerSkillLevel": now["xp_per_level"],
+                   "startingXPToLevelUpSkill": now["start_xp"], "baseChanceToLearnNewSkill": now["learn_chance"],
+                   "newSkillGenerationEnabled": bool(now["learn_chance"])}
+        elif target == "progressionSettings":
+            now = {**progress.DEFAULTS, **part("level_progression")}
+            out = {"startingCharacterLevelUpRequirement": now["first_level_xp"],
+                   "extraRequiredXPPerCharacterLevel": now["extra_xp_per_level"], "maxCharacterLevel": now["max_level"],
+                   "attributePointEveryLevels": now["attribute_every"], "attributePointsPerGrant": now["attribute_points"],
+                   "maxAttributeValue": now["max_attribute_d100" if config.get("rules") == "d100" else "max_attribute_d20"],
+                   "traitPickEveryLevels": now["trait_every"], "traitPicksPerGrant": now["trait_picks"],
+                   "locationDiscoveryXP": now["discovery_xp"],
+                   "milestoneTitles": [{"levelGranted": row["level"], "title": row["title"]}
+                                       for row in now.get("titles") or [] if isinstance(row, dict)
+                                       and _number(row.get("level")) and isinstance(row.get("title"), str)]}
+        elif target == "successLevelSettings":
+            # As oito faixas do motor, na ordem. A escala dos limites não foi dita: saem os ordinais.
+            ladder = outcomes.ladder({"world": {"success_levels": part("success_levels")}})
+            out = {"firstSuccessfulTierId": outcomes.FIRST_SUCCESS,
+                   "tiers": [{"id": tier, "name": ladder[tier]["name"], "minScore": index or None,
+                              "maxScore": index if index + 1 < len(outcomes.TIERS) else None,
+                              "prompt": ladder[tier]["prompt"]} for index, tier in enumerate(outcomes.TIERS)]}
+        elif target == "attributeSettings":
+            out = {"attributeNames": [self.attributes.get(key) or stats.ABILITY_LABELS[key] for key in stats.ABILITIES]}
+            if (config.get("rules") or "d20") == "d20":
+                out.update(startingAttributeValue=stats.POINT_BUY_MIN, startingAttributePoints=stats.POINT_BUY_BUDGET,
+                           maxStartingAttribute=stats.POINT_BUY_MAX)
+        elif target == "combatSettings":
+            pack = packs.load_pack(str(config.get("rules") or "d20")) or {}
+            table = pack.get("toughness") if isinstance(pack.get("toughness"), dict) else {}
+            custom = part("combat").get("xp_by_type") if isinstance(part("combat").get("xp_by_type"), dict) else {}
+
+            def xp(band):
+                value = custom.get(band, (table.get(band) or {}).get("xp") if isinstance(table.get(band), dict) else None)
+                return value if _number(value) else 0
+            # O motor tem quatro portes; cada faixa do V38 leva o XP do porte mais próximo.
+            out = {"tierXPRewards": {"trivial": xp("weak"), "weak": xp("weak"), "average": xp("normal"),
+                                     "strong": xp("tough"), "elite": xp("tough"), "boss": xp("boss"),
+                                     "mythic": xp("boss")},
+                   "abilityCooldown": 0}
+        elif target == "locationSettings":
+            now = part("location_settings")
+            out = {"regionSize": self.region_size or _REGION_SIZE,
+                   "encountersEnabled": now.get("encounters_enabled", True) is not False,
+                   "newRegionGenerationEnabled": False}
+            spots, per_region = {}, {}
+            for card in self.cards:
+                if card.get("type") != "location":
+                    continue
+                sheet = _sheet(card)
+                point = sheet.get("coordinates") if isinstance(sheet.get("coordinates"), dict) else {}
+                if _number(point.get("x")) and _number(point.get("y")):
+                    spots[world_ids.card_id(card)] = (point["x"], point["y"])
+                region = sheet.get("region_id") or sheet.get("region") or ""
+                per_region[region] = per_region.get(region, 0) + 1
+            out["regionLocationCount"] = max(per_region.values(), default=0)
+            links = part("map").get("links") if isinstance(part("map").get("links"), list) else []
+            hops = [((spots[a][0] - spots[b][0]) ** 2 + (spots[a][1] - spots[b][1]) ** 2) ** 0.5
+                    for a, b in ((self._id_of("location", row.get("from_id"), row.get("from")),
+                                  self._id_of("location", row.get("to_id"), row.get("to")))
+                                 for row in links if isinstance(row, dict)) if a in spots and b in spots]
+            if hops:
+                out["avgTravelDistance"], out["minTravelDistance"] = round(sum(hops) / len(hops), 1), round(min(hops), 1)
+        elif target == "itemSettings":
+            now = part("item_settings")
+            categories = now.get("categories") if isinstance(now.get("categories"), list) else sorted(
+                {row["category"] for row in self._rows(config, "items") if isinstance(row.get("category"), str)
+                 and row["category"]})
+            out = {"currencyName": now.get("currency") if isinstance(now.get("currency"), str) else "",
+                   "itemCategories": categories, "itemSlots": self._slots(now.get("slots")),
+                   "startingItems": self._items(now.get("starting_items")),
+                   "tiers": {tier: dict(row) for tier, row in _ITEM_TIERS.items()}}
+        elif target == "tipSettings":
+            out = {key: part("tips")[key] for key in ("tips", "tipDisplayEnabled", "tipTurnInterval", "tipMinimumTurns",
+                                                      "tipMaximumTurns") if key in part("tips")}
+            out.setdefault("tipDisplayEnabled", bool(out.get("tips")))
+        elif target == "encounterElements":
+            out = {str(row["name"]): row.get("description") if isinstance(row.get("description"), str) else ""
+                   for row in self._rows(config, "encounters") if row.get("name")}
+        elif target == "characterCreationSettings":
+            out = {"customizationEnabled": part("character_creation").get("custom_allowed", True) is not False}
+        elif target == "randomNames":
+            out = {key: [name for name in part("random_names").get(key) or [] if isinstance(name, str)]
+                   if isinstance(part("random_names").get(key), list) else [] for key in ("male", "female")}
+        elif target == "relationshipStages":
+            rows = [row for row in config.get("relationship_stages") or society.RELATIONSHIP_STAGES
+                    if isinstance(row, dict) and _number(row.get("min"))]
+            rows.sort(key=lambda row: row["min"])
+            lows = [-100 if index == 0 else _bond_out(row["min"]) for index, row in enumerate(rows)]
+            out = [{"name": str(row.get("name") or ""), "minScore": lows[index],
+                    "maxScore": lows[index + 1] - 1 if index + 1 < len(rows) else 100}
+                   for index, row in enumerate(rows)]
+        elif target == "death":
+            out = {"permadeath": part("death").get("permadeath") is True,
+                   "instructions": part("death").get("instructions") if isinstance(part("death").get("instructions"), str) else ""}
+        elif target == "endGame":
+            out = {}
+            for result in ("win", "lose", "end"):
+                row = part("end_game").get(result)
+                text = row.get("instructions") if isinstance(row, dict) else row
+                out[result] = {"endCondition": result, "instructions": text if isinstance(text, str) else ""}
+        elif target == "aiInstructions":
+            out = {source: {"custom": part("ai_tasks")[task]} for task, source in _AI_SOURCE.items()
+                   if isinstance(part("ai_tasks").get(task), str) and part("ai_tasks")[task]}
+        elif target == "nameFilterSettings":
+            out = {term: {"replacements": options} for term, options in part("replacements").items()}
+        elif target in ("authorSeeds", "characterArchetypes", "locationArchetypes", "regionArchetypes"):
+            raw = part("author_seeds") if target == "authorSeeds" else \
+                part("archetypes").get(target[:-len("Archetypes")])
+            out = {key: text for key, text in raw.items() if isinstance(text, str)} if isinstance(raw, dict) else {}
+        return self._filled(target, out)
 
     def _success_levels(self) -> None:
-        from app.sim import outcomes
         source = self.state.get("successLevelSettings")
-        mapped, _notes = voyage_creator.snap_levels(source)
+        mapped, _notes = voyage_creator.snap_levels(copy.deepcopy(source))
         rows = source if isinstance(source, list) else next(
             (source[name] for name in ("tiers", "levels", "successLevels") if isinstance(source, dict)
              and isinstance(source.get(name), list)), None)
         now, before = self.config.get("success_levels") or {}, self.base_config.get("success_levels") or {}
-        if rows is None:
-            # Mundo nativo: as oito faixas, com o que o autor trocou.
-            ladder = outcomes.ladder({"world": {"success_levels": now}})
-            self.state["successLevelSettings"] = {
-                "tiers": [{"id": tier, "name": ladder[tier]["name"], "prompt": ladder[tier]["prompt"],
-                           "minScore": index, "maxScore": index} for index, tier in enumerate(outcomes.TIERS)],
-                "firstSuccessfulTierId": outcomes.FIRST_SUCCESS}
-            return
-        for tier, row in now.items():
+        for tier, row in now.items() if rows is not None else []:
             if _canon(row) == _canon(before.get(tier)):
                 continue
             ident = (mapped.get(tier) or {}).get("voyage_id")
@@ -908,16 +1476,25 @@ class _Export:
 
     def _attribute_names(self) -> None:
         source = self.state.get("attributeSettings")
-        rows = source if isinstance(source, list) else (source or {}).get("attributes") if isinstance(source, dict) else None
         names = self.config.get("attribute_names") or {}
-        if not isinstance(rows, list):
-            self.state["attributeSettings"] = {"attributes": [
-                {"id": key, "name": (row.get("name") if isinstance(row, dict) else row),
-                 **({"shortName": row["short"]} if isinstance(row, dict) and row.get("short") else {})}
-                for key, row in names.items()]}
-            return
         lookup, _n = voyage_creator._attributes(source, [])
-        for row in rows:
+
+        def renamed(label):
+            new = names.get(lookup.get(label))
+            new = new.get("name") if isinstance(new, dict) else new
+            return new if isinstance(new, str) and new else label
+
+        listed = source.get("attributeNames") if isinstance(source, dict) else None
+        if isinstance(listed, list):
+            # O formato real: lista de nomes. As tabelas por atributo acompanham o nome novo.
+            source["attributeNames"] = [renamed(label) if isinstance(label, str) else label for label in listed]
+            for table in ("attributeStatModifiers", "lowAttributeTraits", "attributeDamageModifiers",
+                          "attributeDamageReductionModifiers"):
+                if isinstance(source.get(table), dict):
+                    source[table] = {renamed(label): value for label, value in source[table].items()}
+            return
+        rows = source if isinstance(source, list) else (source or {}).get("attributes") if isinstance(source, dict) else None
+        for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict):
                 continue
             key = lookup.get(voyage_creator._s(row, "id", "key")) or lookup.get(voyage_creator._s(row, "name"))
@@ -940,11 +1517,11 @@ class _Export:
             if not now.get(task):
                 for name in names:
                     section.pop(name, None)
-            elif isinstance(section.get(target), dict):
-                # O texto nativo é um só: as subseções do documento viram `custom`.
-                section[target] = {"custom": now[task]}
+            elif isinstance(section.get(target), str):
+                section[target] = now[task]  # documento no formato antigo
             else:
-                section[target] = now[task]
+                # O formato real é {tarefa: {seção: texto}}; o texto nativo é um só e vira `custom`.
+                section[target] = {"custom": now[task]}
             for name in names[1:]:
                 section.pop(name, None)
         images_now = now.get("image") if isinstance(now.get("image"), dict) else {}
@@ -955,10 +1532,12 @@ class _Export:
             target = holder.setdefault("imagePromptConfiguration", {})
             for kind in voyage_creator.IMAGE_KINDS:
                 if _canon(images_now.get(kind)) != _canon(images_before.get(kind)):
+                    # As chaves do contrato público são no plural (npcs, locations…).
+                    key = kind if kind in target else kind + "s"
                     if images_now.get(kind):
-                        target[kind] = images_now[kind]
+                        target[key] = images_now[kind]
                     else:
-                        target.pop(kind, None)
+                        target.pop(key, None)
 
 
 def to_v38(scenario: dict, source: dict | None = None, *, extension: bool = True) -> tuple[dict, dict]:
@@ -989,7 +1568,7 @@ def to_v38(scenario: dict, source: dict | None = None, *, extension: bool = True
     previous = state.pop(voyage_extension.KEY, None)
     # Mundo feito aqui que voltou por um arquivo V38 continua sendo "feito aqui".
     origin = "native" if isinstance(previous, dict) and previous.get("origin") == "native" else mode
-    job = _Export(scenario, document, base)
+    job = _Export(scenario, document, base, native=mode == "native")
     job.run()
     block = _extension(job, scenario, document, origin, extension)
     if upgraded and not job.touched() and block is None and previous is None:

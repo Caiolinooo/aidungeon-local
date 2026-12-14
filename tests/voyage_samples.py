@@ -1,12 +1,14 @@
-"""Mundo V38 de exemplo, escrito à mão para os testes: nada vem do Voyage.
+"""Mundos V38 de exemplo, escritos à mão para os testes: nada vem do Voyage.
 
-A estrutura segue o contrato público conferido (Creator API 1.5.0-preview, V38
-revisão 4): cada registro é `entities[id] = {id, components: {<Tipo>: dados}}`,
-com `Order` para a posição, `Template` nas definições de mundo, áreas listadas
-pelo local em `areas: {id: true}`, a voz com `label` e `voiceTag`, o tipo de NPC
-com as três listas de dano e os dois marcadores de versão. Os campos que o
-contrato não descreve seguem o que `voyage_creator` lê; as variações toleradas
-têm teste próprio em tests/test_voyage_contract.py.
+`rich_world()` usa os nomes e as formas que o validador oficial declarou
+(backend/app/voyage_schema.py): passa em `voyage_schema.check` sem erro e sem
+campo desconhecido. `legacy_world()` é o mesmo mundo com os nomes que este jogo
+supunha antes dessa conferência (`description` no lugar de `basicInfo`,
+`category` no traço, `objectives` em lista…): a importação continua lendo essa
+forma, e os testes de tolerância usam esse exemplo.
+
+Nos dois, cada registro é `entities[id] = {id, components: {<Tipo>: dados}}`,
+com `Order` para a posição e `Template` nas definições de mundo.
 """
 from __future__ import annotations
 
@@ -20,7 +22,11 @@ def ent(kind, **fields):
     return {"components": {kind: fields}}
 
 
-def rich_world():
+def legacy_world():
+    """O exemplo com os nomes de campo que este jogo supunha antes da conferência com o validador.
+
+    Arquivos exportados por versões antigas têm esta forma: a importação precisa continuar lendo.
+    """
     entities = {
         "rlMar": ent("Realm", name="Mar de Cima", description="Tudo acima da linha d'água.", initialKnown=True),
         "regNorte": ent("Region", name="Costa Norte", description="Pedra e vento.", x=0, y=0, initialKnown=True,
@@ -133,3 +139,170 @@ def rich_world():
     }
     return {"world": {"shortId": "costa-do-farol", "title": "Costa do Farol", "description": "Um mundo de teste.",
                       "tags": ["teste"], "visibility": "private", "initialGameState": state}}
+
+
+def _wrap(entities: dict, state: dict) -> dict:
+    for order, (key, entity) in enumerate(entities.items()):
+        entity["id"] = key
+        if any(kind in DEFINITIONS for kind in entity["components"]):
+            entity["components"]["Template"] = {}
+        entity["components"]["Order"] = {"order": order}
+    return {"world": {"shortId": "costa-do-farol", "title": "Costa do Farol", "description": "Um mundo de teste.",
+                      "tags": ["teste"], "visibility": "private",
+                      "initialGameState": {"heroesVersion": 38, "compatibilityRevision": 4, "entities": entities,
+                                           **state}}}
+
+
+def rich_world():
+    """O exemplo no formato real: o que o validador declarou, campo a campo."""
+    entities = {
+        "rlMar": ent("Realm", name="Mar de Cima", basicInfo="Tudo acima da linha d'água.", initialKnown=True),
+        "regNorte": ent("Region", name="Costa Norte", basicInfo="Pedra e vento.", x=0, y=0, initialKnown=True,
+                        realm="rlMar"),
+        "regSul": ent("Region", name="Charco Sul", basicInfo="Lama e junco.", x=1, y=0),
+        "locFarol": ent("Location", name="Farol Velho", basicInfo="Uma torre caiada.", region="regNorte",
+                        x=2, y=3, areas={"arLant": True}),
+        "locCais": ent("Location", name="Cais", basicInfo="Tábuas molhadas.", region="regNorte", x=5, y=3),
+        "locGruta": ent("Location", name="Gruta", basicInfo="Só na maré baixa.", region="regNorte",
+                        x=9, y=9, hidden=True),
+        "locCharco": ent("Location", name="Charco", basicInfo="Água parada.", region="regSul", x=1, y=1),
+        "arLant": ent("Area", name="Lanterna", description="Topo.", paths=[]),
+        "facGuarda": ent("Faction", name="Guarda do Farol", basicInfo="Vigias da costa.",
+                         hiddenInfo="Vendem a luz aos contrabandistas."),
+        "ntVigia": ent("NPCType", name="Vigia", description="Gente do farol.",
+                       vulnerabilities=["frio"], resistances=["fogo"], immunities=["veneno"]),
+        "npcBruma": ent("NPC", name="Irmã Bruma", basicInfo="Cuida da lanterna.", personality=["Seca", "leal"],
+                        hiddenInfo="Sabe do contrabando.", currentLocation="locFarol", currentArea="arLant",
+                        faction="facGuarda", type="ntVigia", worldVoiceId="voBruma"),
+        "npcTito": ent("NPC", name="Tito", basicInfo="Barqueiro.", personality=[], currentLocation="locCais",
+                       faction="facGuarda", type="ntVigia"),
+        "lore1": ent("WorldLore", name="A grande maré", text="A cada sete anos o mar sobe até a torre."),
+        "abFacho": ent("Ability", name="Facho", description="Um clarão que cega.", cooldown=3, bonus=2,
+                       requirements=[{"type": "characterLevel", "amount": 2}]),
+        "tcOficio": ent("TraitCategory", name="Ofício", description="O que você fazia antes.", maxSelections=1,
+                        traits=["trMar"]),
+        "resFolego": ent("Resource", name="Fôlego", initialValue=6, maxValue=10, rechargeRate=1,
+                         restRechargeMultiplier=2, color="#3366aa", gainPerLevel=1),
+        "trMar": ent("Trait", name="Marinheiro", description="Cresceu no convés.",
+                     traitNarrativeEffects="Nunca enjoa.",
+                     attributes=[{"attribute": "Vigor", "modifier": 1}], skills=[], abilities=["abFacho"],
+                     startingItems=[{"item": "itLamp", "quantity": 1}],
+                     resources=[{"resource": "resFolego", "modifier": 2}],
+                     requirements=[{"type": "characterLevel", "amount": 1}], unlockedBy=[], excludedBy=[]),
+        "itLamp": ent("ItemDefinition", name="Lamparina", description="Luz de óleo.", category="luz", slot="mão",
+                      bonuses=[{"type": "attribute", "variable": "Vigor", "value": 1}]),
+        "itCorda": ent("ItemDefinition", name="Corda", description="Dez braças.", category="ferramenta", bonuses=[]),
+        "pmBrisa": ent("PremadeCharacter", name="Brisa", description="Barqueira.", gender="feminino",
+                       backstory="Perdeu o barco na última maré.", traits=["trMar"], attributes={"Vigor": 2}),
+        "gmCalmo": ent("GameMode", name="Calmo", description="Para ler.", instructions="Narre devagar.",
+                       difficulty="easy", npcIntentInstructions="NPCs ajudam.",
+                       askTheNarratorPrompt="Responda curto."),
+        "gmDuro": ent("GameMode", name="Duro", description="Para sofrer.", instructions="Sem piedade.",
+                      difficulty="hard"),
+        "arcLuz": ent("Arc", theme="A luz roubada", surfacePremise="A lanterna some.",
+                      expectedConclusion="A luz volta ou a costa escurece.", secrets=["A Guarda vendeu a lente."],
+                      status="active", minQuestsForConclusion=1),
+        "qLuz": ent("Quest", name="Acender a luz", questSource="", detailType="basic", objectives={"obSubir": True}),
+        "obSubir": ent("Objective", text="Subir a escada", status="active"),
+        "evTempestade": ent("NarrativeEvent", title="Tempestade", beats="O vento vira e o mar engrossa.",
+                            targetTurns=4),
+        "voBruma": ent("WorldVoice", label="Bruma", voiceTag="voz-grave", speed=0.9,
+                       instructions="Fala baixo.", exposeInCharacterCreation=True),
+        "stCais": ent("StoryStart", name="Chegada", storyStart="Você desce no cais.", description="Pelo mar.",
+                      locations=["locCais"], locationAreas=[],
+                      startingItems=[{"item": "itCorda", "quantity": 1}], startingQuests=["qLuz"]),
+        "trLamp": ent("TriggerDefinition", name="Pegar a lamparina",
+                      conditions=[{"type": "action", "query": "pega a lamparina"}],
+                      effects=[{"type": "item-add", "item": "itLamp", "quantity": 1}]),
+        "trFarol": ent("TriggerDefinition", name="Chegar ao farol",
+                       conditions=[{"type": "party-location", "operator": "equals", "value": "locFarol"}],
+                       effects=[{"type": "story", "instruction": "A torre range."}]),
+        "trVence": ent("TriggerDefinition", name="Fim",
+                       conditions=[{"type": "quest-status", "questId": "qLuz", "operator": "equals",
+                                    "value": "completed"}],
+                       effects=[{"type": "win-game"}]),
+        "trItem": ent("TriggerDefinition", name="Com a lamparina",
+                      conditions=[{"type": "player-item", "item": "itLamp", "operator": "greaterThanOrEqual",
+                                   "value": 1}],
+                      effects=[{"type": "quest-accept", "operator": "set", "value": "qLuz"}]),
+        "trGrupo": ent("TriggerDefinition", name="Tito embarca",
+                       conditions=[{"type": "action", "query": "chama o barqueiro"}],
+                       effects=[{"type": "npc-in-party", "operator": "set", "value": True, "npc": "npcTito"},
+                                {"type": "narrative-event-start", "eventId": "evTempestade"}]),
+        "trParcial": ent("TriggerDefinition", name="Sino",
+                         conditions=[{"type": "action", "query": "toca o sino"}],
+                         effects=[{"type": "story", "instruction": "O sino ecoa."},
+                                  {"type": "music-track-set", "trackId": "sino"}]),
+        "trScript": ent("TriggerDefinition", name="Com script", script="return true",
+                        conditions=[{"type": "action", "query": "x"}], effects=[{"type": "story", "instruction": "y"}]),
+        "trSemPar": ent("TriggerDefinition", name="Hora do dia",
+                        conditions=[{"type": "time-of-day", "operator": "equals", "value": "night"}],
+                        effects=[{"type": "story", "instruction": "Escurece."}]),
+    }
+    state = {
+        "storySettings": {"worldBackground": "Névoa constante.", "questGenerationGuidance": "Missões curtas, no mar."},
+        "narratorStyle": "Frases curtas, cheiro de sal.",
+        "mods": [],
+        "successLevelSettings": {"firstSuccessfulTierId": "t3", "tiers": [
+            {"id": "t1", "name": "Desastre", "minScore": None, "maxScore": 7, "prompt": "Tudo dá errado."},
+            {"id": "t2", "name": "Tropeço", "minScore": 8, "maxScore": 11, "prompt": "Falha com custo."},
+            {"id": "t3", "name": "Raspando", "minScore": 12, "maxScore": 15, "prompt": "Consegue por pouco."},
+            {"id": "t4", "name": "Limpo", "minScore": 16, "maxScore": None, "prompt": "Consegue bem."}]},
+        "relationshipStages": [{"name": "Estranho", "minScore": -100, "maxScore": -1},
+                               {"name": "Conhecido", "minScore": 0, "maxScore": 49},
+                               {"name": "Aliado", "minScore": 50, "maxScore": 100}],
+        "skillSettings": {
+            "trainingCooldown": 0, "skillXPRewards": {"t1": 0, "t2": 10, "t3": 30, "t4": 60}, "skillBonusModifier": 1,
+            "xpFromNewSkill": 0, "maxSkillLevel": 8, "maxSkillSuccessLevel": 8, "charXPPerSkillLevel": 4,
+            "baseXPFromSkillUpgrade": 0, "additionalXPRequiredPerSkillLevel": 35, "startingXPToLevelUpSkill": 0,
+            "baseChanceToLearnNewSkill": 0.2, "skillLearningBonusModifier": 0, "skillTypeDifficultyBonus": {},
+            "newSkillGenerationEnabled": True},
+        "progressionSettings": {
+            "startingCharacterLevelUpRequirement": 120, "extraRequiredXPPerCharacterLevel": 60,
+            "maxCharacterLevel": 12, "abilityPointEveryLevels": 1, "abilityPointsPerGrant": 1,
+            "attributePointEveryLevels": 5, "attributePointsPerGrant": 1, "maxAttributeValue": 20,
+            "traitPickEveryLevels": 2, "traitPicksPerGrant": 2, "locationDiscoveryXP": 30, "levelUpTraitPool": [],
+            "milestoneTitles": [{"levelGranted": 3, "title": "Grumete"}]},
+        "endGame": {"win": {"endCondition": "win", "instructions": "Feche com o farol aceso."},
+                    "lose": {"endCondition": "lose", "instructions": "Feche com a costa às escuras."},
+                    "end": {"endCondition": "end", "instructions": ""}},
+        "death": {"permadeath": False, "instructions": "A maré devolve o corpo à praia."},
+        "attributeSettings": {
+            "attributeNames": ["Vigor", "Astúcia"], "startingAttributeValue": 8, "startingAttributePoints": 10,
+            "attributeStatModifiers": {"Vigor": [{"variable": "resFolego", "amount": 1}]}, "maxStartingAttribute": 15,
+            "lowAttributeThreshold": 6, "lowAttributeTraits": {}, "attributeBonusModifier": 1},
+        "combatSettings": {"tierXPRewards": {"trivial": 5, "weak": 10, "average": 25, "strong": 50, "elite": 100,
+                                             "boss": 200, "mythic": 400}, "abilityCooldown": 3,
+                           "abilityBonus": 0, "npcDailyHealingAmount": 0, "damageTypes": ["fogo", "frio", "veneno"],
+                           "damageTypePresentation": {}},
+        "locationSettings": {"regionSize": 20, "simpleRadius": 1, "complexRadius": 3, "regionLocationCount": 3,
+                             "avgTravelDistance": 4, "minTravelDistance": 1, "newRegionGenerationEnabled": False,
+                             "encountersEnabled": True},
+        "encounterElements": {"Neblina": "Fecha em minutos.", "Gaivotas": ""},
+        "itemSettings": {"currencyName": "conchas", "itemCategories": ["luz", "ferramenta"],
+                         "itemSlots": [{"slot": "mão", "category": "luz", "quantity": 1}],
+                         "startingItems": [{"item": "itLamp", "quantity": 1}],
+                         "tiers": {
+                             "comum": {"displayName": "Comum", "color": "#9ca3af", "description": "Do dia a dia.",
+                                       "rarityGuidance": "Em toda parte.", "generationAllowed": True,
+                                       "valueRange": {"min": 0, "max": 50}},
+                             "raro": {"displayName": "Raro", "color": "#3b82f6", "description": "Peça notável.",
+                                      "rarityGuidance": "Só em achados.", "generationAllowed": True,
+                                      "valueRange": {"min": 50, "max": 500}}}},
+        "otherSettings": {"npcHealthPerLevel": 10, "npcMinHealth": 5},
+        "tipSettings": {"tips": ["Leve luz."], "tipDisplayEnabled": True, "tipTurnInterval": 10,
+                        "tipMinimumTurns": 3, "tipMaximumTurns": 30},
+        "characterCreationSettings": {"customizationEnabled": True, "premadeCustomizationEnabled": True},
+        "gameplayMusicSettings": {"characterCreationTrackId": "", "tracks": {
+            "sino": {"variants": [{"title": "Sino do farol", "url": "https://musica.example/sino.mp3"}]}}},
+        "nameFilterSettings": {"Bruma": {"replacements": ["Névoa", "Cerração"]}, "Elara": {"replacements": ["Dora"]}},
+        "aiInstructions": {"generateStory": {"custom": "Sempre cite o mar."},
+                           "generateDialogue": {"custom": "Falas secas."}, "generateTrivia": {"custom": "não lido"}},
+        "imagePromptConfiguration": {"npcs": "retrato a óleo", "locations": "aquarela"},
+        "randomNames": {"female": ["Alba", "Dora"], "male": ["Nuno"]},
+        "characterArchetypes": {"Faroleiro": "Vive da luz."},
+        "locationArchetypes": {},
+        "regionArchetypes": {},
+        "authorSeeds": {"mar": "o mar cobra"},
+    }
+    return _wrap(entities, state)
