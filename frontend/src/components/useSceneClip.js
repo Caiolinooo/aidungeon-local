@@ -4,6 +4,7 @@ import {
   clipEventMatches,
   clipImageFromJob,
   clipJobTerminal,
+  motionPrompt,
   restoreSceneClip,
 } from '../sceneClip.js'
 
