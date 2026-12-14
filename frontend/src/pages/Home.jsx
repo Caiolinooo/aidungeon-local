@@ -46,6 +46,7 @@ import {
   Package,
   Search, Images,
   Pencil,
+  ChevronRight,
 } from 'lucide-react'
 
 // Tela 1 — Home: entrada do jogo. Primeiro a tarefa do jogador — continuar a
@@ -912,50 +913,6 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
         <p className="text-sm text-muted">Carregando cenários…</p>
       ) : (
         <div className="flex flex-col gap-2">
-          {stories.length > 0 && (
-            <div className="mb-2 rounded-lg border border-subtle p-3">
-              <div className={`${labelCls} mb-2`}>
-                Apagar uma aventura existente
-              </div>
-              <ul className="max-h-40 space-y-1 overflow-y-auto">
-                {stories.map((story) => (
-                  <li key={story.id} className="flex items-center justify-between gap-2 rounded px-1 py-0.5">
-                    <span className="truncate text-sm text-primary">{story.title}</span>
-                    <button
-                      type="button"
-                      onClick={() => setPendingDelete(story)}
-                      aria-label={`Apagar “${story.title}”`}
-                      className="inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-xs font-medium text-danger-300 hover:bg-danger-950"
-                    >
-                      Apagar
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {pendingDelete && (
-                <div className="mt-2 rounded-lg border border-danger-900 bg-danger-950/40 p-3 text-sm text-danger-100" role="alert">
-                  Mandar “{pendingDelete.title}” para a lixeira? Ela fica lá por 30 dias.
-                  <div className="mt-2 flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPendingDelete(null)}
-                      className="inline-flex min-h-9 items-center rounded-lg border border-subtle px-3 text-xs font-medium text-secondary hover:bg-surface"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={confirmDelete}
-                      disabled={deleting}
-                      className={btnRowDanger}
-                    >
-                      {deleting ? 'Apagando…' : 'Apagar'}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
           <label
             className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
               selected === 'blank' ? 'border-accent-pri bg-accent-950/30' : 'border-subtle hover:border-subtle'
@@ -1047,6 +1004,53 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
             <Plus className="h-4 w-4" aria-hidden="true" />
             Criar um novo cenário
           </Link>
+          {stories.length > 0 && (
+            <details className="group mt-2 rounded-lg border border-subtle">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-sm font-medium text-secondary hover:text-primary [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+                Apagar uma aventura existente
+              </summary>
+              <div className="border-t border-subtle p-3">
+              <ul className="max-h-40 space-y-1 overflow-y-auto">
+                {stories.map((story) => (
+                  <li key={story.id} className="flex items-center justify-between gap-2 rounded px-1 py-0.5">
+                    <span className="truncate text-sm text-primary">{story.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPendingDelete(story)}
+                      aria-label={`Apagar “${story.title}”`}
+                      className="inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-xs font-medium text-danger-300 hover:bg-danger-950"
+                    >
+                      Apagar
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {pendingDelete && (
+                <div className="mt-2 rounded-lg border border-danger-900 bg-danger-950/40 p-3 text-sm text-danger-100" role="alert">
+                  Mandar “{pendingDelete.title}” para a lixeira? Ela fica lá por 30 dias.
+                  <div className="mt-2 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPendingDelete(null)}
+                      className="inline-flex min-h-9 items-center rounded-lg border border-subtle px-3 text-xs font-medium text-secondary hover:bg-surface"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={confirmDelete}
+                      disabled={deleting}
+                      className={btnRowDanger}
+                    >
+                      {deleting ? 'Apagando…' : 'Apagar'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              </div>
+            </details>
+          )}
         </div>
       )}
     </Modal>

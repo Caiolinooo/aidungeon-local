@@ -47,9 +47,28 @@ function categoryOf(type) {
   return 'narrative'
 }
 
+const JOB_TYPE_LABELS = {
+  character_portrait: 'Retrato de personagem',
+  character_turnaround: 'Referências 360°',
+  scene_backdrop: 'Fundo da cena',
+  see_image: 'Imagem da cena',
+  npc_day_tick: 'Simulação do dia',
+  npc_profile: 'Perfil dos personagens',
+  world_chronicle: 'Crônica do dia',
+  card_assets: 'Imagens da ficha',
+}
+
+const JOB_STATUS_LABELS = {
+  preparing: 'preparando',
+  pending: 'na fila',
+  running: 'em andamento',
+  done: 'concluído',
+  error: 'falhou',
+  canceled: 'cancelado',
+}
+
 function liveJobTypeLabel(type) {
-  if (type === 'character_turnaround') return 'Referências 360°'
-  return jobTypeLabel(type) || type || 'Tarefa'
+  return JOB_TYPE_LABELS[type] || jobTypeLabel(type) || 'Tarefa'
 }
 
 function eventText(event) {
@@ -77,7 +96,7 @@ function eventText(event) {
   if (type === 'player_action') return data.text || 'Nova ação do jogador.'
   if (type === 'job_progress') {
     const name = liveJobTypeLabel(data.type)
-    return `${name}: ${data.status || 'atualizado'}.`
+    return `${name}: ${JOB_STATUS_LABELS[data.status] || 'atualizado'}.`
   }
   if (type === 'job_queued') {
     const name = liveJobTypeLabel(data.type)
