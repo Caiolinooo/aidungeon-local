@@ -72,11 +72,12 @@ def test_editing_one_npc_and_one_trigger_changes_exactly_those(client):
     document, report = exported(client, sid)
     base = ".world.initialGameState.entities"
     assert paths(source, document) == {
-        f"{base}.npcBruma.components.NPC.description",
-        f"{base}.npcBruma.components.NPC.personality",
+        f"{base}.npcBruma.components.NPC.basicInfo",
+        # `personality` é lista: "Seca" continua, só o segundo traço muda.
+        f"{base}.npcBruma.components.NPC.personality[1]",
         f"{base}.trLamp.components.TriggerDefinition.effects[0].quantity",
     }
-    assert entity(document, "npcBruma", "NPC")["personality"] == "Seca, leal e cansada."
+    assert entity(document, "npcBruma", "NPC")["personality"] == ["Seca", "leal e cansada."]
     assert entity(document, "trLamp", "TriggerDefinition")["effects"][0] == \
         {"type": "item-add", "item": "itLamp", "quantity": 2}
     assert sorted((row["id"], row["kind"]) for row in report["changed"]) == \
@@ -104,17 +105,21 @@ def test_deleted_record_leaves_and_new_record_gets_a_new_id(client):
     added = {row["kind"]: row["id"] for row in report["added"]}
     assert set(added) == {"NPC", "ItemDefinition"}
     assert entities[added["NPC"]]["components"]["NPC"] == \
-        {"name": "Zé do Remo", "description": "Novo no cais.", "personality": "Fala demais."}
+        {"name": "Zé do Remo", "basicInfo": "Novo no cais.", "personality": ["Fala demais."]}
     assert entities[added["ItemDefinition"]]["components"]["ItemDefinition"] == \
-        {"name": "Remo", "description": "De carvalho."}
+        {"name": "Remo", "description": "De carvalho.", "category": "", "bonuses": []}
+    # Registro novo sai completo: os campos obrigatórios do componente e, na definição de mundo, `Template`.
+    assert "Template" in entities[added["ItemDefinition"]]["components"]
+    assert "Template" not in entities[added["NPC"]]["components"]
     # Registro novo entra no fim da ordem do documento, com id que não existia.
     assert added["NPC"] not in source["world"]["initialGameState"]["entities"]
-    assert entities[added["NPC"]]["components"]["Order"]["order"] > entity(document, "musica", "Order")["order"]
+    assert entities[added["NPC"]]["components"]["Order"]["order"] > entity(document, "trSemPar", "Order")["order"]
     assert document["world"]["initialGameState"]["narratorStyle"] == "Frases longas."
     assert "narratorStyle" in report["sections"]
     # O que ninguém editou continua igual, inclusive o que a importação não lê.
-    assert entity(document, "musica", "MusicCue") == entity(source, "musica", "MusicCue")
-    assert document["world"]["initialGameState"]["musicSettings"] == {"volume": 3}
+    assert entity(document, "stCais", "StoryStart") == entity(source, "stCais", "StoryStart")
+    for section in ("combatSettings", "otherSettings", "gameplayMusicSettings", "attributeSettings"):
+        assert document["world"]["initialGameState"][section] == source["world"]["initialGameState"][section]
     # A facção perdeu o membro apagado? Não: Tito só apontava para ela na própria ficha.
     assert entity(document, "facGuarda", "Faction") == entity(source, "facGuarda", "Faction")
     # E o arquivo exportado é um mundo válido de novo.
@@ -159,9 +164,14 @@ def test_native_world_exports_a_complete_document_that_imports_back(client):
     assert "shops" in report["extension"]["world"]
     state = document["world"]["initialGameState"]
     assert document["world"]["title"] == "Vila do Sal" and state["storySettings"]["worldBackground"] == "Chove sal."
-    kinds = sorted(kind for e in state["entities"].values() for kind in e["components"] if kind != "Order")
+    kinds = sorted(kind for e in state["entities"].values() for kind in e["components"]
+                   if kind not in ("Order", "Template"))
     assert kinds == ["Area", "Faction", "GameMode", "ItemDefinition", "Location", "NPC", "Objective", "Quest",
                      "StoryStart", "TriggerDefinition"]
+    # Definição de mundo sai com a marca `Template`; registro de mapa e de elenco, sem.
+    marked = sorted(kind for e in state["entities"].values() if "Template" in e["components"]
+                    for kind in e["components"] if kind not in ("Order", "Template"))
+    assert marked == ["GameMode", "ItemDefinition", "Quest", "StoryStart", "TriggerDefinition"]
     back = client.post(IMPORT, json={"document": document})
     assert back.status_code == 201, back.text
     twin = client.get(f"/api/scenarios/{back.json()['id']}").json()
@@ -192,5 +202,13 @@ def test_unknown_keys_survive_save_and_go_back_to_the_document(client):
     stored = client.get(f"/api/scenarios/{sid}/world").json()["config"]
     assert "clima_do_futuro" not in stored and stored["_unknown"] == {"clima_do_futuro": {"neve": True}}
     document, report = exported(client, sid)
-    assert document["world"]["initialGameState"]["clima_do_futuro"] == {"neve": True}
-    assert "clima_do_futuro" in report["sections"]
+    # Chave que o motor não conhece não é campo do V38: vai no bloco de extensão, não no topo do documento.
+    state = document["world"]["initialGameState"]
+    assert "clima_do_futuro" not in state and "clima_do_futuro" not in report["sections"]
+    assert state["aidungeonLocal"]["world"]["_unknown"] == {"clima_do_futuro": {"neve": True}}
+    assert "_unknown" in report["extension"]["world"]
+    # E volta inteira ao importar o arquivo aqui.
+    back = client.post(IMPORT, json={"document": document})
+    assert back.status_code == 201, back.text
+    twin = client.get(f"/api/scenarios/{back.json()['id']}/world").json()["config"]
+    assert twin["_unknown"] == {"clima_do_futuro": {"neve": True}}
