@@ -41,6 +41,9 @@ def fetch(path, key, params=None):
         raise GameError(502, "creator_unavailable", "O Voyage não devolveu o rascunho solicitado.") from exc
 
 
+# Raridades do motor cujo id, no documento real, sai sem acento.
+_TIER_NAMES = {"epico": "épico", "lendario": "lendário"}
+
 def _quest_id(source_id):
     # Voyage IDs are case-sensitive; native quest IDs must be lower-case.
     return "v-" + sha256(source_id.encode()).hexdigest()[:24]
@@ -252,8 +255,13 @@ def snap_levels(settings) -> tuple[dict, list[str]]:
     rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
     if not rows:
         return {}, []
-    rows.sort(key=lambda row: (_n(row, "minScore", "min", "threshold") is None,
-                               _n(row, "minScore", "min", "threshold") or 0))
+    def low(row):
+        value = _n(row, "minScore", "min", "threshold")
+        if value is None and "minScore" in row:
+            return (-1, 0)  # formato real: a faixa mais baixa não tem mínimo
+        return (value is None, value or 0)
+
+    rows.sort(key=low)
     first = _s(settings, "firstSuccessfulTierId", "firstSuccessTierId") if isinstance(settings, dict) else ""
     cut = next((i for i, row in enumerate(rows) if first and _s(row, "id", "tierId") == first), None)
     if cut is None:
@@ -759,6 +767,8 @@ def convert_report(document):
                 for field in ("value", "slot", "category", "tier"):
                     if isinstance(row.get(field), (str, int)):
                         item[field] = row[field]
+                if item.get("tier") in _TIER_NAMES:
+                    item["tier"] = _TIER_NAMES[item["tier"]]  # o id real não leva acento
                 damage_type = _s(row, "damageType")
                 if damage_type:
                     item["damage_type"] = damage_type
@@ -1117,6 +1127,9 @@ def _settings(state, config, refs, notes, item_list) -> None:
     rows = []
     for row in stages if isinstance(stages, list) else []:
         low = _i(row, "minScore", "min", "minValue", "threshold")
+        if low is not None and isinstance(row, dict) and "minScore" in row:
+            # O documento real mede o vínculo de -100 a 100; o motor, de 0 a 100.
+            low = max(0, min(100, -((-(low + 100)) // 2)))
         if _s(row, "name") and low is not None:
             entry = {"name": _s(row, "name")[:40], "min": low}
             if _s(row, "id"):

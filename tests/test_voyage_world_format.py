@@ -264,8 +264,9 @@ def test_real_shape_maps_every_section():
     # Seções de regra pelos nomes reais.
     levels = clean["success_levels"]
     assert levels["critical_failure"]["name"] == "Desastre" and levels["mixed"]["name"] == "Raspando"
-    assert clean["relationship_stages"] == [{"name": "Estranho", "min": -100}, {"name": "Conhecido", "min": 0},
-                                            {"name": "Aliado", "min": 50}]
+    # O documento real mede o vínculo de -100 a 100; o motor guarda de 0 a 100.
+    assert clean["relationship_stages"] == [{"name": "Estranho", "min": 0}, {"name": "Conhecido", "min": 50},
+                                            {"name": "Aliado", "min": 75}]
     skills = clean["skill_settings"]
     assert (skills["start_xp"], skills["xp_per_level"], skills["max_level"]) == (0, 35, 8)
     assert (skills["learn_chance"], skills["char_xp_per_level"]) == (0.2, 4)

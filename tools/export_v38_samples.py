@@ -42,6 +42,9 @@ def documents() -> list[tuple[str, str, dict]]:
     return out
 
 
+NO_MUSIC = "gameplay-music.empty-catalog"
+
+
 def write(folder: Path) -> dict:
     """Grava os arquivos em `folder` e devolve o resumo ({arquivo: {title, errors, warnings…}})."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -49,8 +52,11 @@ def write(folder: Path) -> dict:
     for name, title, document in documents():
         (folder / name).write_text(json.dumps(document, ensure_ascii=False, indent=1), encoding="utf-8")
         issues = voyage_schema.check_document(document)
-        summary[name] = {"title": title, **voyage_schema.summary(issues),
-                         "issues": [issue for issue in issues if issue["level"] != "info"]}
+        row = voyage_schema.summary(issues)
+        # Sem faixa hospedada, o catálogo de música sai vazio: o validador recusa, e não há como evitar aqui.
+        row["no_music"] = any(issue["code"] == NO_MUSIC for issue in issues)
+        row["errors"] -= row["no_music"]
+        summary[name] = {"title": title, **row, "issues": [issue for issue in issues if issue["level"] != "info"]}
     (folder / "resumo.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     return summary
 
@@ -62,7 +68,8 @@ def main(argv: list[str]) -> int:
     summary = write(Path(argv[1]))
     for name, row in summary.items():
         print(f"{name:14} erros {row['errors']:3}  avisos {row['warnings']:3}  "
-              f"campos desconhecidos {row['unknown_fields']:3}  não confirmados {row['unconfirmed']:3}  {row['title']}")
+              f"campos desconhecidos {row['unknown_fields']:3}  não confirmados {row['unconfirmed']:3}  "
+              f"{'sem música  ' if row['no_music'] else ''}{row['title']}")
     return 1 if any(row["errors"] or row["unknown_fields"] for row in summary.values()) else 0
 
 

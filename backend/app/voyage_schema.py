@@ -266,10 +266,10 @@ COMPONENTS = {
     }, unknown=("isDefault",), template=True),
     "Trait": _component({
         "name": opt(S), "description": opt(S), "traitNarrativeEffects": opt(S),
-        "attributes": opt(arr(_MODIFIER("attribute"))), "skills": req(arr(_MODIFIER("skill")), []),
+        "attributes": req(arr(_MODIFIER("attribute")), []), "skills": req(arr(_MODIFIER("skill")), []),
         "resources": req(arr(_MODIFIER("resource")), []), "requirements": live(("requirements",), []),
         "unlockedBy": req(arr(S), []), "excludedBy": req(arr(S), []), "startingItems": req(arr(_ITEM_ROW), []),
-        "abilities": opt(arr(S)),
+        "abilities": req(arr(S), []),
     }, unknown=("category",), template=True, owner=("TraitCategory", "traits"), owned=True),
     "TraitCategory": _component({
         "name": opt(S), "description": opt(S), "maxSelections": req(N, 1), "traits": req(arr(S), []),
@@ -351,7 +351,8 @@ SECTIONS = {
     }, unknown=("attributes",)), None),
     "combatSettings": req(obj({
         "tierXPRewards": req(obj({tier: req(N, 0) for tier in _XP_TIERS}), {tier: 0 for tier in _XP_TIERS}),
-        "abilityCooldown": req(N, 3),
+        "abilityCooldown": req(N, 3), "abilityBonus": req(N, 0), "npcDailyHealingAmount": req(N, 0),
+        "damageTypes": req(arr(S), []), "damageTypePresentation": req(rec(obj({"emoji": opt(S, MESSAGE)})), {}),
         "abilityTiers": opt(arr(obj({"id": req(S, ""), "name": req(S, ""), "cooldown": req(N, 0),
                                      "bonus": req(N, 0), "guidance": opt(S, MESSAGE)})), MESSAGE),
         "defaultTierId": opt(S, MESSAGE),
@@ -366,11 +367,11 @@ SECTIONS = {
         "itemSlots": req(arr(obj({"slot": req(S, ""), "category": req(S, ""), "quantity": req(N, 1)})), []),
         "startingItems": req(arr(_ITEM_ROW), []),
         "tierGenerationEnabled": opt(B, MESSAGE), "imageGenerationEnabled": opt(B, MESSAGE),
-        "tiers": opt(rec(obj({
+        "tiers": req(rec(obj({
             "displayName": req(S, ""), "color": req(S, ""), "description": req(S, ""),
             "rarityGuidance": req(S, ""), "generationAllowed": req(B, False),
-            "valueRange": req(obj({"min": req(N, 0)}, complete=False), {"min": 0}),
-        }, complete=False)), MESSAGE),
+            "valueRange": req(obj({"min": req(N, 0), "max": req(N, 0)}, complete=False), {"min": 0, "max": 0}),
+        }, complete=False)), {}),
     }, unknown=("currency",), complete=False), None),
     "otherSettings": req(obj({
         "npcHealthPerLevel": req(N, 10), "npcMinHealth": req(N, 1),
@@ -378,7 +379,7 @@ SECTIONS = {
     }), None),
     "progressionSettings": req(obj({
         "startingCharacterLevelUpRequirement": req(N, 100), "extraRequiredXPPerCharacterLevel": req(N, 50),
-        "maxCharacterLevel": req(N, 20), "abilityPointEveryLevels": req(N, 1), "abilityPointsPerGrant": req(N, 0),
+        "maxCharacterLevel": req(N, 20), "abilityPointEveryLevels": req(N, 1), "abilityPointsPerGrant": req(N, 1),
         "attributePointEveryLevels": req(N, 4), "attributePointsPerGrant": req(N, 2),
         "maxAttributeValue": req(N, 20), "traitPickEveryLevels": req(N, 3), "traitPicksPerGrant": req(N, 1),
         "locationDiscoveryXP": req(N, 25), "levelUpTraitPool": req(arr(S), []),
@@ -419,8 +420,11 @@ SECTIONS_REFUSED = ("musicSettings",)
 
 # O que as respostas do validador não dizem. Vai para a documentação e para o relatório.
 NOT_STATED = (
-    "combatSettings: a mensagem foi cortada depois de `abilityCooldown` (obrigatórios) e de `defaultTierId` "
-    "(opcionais); onde se declaram os tipos de dano também não aparece.",
+    "combatSettings: a mensagem foi cortada depois de `defaultTierId` (opcionais). Os obrigatórios "
+    "`abilityBonus`, `npcDailyHealingAmount`, `damageTypes` e `damageTypePresentation` vieram na segunda rodada.",
+    "gameplayMusicSettings: o validador exige ao menos uma família com uma variante que tenha endereço HTTPS. "
+    "Um mundo feito aqui não tem faixa hospedada, então sai com o catálogo vazio e esse erro.",
+    "Trait.skills[].skill: o validador avisa 'No allowed IDs exist yet' e não diz onde as perícias são declaradas.",
     "successLevelSettings.tiers[]: os campos opcionais (a mensagem pede 'images', sem dar o nome do campo).",
     "itemSettings.tiers[*]: a mensagem foi cortada em `valueRange: { min, m…`.",
     "gameplayMusicSettings: a mensagem foi cortada dentro de `tracks[*].variants[].recordingNames`.",
@@ -692,9 +696,63 @@ def _rules(state: dict, issues) -> None:
         if not tiers or levels.get("firstSuccessfulTierId") not in ids or not whole or not named:
             _issue(issues, "error", "success-level-settings", "$.successLevelSettings",
                    "Defina a primeira faixa de sucesso e faixas com nome, limites inteiros e prompt.")
+        # Segunda rodada do validador: só a faixa mais baixa fica sem mínimo e só a mais alta sem máximo.
+        for index, tier in enumerate(tiers):
+            if (tier.get("minScore") is None) != (index == 0) and "minScore" in tier:
+                _issue(issues, "error", "success-level-settings", f"$.successLevelSettings.tiers[{index}].minScore",
+                       "Só a faixa mais baixa fica sem pontuação mínima.")
+            if (tier.get("maxScore") is None) != (index == len(tiers) - 1) and "maxScore" in tier:
+                _issue(issues, "error", "success-level-settings", f"$.successLevelSettings.tiers[{index}].maxScore",
+                       "Só a faixa mais alta fica sem pontuação máxima.")
+    stages = [stage for stage in state.get("relationshipStages") or [] if isinstance(stage, dict)
+              and _number(stage.get("minScore")) and _number(stage.get("maxScore"))] \
+        if isinstance(state.get("relationshipStages"), list) else []
+    if stages:
+        want = -100
+        for stage in sorted(stages, key=lambda row: row["minScore"]):
+            if stage["minScore"] > want:
+                _issue(issues, "error", "invariant.relationship-stage-gap", "$.relationshipStages",
+                       f"Os estágios precisam cobrir de -100 a 100. Falta de {want} a {stage['minScore'] - 1}.")
+            want = max(want, stage["maxScore"] + 1)
+        if want <= 100:
+            _issue(issues, "error", "invariant.relationship-stage-gap", "$.relationshipStages",
+                   f"Os estágios precisam cobrir de -100 a 100. Falta de {want} a 100.")
+    grant = (state.get("progressionSettings") or {}).get("abilityPointsPerGrant") \
+        if isinstance(state.get("progressionSettings"), dict) else None
+    if grant is not None and not (type(grant) is int and grant > 0):
+        _issue(issues, "error", "invariant.progression-abilityPointsPerGrant",
+               "$.progressionSettings.abilityPointsPerGrant", "abilityPointsPerGrant precisa ser um inteiro positivo.")
     tiers = (state.get("itemSettings") or {}).get("tiers") if isinstance(state.get("itemSettings"), dict) else None
-    if tiers is not None and not isinstance(tiers, dict):
+    if isinstance(state.get("itemSettings"), dict) and not isinstance(tiers, dict):
         _issue(issues, "error", "item-tier", "$.itemSettings.tiers", "As faixas de item precisam ser um objeto.")
+    elif isinstance(tiers, dict):
+        if not 1 <= len(tiers) <= 10:
+            _issue(issues, "error", "item-tier", "$.itemSettings.tiers", "Configure de 1 a 10 faixas de item.")
+        for key, tier in tiers.items():
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", key):
+                _issue(issues, "error", "item-tier", f"$.itemSettings.tiers.{key}",
+                       "O id da faixa leva de 1 a 48 letras minúsculas, números, _ ou -, começando por letra.")
+            for name in ("description", "rarityGuidance"):
+                text = tier.get(name) if isinstance(tier, dict) else None
+                if isinstance(text, str) and not 1 <= len(text) <= 2000:
+                    _issue(issues, "error", "item-tier", f"$.itemSettings.tiers.{key}.{name}",
+                           "O texto precisa ter de 1 a 2000 caracteres.")
+    music = state.get("gameplayMusicSettings")
+    tracks = music.get("tracks") if isinstance(music, dict) else None
+    if isinstance(tracks, dict):
+        if not tracks:
+            _issue(issues, "error", "gameplay-music.empty-catalog", "$.gameplayMusicSettings.tracks",
+                   "O Voyage exige ao menos uma família de música.")
+        for key, family in tracks.items():
+            variants = family.get("variants") if isinstance(family, dict) else None
+            at = f"$.gameplayMusicSettings.tracks.{key}.variants"
+            if isinstance(variants, list) and not variants:
+                _issue(issues, "error", "gameplay-music.empty-variants", at, "A família precisa de ao menos uma variante.")
+            for index, variant in enumerate(variants if isinstance(variants, list) else []):
+                urls = [variant.get(name) for name in ("url", "narrationUrl")] if isinstance(variant, dict) else []
+                if not any(isinstance(url, str) and url.startswith("https://") for url in urls):
+                    _issue(issues, "error", "gameplay-music.variant-without-url", f"{at}[{index}]",
+                           "A variante precisa de ao menos um endereço HTTPS.")
 
 
 def _kinds(entity) -> list[str]:
@@ -811,11 +869,40 @@ def _references(state, entities, by_kind, issues) -> None:
         _ref(issues, base(key, "Location") + ".region", row.get("region"), by_kind.get("Region", {}), "Região")
     for key, row in each("Region"):
         _ref(issues, base(key, "Region") + ".realm", row.get("realm"), by_kind.get("Realm", {}), "Reino")
-    slots = {row.get("slot") for row in (state.get("itemSettings") or {}).get("itemSlots") or []
-             if isinstance(row, dict)} if isinstance(state.get("itemSettings"), dict) else set()
+    item_settings = state.get("itemSettings") if isinstance(state.get("itemSettings"), dict) else {}
+    slot_rows = [row for row in item_settings.get("itemSlots") or [] if isinstance(row, dict)]
+    slots = {row.get("slot"): row.get("category") for row in slot_rows}
+    categories = item_settings.get("itemCategories") if isinstance(item_settings.get("itemCategories"), list) else []
+    for index, row in enumerate(slot_rows):
+        if isinstance(row.get("category"), str) and row["category"] not in categories:
+            _issue(issues, "warning", "invariant.invalid-reference", f"$.itemSettings.itemSlots[{index}].category",
+                   f'Categoria "{row["category"]}" não está em itemCategories.')
     for key, row in each("ItemDefinition"):
         _ref(issues, base(key, "ItemDefinition") + ".slot", row.get("slot"), dict.fromkeys(slots), "Espaço",
              "invariant.invalid-choice")
+        wanted = slots.get(row.get("slot")) if isinstance(row.get("slot"), str) else None
+        if isinstance(wanted, str) and isinstance(row.get("category"), str) and row["category"] != wanted:
+            _issue(issues, "warning", "invariant.invalid-choice", base(key, "ItemDefinition") + ".slot",
+                   f'O espaço "{row["slot"]}" é da categoria "{wanted}", e o item é "{row["category"]}".')
+    cap = (state.get("attributeSettings") or {}).get("maxStartingAttribute") \
+        if isinstance(state.get("attributeSettings"), dict) else None
+    for key, row in each("PremadeCharacter"):
+        for name, value in (row.get("attributes") or {}).items() if isinstance(row.get("attributes"), dict) else []:
+            if _number(cap) and _number(value) and value > cap:
+                _issue(issues, "error", "invariant.premade-attribute-cap",
+                       f"{base(key, 'PremadeCharacter')}.attributes.{name}",
+                       f"{name} {value} passa do limite inicial ({cap}).")
+    size = (state.get("locationSettings") or {}).get("regionSize") \
+        if isinstance(state.get("locationSettings"), dict) else None
+    for key, row in each("Location"):
+        for axis in ("x", "y"):
+            if _number(size) and size > 0 and _number(row.get(axis)) and abs(row[axis]) > size / 2:
+                _issue(issues, "warning", "invariant.invalid-map", f"{base(key, 'Location')}.{axis}",
+                       f"{axis} {row[axis]} fica fora da região ({size / 2:g} do centro).")
+    skills = {row.get("name") for row in by_kind.get("Skill", {}).values()} | set(by_kind.get("Skill", {}))
+    damage_types = (state.get("combatSettings") or {}).get("damageTypes") \
+        if isinstance(state.get("combatSettings"), dict) else None
+    damage_types = damage_types if isinstance(damage_types, list) else []
     names = (state.get("attributeSettings") or {}).get("attributeNames") \
         if isinstance(state.get("attributeSettings"), dict) else None
     names = dict.fromkeys(name for name in names if isinstance(name, str)) if isinstance(names, list) else {}
@@ -837,6 +924,10 @@ def _references(state, entities, by_kind, issues) -> None:
             if isinstance(entry, dict):
                 _ref(issues, f"{at}.attributes[{index}].attribute", entry.get("attribute"), names, "Atributo",
                      "invariant.invalid-choice")
+        for index, entry in enumerate(row.get("skills") if isinstance(row.get("skills"), list) else []):
+            if isinstance(entry, dict) and isinstance(entry.get("skill"), str) and entry["skill"] not in skills:
+                _issue(issues, "warning", "invariant.invalid-reference", f"{at}.skills[{index}].skill",
+                       f'Perícia "{entry["skill"]}" não é uma perícia declarada neste documento.')
         item_rows(at + ".startingItems", row.get("startingItems"))
         id_list(at + ".abilities", row.get("abilities"), abilities, "Habilidade")
         id_list(at + ".excludedBy", row.get("excludedBy"), traits, "Traço")
@@ -848,9 +939,10 @@ def _references(state, entities, by_kind, issues) -> None:
     for key, row in each("NPCType"):
         for field in ("vulnerabilities", "resistances", "immunities"):
             for index, damage in enumerate(row.get(field) if isinstance(row.get(field), list) else []):
-                # O validador respondeu "No allowed IDs exist yet": o registro dos tipos de dano não foi dito.
-                _issue(issues, "warning", "invariant.invalid-reference", f"{base(key, 'NPCType')}.{field}[{index}]",
-                       f'Tipo de dano "{damage}": onde os tipos de dano são declarados não foi dito pelo validador.')
+                if damage not in damage_types:
+                    _issue(issues, "warning", "invariant.invalid-reference",
+                           f"{base(key, 'NPCType')}.{field}[{index}]",
+                           f'Tipo de dano "{damage}" não está em combatSettings.damageTypes.')
     for key, row in each("StoryStart"):
         at = base(key, "StoryStart")
         id_list(at + ".locations", row.get("locations"), locations, "Local")

@@ -333,11 +333,26 @@ Um campo só é obrigatório no esquema se uma mensagem do validador o cobrou. O
 
 **Corrigido na importação:** lê os nomes e formas reais primeiro. Continua lendo, como variante tolerada, o que lia antes: `description` em vez de `basicInfo`, `personality` em texto, `Trait.category`, `startingPicks`, `Quest.objectives` em lista, `Objective.name` e `completed`, `Arc.name`/`premise`/`conclusion`/`minQuests`, `StoryStart.location`, `minLevel`, os nomes antigos de recurso, as condições com `location`/`item`/`quest` e os efeitos `party-add`, `party-remove`, `quest-fail` e `faction-reputation`. Regras iguais ao padrão do motor daqui não são gravadas como regra do mundo.
 
-**Resultado local** (`tools/export_v38_samples.py`, sem rede): os três mundos iniciais, com e sem o bloco, e a amostra saem com **zero erros e zero campos desconhecidos**. Os avisos que sobram são dois, e não dá para tirar sem inventar conteúdo: NPC sem `type` (aqui o tipo de NPC é opcional) e as listas de dano do `NPCType` (o validador não disse onde os tipos de dano se declaram).
+**Segunda e terceira passadas no validador (14/12).** Com os nomes certos, o validador passou a checar regras entre seções, que as primeiras respostas não mostravam. A exportação corrigida caiu de 175 para 16 erros, depois 3, depois 1:
+
+- `combatSettings` exige `abilityBonus`, `npcDailyHealingAmount`, `damageTypes` e `damageTypePresentation`. Os tipos de dano se declaram ali: a exportação lista os que os tipos de criatura do mundo usam.
+- `relationshipStages` precisa cobrir de -100 a 100. O vínculo do motor vai de 0 a 100, então a exportação converte (`2·v − 100`) e a importação desfaz a conta quando o campo é `minScore`.
+- Em `successLevelSettings.tiers`, só a faixa mais baixa fica sem `minScore` e só a mais alta sem `maxScore` (`null`).
+- `itemSettings.tiers` é obrigatório: de 1 a 10 faixas, id sem acento (`epico`, `lendario`), `description` e `rarityGuidance` com texto. Saem as cinco raridades do motor; as faixas de valor são escolha nossa.
+- `progressionSettings.abilityPointsPerGrant` precisa ser inteiro positivo.
+- O atributo de um personagem pronto não pode passar de `maxStartingAttribute`: o limite sobe até caber o maior.
+- A categoria de cada espaço de equipamento precisa estar em `itemCategories` e ser a do item que o ocupa.
+- `Location.x`/`y` ficam a no máximo meio `regionSize` do centro da região. Região maior que isso sai em escala (o desenho se mantém; a posição exata viaja no bloco de extensão).
+- `Trait.attributes` e `Trait.abilities` são obrigatórios (lista vazia serve).
+
+**Resultado no validador real.** A amostra dos testes (`tests/voyage_samples.rich_world`) passa nos estágios `draft` e `publish` com **0 erros e 0 avisos**. Os três mundos iniciais, com e sem o bloco, saem com **1 erro**, o mesmo nos três: `gameplay-music.empty-catalog`. O Voyage exige ao menos uma família de música, com uma variante que tenha endereço HTTPS. Um mundo feito aqui não tem faixa hospedada em endereço público, e a exportação não inventa uma: o relatório avisa o autor, e a faixa tem de ser enviada no Studio. Os avisos que sobram são NPC sem `type` (aqui o tipo é opcional), a perícia citada por traço (o validador responde "No allowed IDs exist yet" e não diz onde perícias se declaram) e o bloco `aidungeonLocal`.
+
+**Resultado local** (`tools/export_v38_samples.py`, sem rede): o conferidor aplica as mesmas regras e dá o mesmo resultado: zero erros além do da música (marcado como "sem música" no resumo) e zero campos desconhecidos.
 
 **O validador não disse** (marcado no código em `voyage_schema.NOT_STATED`, e avisado pelo conferidor como "não confirmado"):
 
-- o resto de `combatSettings` (a mensagem veio cortada) e onde se declaram os tipos de dano;
+- os campos opcionais de `combatSettings` depois de `defaultTierId` (a mensagem veio cortada);
+- onde se declaram as perícias que um traço cita;
 - os campos opcionais de `successLevelSettings.tiers[]` e a forma completa de `itemSettings.tiers` e de `gameplayMusicSettings` (mensagens cortadas);
 - os efeitos `player-resource`, `player-skill`, `player-attribute` e `player-traits` (nome cortado na mensagem) e todas as condições além de `party-location`, `quest-status`, `player-item`, `time-of-day`, `action`, `game-tick` e `player-resource`;
 - os campos opcionais que nenhum documento nosso enviou. Uma mensagem de erro só lista o obrigatório que falta. Por isso não sabemos onde ficam a descrição, o XP e o arco de uma missão, o valor e o dano de um item, o modo padrão, o modo e os itens de um início;

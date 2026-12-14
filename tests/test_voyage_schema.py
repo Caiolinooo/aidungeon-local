@@ -28,6 +28,15 @@ def errors(issues) -> list:
     return [issue for issue in issues if issue["level"] == "error"]
 
 
+# O Voyage exige uma faixa de música com endereço HTTPS. Um mundo feito aqui não tem faixa
+# hospedada: é o único erro que a exportação não tem como evitar, e ela o diz no relatório.
+NO_MUSIC = "gameplay-music.empty-catalog"
+
+
+def own_errors(issues) -> list:
+    return [issue for issue in errors(issues) if issue["code"] != NO_MUSIC]
+
+
 def unknown(issues) -> list:
     return [issue for issue in issues if issue["code"] == "schema.unknown-field"]
 
@@ -88,9 +97,8 @@ def test_the_names_we_used_to_assume_are_listed_as_refused():
 def test_the_real_shape_sample_passes_and_the_old_shape_does_not():
     issues = voyage_schema.check_document(rich_world())
     assert errors(issues) == [] and unknown(issues) == []
-    # Os três avisos são os tipos de dano do NPCType: o validador não disse onde eles se declaram.
-    assert {issue["path"].split(".")[-1] for issue in issues if issue["level"] == "warning"} == {
-        "vulnerabilities[0]", "resistances[0]", "immunities[0]"}
+    # Os tipos de dano estão em combatSettings.damageTypes: nenhum aviso sobra.
+    assert [issue for issue in issues if issue["level"] == "warning"] == []
     old = voyage_schema.check_document(legacy_world())
     summary = voyage_schema.summary(old)
     assert summary["errors"] > 100 and summary["unknown_fields"] > 50
@@ -234,8 +242,8 @@ def test_fill_gives_what_the_export_creates_its_required_fields():
     trait = {"name": "Novo"}
     voyage_schema.fill_component("Trait", trait)
     # Com `Template`, `requirements` não é cobrado: fica de fora.
-    assert trait == {"name": "Novo", "skills": [], "resources": [], "unlockedBy": [], "excludedBy": [],
-                     "startingItems": []}
+    assert trait == {"name": "Novo", "attributes": [], "skills": [], "resources": [], "unlockedBy": [],
+                     "excludedBy": [], "startingItems": [], "abilities": []}
     quest = {}
     voyage_schema.fill_component("Quest", quest, template=False)
     assert quest == {"questSource": "", "questLocation": "", "creationTick": 0, "detailType": "basic"}
@@ -245,9 +253,9 @@ def test_fill_gives_what_the_export_creates_its_required_fields():
         result: {"endCondition": result, "instructions": ""} for result in ("win", "lose", "end")}}
     whole = {}
     voyage_schema.fill_sections(whole)
-    assert errors(voyage_schema.check({**whole, "entities": {}})) == [
-        issue for issue in errors(voyage_schema.check({**whole, "entities": {}}))
-        if issue["code"] == "success-level-settings"]
+    # O padrão do esquema dá a forma; faixas de desfecho, raridades e música são do mundo e ficam por preencher.
+    assert {issue["code"] for issue in errors(voyage_schema.check({**whole, "entities": {}}))} == {
+        "success-level-settings", "item-tier", NO_MUSIC}
 
 
 # --- 3. o que a exportação escreve ---------------------------------------------------------
@@ -258,12 +266,16 @@ def test_starter_world_exports_with_no_error_and_no_unknown_field(index, extensi
     document, report = voyage_export.to_v38(starter(index), None, extension=extension)
     state = state_of(document)
     issues = voyage_schema.check(state)
-    assert errors(issues) == [], errors(issues)[:5]
+    assert own_errors(issues) == [], own_errors(issues)[:5]
+    # O único erro é o da música, e o relatório avisa o autor.
+    assert [issue["code"] for issue in errors(issues)] == [NO_MUSIC]
+    assert any("faixa de música" in note for note in report["notes"])
     assert unknown(issues) == [], unknown(issues)[:5]
     assert ("aidungeonLocal" in state) is extension
-    # Os avisos que sobram são só os que este jogo não tem como evitar sem inventar conteúdo.
+    # Os avisos que sobram são só os que este jogo não tem como evitar sem inventar conteúdo:
+    # NPC sem tipo, área atual e perícia de traço (o validador não diz onde perícias se declaram).
     assert {issue["path"].split(".")[-1].split("[")[0] for issue in issues if issue["level"] == "warning"} <= {
-        "type", "currentArea", "vulnerabilities", "resistances", "immunities"}
+        "type", "currentArea", "skill"}
     for name, field in voyage_schema.SECTIONS.items():
         if field.required:
             assert name in state, name
@@ -283,10 +295,29 @@ def test_starter_export_builds_the_sections_from_the_world_and_invents_nothing()
     # As oito faixas do motor, com a primeira de sucesso; limites inteiros.
     tiers = state["successLevelSettings"]["tiers"]
     assert len(tiers) == 8 and state["successLevelSettings"]["firstSuccessfulTierId"] == "mixed"
-    assert all(type(tier["minScore"]) is int and type(tier["maxScore"]) is int and tier["prompt"] for tier in tiers)
+    assert all(tier["prompt"] for tier in tiers)
+    # Só a mais baixa fica sem mínimo e só a mais alta sem máximo.
+    assert [tier["minScore"] for tier in tiers] == [None, 1, 2, 3, 4, 5, 6, 7]
+    assert [tier["maxScore"] for tier in tiers] == [0, 1, 2, 3, 4, 5, 6, None]
     assert set(state["skillSettings"]["skillXPRewards"]) == {tier["id"] for tier in tiers}
     stages = state["relationshipStages"]
     assert [stage["maxScore"] for stage in stages[:-1]] == [stage["minScore"] - 1 for stage in stages[1:]]
+    # O vínculo do motor (0 a 100) sai na escala real, cobrindo de -100 a 100.
+    assert (stages[0]["minScore"], stages[-1]["maxScore"]) == (-100, 100)
+    assert [stage["minScore"] for stage in stages] == [-100, -70, -40, -10, 20, 50, 80]
+    # Tipos de dano que o mundo usa, raridades do motor com id sem acento, limite que cabe os prontos.
+    used = {name for entity in state["entities"].values() for field in ("resistances", "vulnerabilities", "immunities")
+            for name in entity["components"].get("NPCType", {}).get(field, [])}
+    assert used and used <= set(state["combatSettings"]["damageTypes"])
+    assert list(state["itemSettings"]["tiers"]) == ["comum", "incomum", "raro", "epico", "lendario"]
+    top = max(value for entity in state["entities"].values()
+              for value in entity["components"].get("PremadeCharacter", {}).get("attributes", {}).values())
+    assert state["attributeSettings"]["maxStartingAttribute"] == max(15, top)
+    half = state["locationSettings"]["regionSize"] / 2
+    assert all(abs(entity["components"]["Location"][axis]) <= half for entity in state["entities"].values()
+               if "Location" in entity["components"] for axis in ("x", "y") if axis in entity["components"]["Location"])
+    categories = state["itemSettings"]["itemCategories"]
+    assert all(slot["category"] in categories for slot in state["itemSettings"]["itemSlots"])
     assert state["endGame"]["win"] == {"endCondition": "win", "instructions": config["end_game"]["win"]["instructions"]}
     assert state["death"] == {"permadeath": False, "instructions": config["death"]["instructions"]}
     titles = config["level_progression"]["titles"]
@@ -331,7 +362,7 @@ def test_starter_world_comes_back_whole_and_exports_to_an_equal_document(index):
     second, report = voyage_export.to_v38(back, first)
     assert second == first
     assert report["changed"] == report["added"] == report["removed"] == report["sections"] == []
-    assert errors(voyage_schema.check_document(second)) == []
+    assert own_errors(voyage_schema.check_document(second)) == []
 
 
 def test_pure_starter_export_is_still_a_world_this_game_opens():
@@ -445,8 +476,9 @@ def test_editing_sections_of_a_real_shape_document_writes_the_real_names():
     config["skill_settings"] = {**config["skill_settings"], "max_level": 9}
     config["level_progression"] = {**config["level_progression"], "first_level_xp": 150, "quest_xp": 80,
                                    "titles": [{"level": 4, "title": "Piloto"}]}
-    config["relationship_stages"] = [{"name": "Estranho", "min": -100}, {"name": "Conhecido", "min": 10},
-                                     {"name": "Aliado", "min": 60}]
+    # O motor mede o vínculo de 0 a 100: 55 e 80 saem como 10 e 60 na escala real.
+    config["relationship_stages"] = [{"name": "Estranho", "min": 0}, {"name": "Conhecido", "min": 55},
+                                     {"name": "Aliado", "min": 80}]
     config["end_game"] = {**config["end_game"], "end": {"instructions": "Feche com a maré baixa."}}
     config["death"] = {"permadeath": True, "instructions": "Fim.", "dying_turns": 2}
     config["attribute_names"] = {**config["attribute_names"], "con": {"name": "Fibra"}}
@@ -529,7 +561,7 @@ def test_trigger_without_a_real_form_goes_out_inert_and_says_so():
     notes = " ".join(report["notes"])
     assert "efeito quest não tem forma" in notes and "condição outcome não tem forma" in notes
     assert "saiu sem efeitos" in notes
-    assert errors(voyage_schema.check_document(document)) == []
+    assert own_errors(voyage_schema.check_document(document)) == []
     # No bloco, os dois voltam inteiros.
     again = imported(document)["world_config"]["triggers"]
     assert [row["id"] for row in again] == ["falha", "desfecho"] and len(again[1]["when"]) == 2
@@ -560,8 +592,10 @@ def test_samples_script_writes_every_document_and_the_local_result(tmp_path, cap
         assert state["heroesVersion"] == 38 and state["entities"]
         assert ("aidungeonLocal" in state) is name.endswith("-ext.json")
         assert summary[name]["errors"] == 0 and summary[name]["unknown_fields"] == 0
+        # Mundo feito aqui sai sem música (o resumo marca); a amostra tem a faixa dela.
+        assert summary[name]["no_music"] is (name != "amostra.json")
         # O resumo é o que o conferidor diz do arquivo gravado.
-        assert voyage_schema.summary(voyage_schema.check_document(document))["errors"] == 0
+        assert own_errors(voyage_schema.check_document(document)) == []
     assert json.loads((out / "amostra.json").read_text(encoding="utf-8")) == rich_world()
     printed = capsys.readouterr().out
     assert "w0-ext.json" in printed and "amostra.json" in printed

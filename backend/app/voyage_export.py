@@ -65,6 +65,30 @@ _MAX_TAGS, _TAG_CHARS = 10, 25
 _OPS = {"eq": "equals", "ne": "notEquals", "lt": "lessThan", "lte": "lessThanOrEqual",
         "gt": "greaterThan", "gte": "greaterThanOrEqual"}
 _TRAIT_FLAG = "traço:"
+# As cinco raridades do motor (item_meta.TIERS). O formato real exige de 1 a 10 faixas, com texto e
+# id sem acento; as faixas de valor são escolha nossa, o motor não tem preço por raridade.
+TIER_IDS = {"épico": "epico", "lendário": "lendario"}
+_ITEM_TIERS = {
+    "comum": {"displayName": "Comum", "color": "#9ca3af", "generationAllowed": True,
+              "description": "Coisa do dia a dia: ferramenta, comida, roupa, arma simples.",
+              "rarityGuidance": "A maior parte do que se acha ou se compra.", "valueRange": {"min": 0, "max": 50}},
+    "incomum": {"displayName": "Incomum", "color": "#22c55e", "generationAllowed": True,
+                "description": "Peça bem-feita ou especializada, melhor que a comum.",
+                "rarityGuidance": "Aparece com artesãos, guardas e em achados bons.",
+                "valueRange": {"min": 50, "max": 250}},
+    "raro": {"displayName": "Raro", "color": "#3b82f6", "generationAllowed": True,
+             "description": "Item notável, com uma qualidade que muda o que o dono consegue fazer.",
+             "rarityGuidance": "Recompensa de missão, tesouro guardado ou obra de mestre.",
+             "valueRange": {"min": 250, "max": 1000}},
+    "epico": {"displayName": "Épico", "color": "#a855f7", "generationAllowed": True,
+              "description": "Item de fama, com história própria e poder evidente.",
+              "rarityGuidance": "Um por região, no máximo: em mãos de chefes ou em lugares perigosos.",
+              "valueRange": {"min": 1000, "max": 5000}},
+    "lendario": {"displayName": "Lendário", "color": "#f59e0b", "generationAllowed": False,
+                 "description": "Item único, do qual as pessoas do mundo já ouviram falar.",
+                 "rarityGuidance": "Só entra na história por decisão do autor ou no fim de um arco.",
+                 "valueRange": {"min": 5000, "max": 50000}},
+}
 _KIND_OF_CARD = {"character": "NPC", "location": "Location", "other": "WorldLore", "skill": "Skill"}
 _SECTION_KIND = {
     "items": "ItemDefinition", "premade_characters": "PremadeCharacter", "powers": "Ability",
@@ -117,6 +141,11 @@ def _put(component: dict, names: tuple, value) -> bool:
     else:
         component[key] = value
     return True
+
+
+def _bond_out(value):
+    """Vínculo do motor (0 a 100) na escala do documento real (-100 a 100)."""
+    return max(-100, min(100, int(round(value * 2 - 100))))
 
 
 def _number(value) -> bool:
@@ -348,6 +377,77 @@ class _Export:
             for name, field in voyage_schema.SECTIONS.items():
                 if field.required and name not in self.state:
                     self.state[name] = self._build(name)
+            self._reconcile()
+
+    def _reconcile(self) -> None:
+        """Acerta o que o validador cobra entre seções e entidades, num documento feito aqui.
+
+        Nada de história é inventado: os tipos de dano e as categorias são os que o
+        mundo já usa, e o limite de atributo sobe até caber o personagem pronto.
+        """
+        def rows(kind):
+            return [entity["components"][kind] for entity in self.entities.values() if isinstance(entity, dict)
+                    and isinstance(entity.get("components"), dict) and isinstance(entity["components"].get(kind), dict)]
+
+        combat = self.state.get("combatSettings")
+        if isinstance(combat, dict):
+            types = [name for name in combat.get("damageTypes") or [] if isinstance(name, str)]
+            for row in rows("NPCType"):
+                for field in ("resistances", "vulnerabilities", "immunities"):
+                    for name in row.get(field) if isinstance(row.get(field), list) else []:
+                        if isinstance(name, str) and name and name not in types:
+                            types.append(name)
+            combat["damageTypes"] = types
+        attributes = self.state.get("attributeSettings")
+        if isinstance(attributes, dict) and _number(attributes.get("maxStartingAttribute")):
+            top = max((value for row in rows("PremadeCharacter") if isinstance(row.get("attributes"), dict)
+                       for value in row["attributes"].values() if _number(value)), default=0)
+            if top > attributes["maxStartingAttribute"]:
+                attributes["maxStartingAttribute"] = top
+        items = self.state.get("itemSettings")
+        if isinstance(items, dict) and isinstance(items.get("itemSlots"), list):
+            used: dict[str, dict[str, int]] = {}
+            for row in rows("ItemDefinition"):
+                if row.get("tier") in TIER_IDS:
+                    row["tier"] = TIER_IDS[row["tier"]]
+                if isinstance(row.get("slot"), str) and isinstance(row.get("category"), str) and row["category"]:
+                    count = used.setdefault(row["slot"], {})
+                    count[row["category"]] = count.get(row["category"], 0) + 1
+            categories = [name for name in items.get("itemCategories") or [] if isinstance(name, str)]
+            for slot in items["itemSlots"]:
+                if not isinstance(slot, dict):
+                    continue
+                count = used.get(slot.get("slot"))
+                if count:
+                    # O espaço é da categoria dos itens que o ocupam (a mais comum, se houver mais de uma).
+                    slot["category"] = max(sorted(count), key=lambda name: count[name])
+                if isinstance(slot.get("category"), str) and slot["category"] not in categories:
+                    categories.append(slot["category"])
+            items["itemCategories"] = categories
+        size = (self.state.get("locationSettings") or {}).get("regionSize") \
+            if isinstance(self.state.get("locationSettings"), dict) else None
+        if _number(size) and size > 0:
+            by_region: dict[str, list[dict]] = {}
+            for row in rows("Location"):
+                if _number(row.get("x")) and _number(row.get("y")):
+                    by_region.setdefault(str(row.get("region") or ""), []).append(row)
+            squeezed = 0
+            for places in by_region.values():
+                far = max(max(abs(row["x"]), abs(row["y"])) for row in places)
+                if far > size / 2:
+                    # A região real tem tamanho fixo: os locais mantêm o desenho, em escala menor.
+                    for row in places:
+                        row["x"], row["y"] = round(row["x"] * size / 2 / far, 3), round(row["y"] * size / 2 / far, 3)
+                    squeezed += 1
+            if squeezed:
+                self.report["notes"].append(
+                    f"{squeezed} região(ões) maior(es) que {size:g} km: os locais saíram em escala para caber. "
+                    "A posição exata viaja no bloco de extensão.")
+        music = self.state.get("gameplayMusicSettings")
+        if isinstance(music, dict) and not music.get("tracks"):
+            self.report["notes"].append(
+                "O Voyage exige ao menos uma faixa de música com endereço HTTPS, e este mundo não tem faixa "
+                "hospedada. Envie uma faixa no Studio antes de publicar lá.")
 
     def touched(self) -> bool:
         return any(self.report[key] for key in ("changed", "added", "removed", "sections"))
@@ -1043,12 +1143,16 @@ class _Export:
             new = [{**known.get(fold(str(row.get("name") or "")), {}), "name": row.get("name"), low: row.get("min")}
                    for row in config.get("relationship_stages") or [] if isinstance(row, dict)]
             if low == "minScore":
+                # O vínculo do motor vai de 0 a 100; o do documento real, de -100 a 100.
+                for index, row in enumerate(new):
+                    if _number(row[low]):
+                        row[low] = -100 if index == 0 else _bond_out(row[low])
                 # O estágio real tem os dois limites: cada um vai até onde o seguinte começa.
                 for index, row in enumerate(new):
                     if index + 1 < len(new) and _number(new[index + 1][low]):
                         row["maxScore"] = new[index + 1][low] - 1
-                    elif not _number(row.get("maxScore")) or (_number(row[low]) and row["maxScore"] < row[low]):
-                        row["maxScore"] = max(100, row[low] if _number(row[low]) else 100)
+                    else:
+                        row["maxScore"] = 100
             if isinstance(source, dict):
                 source["stages" if "stages" in source or "list" not in source else "list"] = new
             else:
@@ -1256,7 +1360,8 @@ class _Export:
             # As oito faixas do motor, na ordem. A escala dos limites não foi dita: saem os ordinais.
             ladder = outcomes.ladder({"world": {"success_levels": part("success_levels")}})
             out = {"firstSuccessfulTierId": outcomes.FIRST_SUCCESS,
-                   "tiers": [{"id": tier, "name": ladder[tier]["name"], "minScore": index, "maxScore": index,
+                   "tiers": [{"id": tier, "name": ladder[tier]["name"], "minScore": index or None,
+                              "maxScore": index if index + 1 < len(outcomes.TIERS) else None,
                               "prompt": ladder[tier]["prompt"]} for index, tier in enumerate(outcomes.TIERS)]}
         elif target == "attributeSettings":
             out = {"attributeNames": [self.attributes.get(key) or stats.ABILITY_LABELS[key] for key in stats.ABILITIES]}
@@ -1306,7 +1411,8 @@ class _Export:
                  and row["category"]})
             out = {"currencyName": now.get("currency") if isinstance(now.get("currency"), str) else "",
                    "itemCategories": categories, "itemSlots": self._slots(now.get("slots")),
-                   "startingItems": self._items(now.get("starting_items"))}
+                   "startingItems": self._items(now.get("starting_items")),
+                   "tiers": {tier: dict(row) for tier, row in _ITEM_TIERS.items()}}
         elif target == "tipSettings":
             out = {key: part("tips")[key] for key in ("tips", "tipDisplayEnabled", "tipTurnInterval", "tipMinimumTurns",
                                                       "tipMaximumTurns") if key in part("tips")}
@@ -1323,8 +1429,9 @@ class _Export:
             rows = [row for row in config.get("relationship_stages") or society.RELATIONSHIP_STAGES
                     if isinstance(row, dict) and _number(row.get("min"))]
             rows.sort(key=lambda row: row["min"])
-            out = [{"name": str(row.get("name") or ""), "minScore": row["min"],
-                    "maxScore": rows[index + 1]["min"] - 1 if index + 1 < len(rows) else max(100, row["min"])}
+            lows = [-100 if index == 0 else _bond_out(row["min"]) for index, row in enumerate(rows)]
+            out = [{"name": str(row.get("name") or ""), "minScore": lows[index],
+                    "maxScore": lows[index + 1] - 1 if index + 1 < len(rows) else 100}
                    for index, row in enumerate(rows)]
         elif target == "death":
             out = {"permadeath": part("death").get("permadeath") is True,
