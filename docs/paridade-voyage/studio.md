@@ -253,6 +253,8 @@ Atenção: nosso formato nativo nasceu do legado (story cards e `plot_essentials
 
 ### 9.1 Conferência do importador e do exportador com o contrato público (11/12/2026)
 
+> **Esta conferência não bastou.** Os documentos públicos descrevem o envelope e poucos exemplos, e o resto ficou como suposição. O validador real recusou as exportações feitas com essas suposições: ver a [seção 9.2](#92-conferência-com-o-validador-real-14122026), que corrige o que está abaixo.
+
 Conferido contra o OpenAPI **Creator API 1.5.0-preview** e o guia do agente da mesma data, que descrevem o motor **V38 revisão 4**. Código: [voyage_creator.py](../../backend/app/voyage_creator.py), [voyage_export.py](../../backend/app/voyage_export.py), [voyage_version.py](../../backend/app/voyage_version.py). Testes: [test_voyage_contract.py](../../tests/test_voyage_contract.py).
 
 Corrigido:
@@ -278,6 +280,72 @@ Os documentos **não descrevem**, e por isso continuam como suposição tirada d
 `WorldVoice.instructions`, `effects` e `exposeInCharacterCreation` e o `advancedDescription` do mundo não têm lugar no formato daqui: ficam só no documento guardado e voltam intactos na exportação.
 
 As seções que só existem neste jogo viajam no bloco `initialGameState.aidungeonLocal`, lugar em que o esquema aceita chaves extras. Mundo mais novo que a revisão conferida, ou sem versão declarada, é importado com aviso e sem perder os campos desconhecidos.
+
+### 9.2 Conferência com o validador real (14/12/2026)
+
+A conferência da seção 9.1 comparou o código com os documentos públicos. **Não foi suficiente.** O integrador enviou ao validador real do Voyage a exportação de dois mundos iniciais e a amostra de testes, e os três foram recusados: dezenas de erros de campo obrigatório e de tipo, e avisos de campo desconhecido em quase todo componente. Os nomes de campo que a seção 9.1 chamava de "suposição" estavam, em boa parte, errados.
+
+Código: [voyage_schema.py](../../backend/app/voyage_schema.py) (o esquema reconstruído e o conferidor local), [voyage_export.py](../../backend/app/voyage_export.py), [voyage_creator.py](../../backend/app/voyage_creator.py), [export_v38_samples.py](../../tools/export_v38_samples.py). Testes: [test_voyage_schema.py](../../tests/test_voyage_schema.py), [test_voyage_world_format.py](../../tests/test_voyage_world_format.py), [test_voyage_export.py](../../tests/test_voyage_export.py).
+
+**De onde vem cada entrada do esquema.** `voyage_schema.py` guarda as 29 seções do topo e 24 componentes, 444 entradas ao todo. Cada uma diz a origem:
+
+| Marca | Significa | Conta como dito pelo validador |
+|---|---|---|
+| `mensagem` | uma mensagem de erro do validador deu o nome e o tipo | sim |
+| `aceito` | enviamos o campo e o validador não reclamou | sim |
+| `contrato` | está no OpenAPI público, o validador não falou dele | não |
+| `suposto` | só os arquivos reais ou a fonte comunitária | não |
+
+Um campo só é obrigatório no esquema se uma mensagem do validador o cobrou. O conferidor local (`voyage_schema.check`) devolve os mesmos erros que o validador deu para os três documentos de referência. Ele **não substitui** o validador: só sabe o que as respostas mostraram.
+
+**O que o validador mostrou** (e a seção 9.1 não tinha como saber):
+
+- 23 seções do topo são obrigatórias, com forma fixa: `mods`, `skillSettings`, `successLevelSettings`, `attributeSettings`, `combatSettings`, `locationSettings`, `itemSettings`, `otherSettings`, `progressionSettings`, `tipSettings`, `encounterElements`, `characterCreationSettings`, `randomNames`, `gameplayMusicSettings`, `relationshipStages`, `death`, `endGame`, `aiInstructions`, `nameFilterSettings`, `authorSeeds` e os três arquétipos. A exportação de um mundo daqui não trazia nenhuma.
+- O texto de `Realm`, `Region` e `Location` fica em `basicInfo`. `description` é campo desconhecido nesses três, em `NPC` e em `Faction`.
+- `NPC.personality` é uma lista de textos.
+- O traço não diz a categoria: `TraitCategory.traits` lista os traços, e as escolhas iniciais ficam em `maxSelections`.
+- `Quest.objectives` é `{id: true}`. O objetivo tem `text` e `status`. A missão não tem `description`, `xp` nem `arc`.
+- `Arc` usa `surfacePremise`, `expectedConclusion` e `minQuestsForConclusion`, e não tem nome. `NarrativeEvent` usa `title`.
+- `StoryStart` usa `locations` (lista) e `locationAreas`. `location` e `gameMode` são desconhecidos. `GameMode.isDefault` também.
+- `ItemDefinition` pede `description`, `category` e `bonuses`. `value` e `damageType` são desconhecidos.
+- `Resource` usa `maxValue`, `initialValue`, `rechargeRate`, `restRechargeMultiplier`, `color` e `gainPerLevel`.
+- Nível mínimo de habilidade e de traço fica em `requirements: [{type: "characterLevel", amount}]`.
+- Gatilhos: as condições lidas têm a forma `{type, operator, value}`. Os efeitos formam uma união fechada de 42 tipos. `quest-fail`, `party-add`, `party-remove`, `faction-reputation` e `event-start` **não existem**: entrar e sair do grupo é `npc-in-party`, e o evento é `narrative-event-start`.
+- `MusicCue` e `musicSettings` não existem. A música fica em `gameplayMusicSettings`.
+- `Template` muda o que é obrigatório. Missão, arco, evento e traço **sem** `Template` são tratados como registros de uma partida em curso: precisam de dono e de campos como `creationTick` e `status`. Área e objetivo sempre precisam de dono (`Location.areas`, `Quest.objectives`).
+- Coordenadas e limites de faixa precisam ser números finitos. As faixas de `successLevelSettings` e de `relationshipStages` precisam de `minScore` e `maxScore`.
+
+**Corrigido na exportação:**
+
+- Tudo o que a exportação **cria** sai completo: registro novo leva os campos obrigatórios e, se for definição, `Template`. Mundo daqui sai com as 23 seções, montadas das regras que o mundo usa (atributos, faixas de resultado, estágios de relação, progressão, perícias, morte, finais, espaços de item, encontros). O que o mundo não tem sai vazio. Nenhum texto de história é inventado.
+- Os campos usam os nomes reais listados acima.
+- Um dado sem campo real (descrição, XP e arco da missão, valor e tipo de dano do item, modo padrão, modo de um início, nível dos NPCs de uma região, falha de missão e reputação de facção num gatilho) **não vira campo inventado**. Vai no bloco `aidungeonLocal` e volta inteiro quando o arquivo é importado aqui. Sem o bloco, o relatório diz o que ficou de fora.
+- Um gatilho com uma condição sem forma no V38 sai **sem efeitos**, com aviso. Com menos condições ele dispararia fora de hora.
+- Um documento importado continua sendo alterado só onde o autor mexeu. Se o documento já usa um nome antigo, a edição vai nesse nome e não cria um segundo campo.
+
+**Decisões de mapeamento** (escolhas nossas, não regras do Voyage):
+
+- `start` da categoria de traço ↔ `maxSelections`.
+- Região sem célula no mapa ganha a célula livre mais próxima das outras, com 20 km de lado. O local fica em km dentro dela.
+- As oito faixas de resultado saem com limites ordinais inteiros (0 a 7), porque aqui a faixa não vem de uma pontuação.
+- `combatSettings.tierXPRewards`: os quatro portes do pacote de regras são repartidos nas sete faixas do Voyage.
+- O último estágio de relação fecha em 100, e cada estágio termina um ponto antes do seguinte.
+
+**Corrigido na importação:** lê os nomes e formas reais primeiro. Continua lendo, como variante tolerada, o que lia antes: `description` em vez de `basicInfo`, `personality` em texto, `Trait.category`, `startingPicks`, `Quest.objectives` em lista, `Objective.name` e `completed`, `Arc.name`/`premise`/`conclusion`/`minQuests`, `StoryStart.location`, `minLevel`, os nomes antigos de recurso, as condições com `location`/`item`/`quest` e os efeitos `party-add`, `party-remove`, `quest-fail` e `faction-reputation`. Regras iguais ao padrão do motor daqui não são gravadas como regra do mundo.
+
+**Resultado local** (`tools/export_v38_samples.py`, sem rede): os três mundos iniciais, com e sem o bloco, e a amostra saem com **zero erros e zero campos desconhecidos**. Os avisos que sobram são dois, e não dá para tirar sem inventar conteúdo: NPC sem `type` (aqui o tipo de NPC é opcional) e as listas de dano do `NPCType` (o validador não disse onde os tipos de dano se declaram).
+
+**O validador não disse** (marcado no código em `voyage_schema.NOT_STATED`, e avisado pelo conferidor como "não confirmado"):
+
+- o resto de `combatSettings` (a mensagem veio cortada) e onde se declaram os tipos de dano;
+- os campos opcionais de `successLevelSettings.tiers[]` e a forma completa de `itemSettings.tiers` e de `gameplayMusicSettings` (mensagens cortadas);
+- os efeitos `player-resource`, `player-skill`, `player-attribute` e `player-traits` (nome cortado na mensagem) e todas as condições além de `party-location`, `quest-status`, `player-item`, `time-of-day`, `action`, `game-tick` e `player-resource`;
+- os campos opcionais que nenhum documento nosso enviou. Uma mensagem de erro só lista o obrigatório que falta. Por isso não sabemos onde ficam a descrição, o XP e o arco de uma missão, o valor e o dano de um item, o modo padrão, o modo e os itens de um início;
+- `NPC.basicInfo` (está no OpenAPI, no pedido de imagem), `Faction.basicInfo` e as chaves no plural de `imagePromptConfiguration`: a exportação escreve os três, e nenhum foi confirmado;
+- a escala dos números das seções de regra: só o tipo é dito;
+- se `storySettings`, `narratorStyle`, `entities` e os marcadores de versão são obrigatórios (os três documentos os tinham).
+
+**Risco conhecido.** A exportação compara o cenário guardado com uma importação refeita do documento original. Um mundo importado de um arquivo de forma real **antes** desta correção foi lido pelo leitor antigo, que não lia `basicInfo` de locais, NPCs, regiões e reinos, a personalidade em lista, os arcos (sem nome) nem os objetivos em `{id: true}`. Reexportar essa cópia antiga grava esses vazios sobre o documento. O documento guardado está intacto; o remédio é importar o arquivo de novo. Não há trava para isso: ela pede guardar, junto da importação, a revisão do leitor.
 
 ## 10. Como reproduzir as fontes
 
