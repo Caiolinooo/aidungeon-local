@@ -332,3 +332,117 @@ def test_real_http_round_trip_on_a_loopback_socket():
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+# ------------------------------------------------- uma tomada por processo
+def _take(backends, ask) -> tuple[int, dict, bytes]:
+    out = io.BytesIO()
+    raw = ask if isinstance(ask, bytes) else json.dumps(ask).encode()
+    code = music_server.run_take(backends, io.BytesIO(raw), out)
+    head, _, data = out.getvalue().partition(b"\n")
+    return code, json.loads(head), data
+
+
+def test_a_take_travels_from_the_worker_to_the_server_as_samples(tmp_path):
+    """O que `--take` escreve é o que o servidor isolado lê, e vira o mesmo WAV."""
+    code, head, data = _take([FakeModel(channels=2)], {"prompt": "harpa", "seconds": 2})
+    assert code == 0 and head["rate"] == RATE and (head["channels"], head["frames"]) == (2, 2 * RATE)
+    assert len(data) == 2 * 2 * RATE * 4
+
+    # O servidor isolado chama um processo de verdade; aqui, um que fala o mesmo protocolo.
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        "import json, sys\n"
+        "import numpy as np\n"
+        "ask = json.loads(sys.stdin.buffer.read())\n"
+        "print('barulho de biblioteca', file=sys.stderr)\n"
+        "n = int(ask['seconds'] * 32000)\n"
+        "tone = (0.4 * np.sin(np.arange(n) / 20.0)).astype('<f4')\n"
+        "sys.stdout.buffer.write(json.dumps({'rate': 32000, 'channels': 1, 'frames': n,"
+        " 'device': 'cuda'}).encode() + b'\\n' + tone.tobytes())\n", encoding="utf-8")
+    import sys
+    backend = music_server.IsolatedBackend("teste/musicgen", "auto", command=[sys.executable, str(worker)])
+    service = music_server.MusicService(backend, max_seconds=30)
+    status, headers, wav = _post(service, {"prompt": "harpa", "duration": 3})
+    assert status == 200 and headers["Content-Type"] == "audio/wav"
+    assert _wav_info(wav) == (1, RATE, 3.0)
+    health = json.loads(service.handle("GET", "/health")[2])
+    assert health["loaded"] is False and health["device"] == "cuda"  # nada fica carregado entre tomadas
+
+
+def test_a_full_gpu_falls_back_to_the_next_device_or_says_so():
+    class Full:
+        resolved_device = "cuda"
+        released = 0
+
+        def generate(self, prompt, seconds):
+            raise RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB")
+
+        def release(self):
+            Full.released += 1
+
+    spare = FakeModel()
+    code, head, _data = _take([Full(), spare], {"prompt": "harpa", "seconds": 1})
+    assert code == 0 and head["frames"] == RATE and spare.calls == [("harpa", 1.0)] and Full.released == 1
+    # Sem reserva: o motivo chega claro, como falha passageira.
+    code, head, data = _take([Full()], {"prompt": "harpa", "seconds": 1})
+    assert code == 1 and data == b"" and head["error"]["status"] == 503
+    assert head["error"]["code"] == "out_of_memory" and "Tente de novo" in head["error"]["message"]
+    # Falta de memória ao carregar chega embrulhada num erro do servidor: vale a mesma regra.
+    wrapped = music_server.ServerError(503, "model_unavailable", "OutOfMemoryError: CUDA out of memory")
+    assert music_server.out_of_memory(wrapped) and not music_server.out_of_memory(ValueError("outra coisa"))
+    # Outro erro não troca de dispositivo.
+    broken = FakeModel(make=lambda p, s: (_ for _ in ()).throw(ValueError("pesos corrompidos")))
+    code, head, _data = _take([broken, spare], {"prompt": "x", "seconds": 1})
+    assert code == 1 and head["error"]["code"] == "generation_failed" and len(spare.calls) == 1
+    code, head, _data = _take([spare], b"isto nao e json")
+    assert code == 1 and head["error"]["code"] == "invalid_request"
+
+
+def test_worker_failures_reach_the_author_with_the_reason(tmp_path, capsys):
+    import sys
+
+    def service_for(source: str, **options) -> music_server.MusicService:
+        worker = tmp_path / "worker.py"
+        worker.write_text(source, encoding="utf-8")
+        return music_server.MusicService(music_server.IsolatedBackend(
+            "teste/musicgen", "auto", command=[sys.executable, str(worker)], **options))
+
+    said = ("import json, sys\nsys.stdout.write(json.dumps({'error': {'status': 503, 'code': 'out_of_memory',"
+            " 'message': 'Faltou memoria.'}}) + chr(10))\nsys.exit(1)\n")
+    status, _headers, body = _post(service_for(said), {"prompt": "x", "duration": 5})
+    assert status == 503 and json.loads(body)["error"] == {"code": "out_of_memory", "message": "Faltou memoria."}
+    died = "import sys\nprint('Killed: sem RAM', file=sys.stderr)\nsys.exit(137)\n"
+    status, _headers, body = _post(service_for(died), {"prompt": "x", "duration": 5})
+    error = json.loads(body)["error"]
+    assert status == 500 and error["code"] == "generation_failed"
+    assert "137" in error["message"] and "Killed: sem RAM" in error["message"]
+    short = ("import json, sys\nsys.stdout.write(json.dumps({'rate': 32000, 'channels': 1, 'frames': 99})"
+             " + chr(10) + 'abc')\n")
+    status, _headers, body = _post(service_for(short), {"prompt": "x", "duration": 5})
+    assert status == 500 and json.loads(body)["error"]["code"] == "invalid_audio"
+    slow = "import time\ntime.sleep(30)\n"
+    status, _headers, body = _post(service_for(slow, timeout=0.5), {"prompt": "x", "duration": 5})
+    assert status == 500 and json.loads(body)["error"]["code"] == "generation_timeout"
+    missing = music_server.MusicService(music_server.IsolatedBackend(
+        "teste/musicgen", command=[str(tmp_path / "nao-existe")]))
+    status, _headers, body = _post(missing, {"prompt": "x", "duration": 5})
+    assert status == 503 and json.loads(body)["error"]["code"] == "worker_unavailable"
+
+    # As opções chegam ao processo da tomada; combinações sem sentido são recusadas.
+    command = music_server.IsolatedBackend("pasta/local", "cuda", offline=True, half=True, cpu_fallback=True).command
+    assert command[1].endswith("music_server.py") and command[2:7] == ["--take", "--model", "pasta/local",
+                                                                        "--device", "cuda"]
+    assert {"--offline", "--half", "--cpu-fallback"} <= set(command)
+    assert music_server.main(["--isolate", "--preload"]) == 2
+    assert music_server.main(["--cpu-fallback"]) == 2
+    assert "--isolate" in capsys.readouterr().err
+
+
+def test_the_real_worker_process_answers_in_the_protocol_even_when_it_cannot_generate():
+    """`--take` de verdade, sem modelo no cache e sem rede: erro legível, nunca lixo na saída."""
+    backend = music_server.IsolatedBackend("nao-existe/modelo-de-teste", "cpu", offline=True, timeout=120)
+    with pytest.raises(music_server.ServerError) as failure:
+        backend.generate("harpa", 2.0)
+    assert failure.value.code in ("packages_missing", "model_unavailable")
+    assert failure.value.status == 503

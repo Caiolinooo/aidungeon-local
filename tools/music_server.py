@@ -36,6 +36,20 @@ repete a faixa, e por isso a tomada sai com as pontas suavizadas. O cabeçalho
 
 Uma geração por vez: pedidos simultâneos esperam na fila do servidor.
 
+Máquina com a GPU e a memória disputadas (o caso da VM do jogo): use
+`--isolate`. O servidor fica só com a biblioteca padrão e cada tomada roda num
+processo à parte, que carrega o modelo, gera e sai: nada de VRAM nem de RAM
+fica preso entre uma música e outra. Custa o tempo de carregar o modelo a cada
+tomada. `--half` carrega o modelo em meia precisão na GPU (metade da VRAM).
+`--cpu-fallback` gera na CPU quando a GPU está sem memória; sem ele, o pedido
+falha com 503 `out_of_memory` e o autor tenta de novo. Na VM do jogo:
+
+    python tools/music_server.py --model facebook/musicgen-small --device cuda \
+        --half --isolate --cpu-fallback --offline --host 127.0.0.1 --port 8013
+
+Medido na L4 da VM com o musicgen-small em meia precisão: 1,8 GB de VRAM
+durante a tomada (devolvidos ao terminar) e 37 s para 10 s de música.
+
 Este arquivo importa só a biblioteca padrão; torch, transformers e numpy são
 carregados na primeira geração, com erro claro se faltarem.
 Exit codes: 0 = encerrado · 2 = erro de uso.
@@ -45,9 +59,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gc
 import io
 import json
 import math
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -64,6 +81,8 @@ MAX_PROMPT_CHARS = 600
 MAX_REQUEST_BYTES = 64 * 1024
 # O jogo recusa faixa acima de 40 MB (soundtrack.MAX_BYTES): nada maior sai daqui.
 MAX_AUDIO_BYTES = 40 * 1024 * 1024
+# Uma tomada isolada que passa disto é encerrada (o jogo desiste do pedido em 600 s).
+WORKER_TIMEOUT_SECONDS = 570
 FADE_SECONDS = 0.03
 PATHS = ("/music", "/generate", "/")
 
@@ -81,11 +100,12 @@ class MusicGenBackend:
     """MusicGen pelo `transformers`, carregado na primeira geração."""
 
     def __init__(self, model_id: str = DEFAULT_MODEL, device: str = "auto", *,
-                 guidance: float = 3.0, offline: bool = False) -> None:
+                 guidance: float = 3.0, offline: bool = False, half: bool = False) -> None:
         self.model_id = model_id
         self.device = device
         self.guidance = guidance
         self.offline = offline
+        self.half = half
         self.resolved_device = ""
         self._model = None
         self._processor = None
@@ -124,6 +144,8 @@ class MusicGenBackend:
                 processor = AutoProcessor.from_pretrained(self.model_id, local_files_only=self.offline)
                 model = MusicgenForConditionalGeneration.from_pretrained(
                     self.model_id, local_files_only=self.offline)
+                if self.half and device.startswith("cuda"):
+                    model = model.half()
                 model.to(device)
                 model.eval()
             except ServerError:
@@ -137,6 +159,13 @@ class MusicGenBackend:
             self.resolved_device = device
             print(f"[music] {self.model_id} carregado em {device} "
                   f"em {time.monotonic() - started:.1f} s", flush=True)
+
+    def release(self) -> None:
+        """Solta o modelo e a memória da GPU (para tentar de novo em outro dispositivo)."""
+        torch, self._model, self._processor = self._torch, None, None
+        gc.collect()
+        if torch is not None and torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     def generate(self, prompt: str, seconds: float) -> tuple[Any, int]:
         """Devolve (amostras float em [-1, 1] no formato [canais, amostras], taxa)."""
@@ -152,6 +181,108 @@ class MusicGenBackend:
                                    max_new_tokens=tokens)
         # [lote, canais, amostras] -> [canais, amostras]
         return audio[0].detach().to("cpu").float().numpy(), sample_rate
+
+
+class IsolatedBackend:
+    """Cada tomada num processo à parte, que sai ao terminar e devolve a GPU e a RAM.
+
+    O processo é este mesmo arquivo com `--take`: lê {"prompt", "seconds"} da
+    entrada, escreve uma linha JSON ({"rate", "channels", "frames"} ou
+    {"error": {...}}) e, em seguida, as amostras em float32.
+    """
+
+    resolved_device = ""
+    loaded = False  # nada fica carregado entre uma tomada e outra
+
+    def __init__(self, model_id: str = DEFAULT_MODEL, device: str = "auto", *, guidance: float = 3.0,
+                 offline: bool = False, half: bool = False, cpu_fallback: bool = False,
+                 timeout: float = WORKER_TIMEOUT_SECONDS, command: list[str] | None = None) -> None:
+        self.model_id, self.device, self.timeout = model_id, device, timeout
+        self.command = command or [sys.executable, os.path.abspath(__file__), "--take", "--model", model_id,
+                                   "--device", device, "--guidance", str(guidance),
+                                   *(["--offline"] if offline else []), *(["--half"] if half else []),
+                                   *(["--cpu-fallback"] if cpu_fallback else [])]
+
+    def generate(self, prompt: str, seconds: float) -> tuple[Any, int]:
+        ask = json.dumps({"prompt": prompt, "seconds": seconds}).encode("utf-8")
+        try:
+            done = subprocess.run(self.command, input=ask, capture_output=True, timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            raise ServerError(500, "generation_timeout",
+                              f"A tomada passou de {self.timeout:g} s e foi encerrada.") from None
+        except OSError as exc:
+            raise ServerError(503, "worker_unavailable", f"Não iniciei o processo da tomada: {exc}") from exc
+        head, _, data = done.stdout.partition(b"\n")
+        try:
+            info = json.loads(head.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            info = None
+        if not isinstance(info, dict):
+            tail = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
+            raise ServerError(500, "generation_failed",
+                              f"O processo da tomada saiu com código {done.returncode}: {tail[0][:200]}")
+        error = info.get("error")
+        if isinstance(error, dict):
+            raise ServerError(int(error.get("status") or 500), str(error.get("code") or "generation_failed"),
+                              str(error.get("message") or "A geração falhou."))
+        try:
+            import numpy as np
+        except ImportError as exc:
+            raise ServerError(503, "packages_missing",
+                              "Falta o numpy no ambiente deste servidor: pip install numpy") from exc
+        rate, channels, frames = info.get("rate"), info.get("channels"), info.get("frames")
+        if not all(isinstance(value, int) and value > 0 for value in (rate, channels, frames)) \
+                or len(data) != channels * frames * 4:
+            raise ServerError(500, "invalid_audio", "O processo da tomada não devolveu as amostras que anunciou.")
+        self.resolved_device = str(info.get("device") or "")
+        return np.frombuffer(data, dtype="<f4").reshape(channels, frames), rate
+
+
+def out_of_memory(exc: BaseException) -> bool:
+    text = f"{type(exc).__name__} {getattr(exc, 'message', '')} {exc}".lower()
+    return "outofmemory" in text or "out of memory" in text
+
+
+def run_take(backends: list[Any], stdin: Any, stdout: Any) -> int:
+    """O lado de dentro de `--take`: uma tomada, do pedido na entrada às amostras na saída.
+
+    `backends` vem na ordem de preferência; o seguinte só é tentado quando o
+    anterior ficou sem memória (GPU cheia -> CPU).
+    """
+    def answer(head: dict, data: bytes = b"") -> int:
+        stdout.write(json.dumps(head, ensure_ascii=False).encode("utf-8") + b"\n" + data)
+        stdout.flush()
+        return 1 if "error" in head else 0
+
+    try:
+        ask = json.loads(stdin.read().decode("utf-8"))
+        prompt, seconds = str(ask["prompt"]), float(ask["seconds"])
+    except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError):
+        return answer({"error": {"status": 400, "code": "invalid_request",
+                                 "message": "O processo da tomada recebeu um pedido que não entendeu."}})
+    for index, backend in enumerate(backends):
+        try:
+            import numpy as np
+            samples, rate = backend.generate(prompt, seconds)
+            data = np.asarray(samples, dtype="<f4")
+            data = data[np.newaxis, :] if data.ndim == 1 else data
+            return answer({"rate": int(rate), "channels": int(data.shape[0]), "frames": int(data.shape[1]),
+                           "device": getattr(backend, "resolved_device", "")}, data.tobytes())
+        except Exception as exc:  # sem memória na GPU, modelo quebrado
+            if out_of_memory(exc):
+                if index + 1 < len(backends):
+                    print(f"[music] sem memória em {getattr(backend, 'resolved_device', '') or 'GPU'}; "
+                          "tentando o próximo dispositivo", file=sys.stderr, flush=True)
+                    getattr(backend, "release", lambda: None)()
+                    continue
+                return answer({"error": {"status": 503, "code": "out_of_memory",
+                                         "message": "Faltou memória para gerar a música agora (o narrador e as "
+                                                    "imagens usam a mesma máquina). Tente de novo em instantes."}})
+            if isinstance(exc, ServerError):
+                return answer({"error": {"status": exc.status, "code": exc.code, "message": exc.message}})
+            return answer({"error": {"status": 500, "code": "generation_failed",
+                                     "message": f"A geração falhou: {type(exc).__name__}: {str(exc)[:200]}"}})
+    return answer({"error": {"status": 500, "code": "generation_failed", "message": "Nenhum dispositivo para gerar."}})
 
 
 # -------------------------------------------------------------------- áudio
@@ -361,6 +492,13 @@ def build_parser() -> argparse.ArgumentParser:
                         help="não baixa nada: o modelo precisa estar no cache local")
     parser.add_argument("--preload", action="store_true",
                         help="carrega o modelo ao subir, em vez de na primeira geração")
+    parser.add_argument("--half", action="store_true",
+                        help="meia precisão na GPU: metade da VRAM (sem efeito em CPU)")
+    parser.add_argument("--isolate", action="store_true",
+                        help="cada tomada num processo à parte, que devolve a GPU e a RAM ao terminar")
+    parser.add_argument("--cpu-fallback", action="store_true",
+                        help="com --isolate: se a GPU estiver sem memória, gera na CPU (mais lento)")
+    parser.add_argument("--take", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 
@@ -373,7 +511,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"--max-seconds precisa estar entre {MIN_SECONDS} e {MODEL_LIMIT_SECONDS} "
               "(o MusicGen não gera mais que isso por tomada)", file=sys.stderr)
         return 2
-    backend = MusicGenBackend(args.model, args.device, guidance=args.guidance, offline=args.offline)
+    if args.take:
+        # A saída padrão leva só a resposta; o que as bibliotecas imprimirem vai para o erro padrão.
+        out = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
+        sys.stdout.flush()
+        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        options = {"guidance": args.guidance, "offline": args.offline}
+        backends = [MusicGenBackend(args.model, args.device, half=args.half, **options)]
+        if args.cpu_fallback and args.device.lower() != "cpu":
+            backends.append(MusicGenBackend(args.model, "cpu", **options))
+        return run_take(backends, sys.stdin.buffer, out)
+    if args.isolate and args.preload:
+        print("--isolate e --preload não combinam: isolado, nada fica carregado", file=sys.stderr)
+        return 2
+    if args.cpu_fallback and not args.isolate:
+        print("--cpu-fallback só vale com --isolate", file=sys.stderr)
+        return 2
+    options = {"guidance": args.guidance, "offline": args.offline, "half": args.half}
+    backend = (IsolatedBackend(args.model, args.device, cpu_fallback=args.cpu_fallback, **options)
+               if args.isolate else MusicGenBackend(args.model, args.device, **options))
     service = MusicService(backend, max_seconds=args.max_seconds,
                            log=lambda text: print(f"[music] {text}", flush=True))
     if args.preload:
