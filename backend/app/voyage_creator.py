@@ -6,11 +6,11 @@ sai com `voyage_id` (o id da entidade), e toda referência sai com o id ao lado
 do nome, para exportar de volta (`voyage_export`) e para um renome não quebrar
 nada.
 
-Não há arquivo de exemplo do Voyage neste repositório: os nomes de campo vêm
-das fontes públicas (docs/paridade-voyage/fontes.md) e cada leitor aceita o
-nome documentado e as variações óbvias. A estrutura (armazém de entidades,
-componentes, `Order`, versão) foi conferida com o contrato da Creator API
-1.5.0-preview; o que ele não descreve está listado em
+Os nomes de campo são os que o validador oficial declarou (voyage_schema.py,
+reconstruído das respostas dele em 11/12/2026). Cada leitor tenta primeiro o
+nome real e depois os nomes que este jogo supunha antes dessa conferência, para
+os arquivos exportados por versões antigas continuarem abrindo. O que o
+validador não disse está marcado em voyage_schema.py e em
 docs/paridade-voyage/studio.md e continua sendo suposição.
 """
 from collections import Counter
@@ -70,6 +70,8 @@ SECTION_OF = {
     "NarrativeEvent": "events", "WorldVoice": "voices",
 }
 _CARD_KINDS = {"NPC": "character", "Location": "location", "WorldLore": "other", "Skill": "skill"}
+# Componentes em que o texto de apresentação é `basicInfo` (antes supúnhamos `description`).
+_BASIC_INFO = ("Location", "NPC", "Region", "Realm", "Faction")
 # `Template` e `Archived` são marcas do servidor; grupo e personagem de jogador também são dele.
 _STRUCTURAL = ("Order", "Template", "Area", "Objective", "Archived", *voyage_version.SERVER_MANAGED)
 
@@ -119,6 +121,46 @@ def _s(row, *names) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return ""
+
+
+def _about(row, *names) -> str:
+    """Texto do primeiro campo presente, mesmo vazio: é nele que a exportação escreve."""
+    for name in names:
+        if isinstance(row, dict) and isinstance(row.get(name), str):
+            return row[name]
+    return ""
+
+
+def _level_needed(row):
+    """Nível mínimo: `requirements: [{type: characterLevel, amount}]`; antes, `minLevel`."""
+    needs = row.get("requirements") if isinstance(row, dict) else None
+    for need in needs if isinstance(needs, list) else []:
+        if isinstance(need, dict) and need.get("type") == "characterLevel" and _i(need, "amount") is not None:
+            return _i(need, "amount")
+    return _i(row, "minLevel", "requiredLevel")
+
+
+def _bonus(row, attribute, refs, skill_name) -> dict | None:
+    """Bônus de item do V38 ({type, variable, value}) -> bônus nativo; None se não há equivalente.
+
+    `stat` e `pickCount` não têm par aqui. O que `variable` guarda para perícia
+    e recurso não foi dito pelo validador: lemos nome de perícia e id de recurso,
+    como nas linhas de traço.
+    """
+    if not isinstance(row, dict) or "pickCount" in row:
+        return None
+    value, variable = _i(row, "value"), _s(row, "variable")
+    if not value or not variable or not -20 <= value <= 20:
+        return None
+    if row.get("type") == "attribute":
+        key = attribute(variable)
+        return {"type": "attribute", "value": value, "target": key} if key else None
+    if row.get("type") == "skill":
+        return {"type": "skill", "value": value, "target": skill_name(variable)[:40]}
+    if row.get("type") == "resource":
+        name = refs.resources.get(variable)
+        return {"type": "resource_max", "value": value, "target": name[:40]} if name and name != _HEALTH else None
+    return None
 
 
 def _n(row, *names):
@@ -216,6 +258,12 @@ def snap_levels(settings) -> tuple[dict, list[str]]:
     cut = next((i for i, row in enumerate(rows) if first and _s(row, "id", "tierId") == first), None)
     if cut is None:
         cut = next((i for i, row in enumerate(rows) if row.get("isSuccess") is True), len(rows) // 2)
+    if all(_s(row, "id", "tierId") in outcomes.TIERS for row in rows) \
+            and len({_s(row, "id", "tierId") for row in rows}) == len(rows):
+        # Documento exportado daqui: o id de cada faixa já é o nome da faixa do motor.
+        return {_s(row, "id"): {key: value for key, value in (
+            ("name", _s(row, "name", "label")[:600]), ("prompt", _s(row, "prompt", "instructions")[:600]),
+            ("voyage_id", _s(row, "id"))) if value} for row in rows}, []
     fails, wins = rows[:cut], rows[cut:]
     fixed_fails = [tier for tier in outcomes.TIERS if not outcomes.is_success(tier) and tier != "impossible"]
     fixed_wins = [tier for tier in outcomes.TIERS if outcomes.is_success(tier)]
@@ -261,6 +309,7 @@ TRIGGER_TYPES = {
         "party-location": "fato location (pelo id do local)",
         "quest-status": "fato quest",
         "party-member": "fato party (assumido)",
+        "npc-in-party": "fato party (assumido)",
         "npc-relationship": "fato relation, stat relationship (assumido)",
         "faction-reputation": "fato faction (assumido)",
         "game-ended": "fato ended (assumido)",
@@ -275,12 +324,15 @@ TRIGGER_TYPES = {
         "player-traits": "flag traço:<nome>",
         "write-number": "efeito flag", "write-string": "efeito flag", "write-boolean": "efeito flag",
         "quest-init": "missão disponível", "quest-accept": "missão aceita", "quest-plan": "missão planejada",
-        "quest-complete": "missão concluída", "quest-fail": "missão falha",
+        "quest-complete": "missão concluída",
+        "quest-fail": "missão falha (nome antigo: o validador não tem este efeito)",
         "quest-progress": "progresso da missão", "quest-objective-complete": "objetivo concluído",
         "win-game": "efeito end_game win", "lose-game": "efeito end_game lose", "end-game": "efeito end_game end",
-        "party-add": "efeito party_add (assumido)", "party-remove": "efeito party_remove (assumido)",
-        "faction-reputation": "efeito faction (assumido)",
-        "narrative-event-start": "efeito event_start (assumido)",
+        "npc-in-party": "efeito party_add ou party_remove",
+        "party-add": "efeito party_add (nome antigo: o validador não tem este efeito)",
+        "party-remove": "efeito party_remove (nome antigo: o validador não tem este efeito)",
+        "faction-reputation": "efeito faction (nome antigo: o validador não tem este efeito)",
+        "narrative-event-start": "efeito event_start",
         "location-move": None, "music-track-set": None, "music-track-clear": None, "write-array": None,
         "npc-health": None, "npc-location": None, "time-advance": None, "player-gold": None,
         "player-level": None, "image-show": None,
@@ -321,7 +373,7 @@ def _condition(row, refs: _Refs) -> dict | None:
         name = refs.items.get(ident) or ""
         if not name:
             return None
-        qty = _i(row, "quantity", "value")
+        qty = _i(row, "value", "quantity")
         qty = 1 if qty is None else qty
         raw = row.get("operator") or "has"
         if raw in ("notContains", "lacks", "hasNot", "missing"):
@@ -334,13 +386,13 @@ def _condition(row, refs: _Refs) -> dict | None:
             return None
         return {"fact": "item", "name": name, "item_id": ident, "op": op, "qty": qty}
     if kind == "party-location":
-        ident = _s(row, "location", "locationId", "value")
+        ident = _s(row, "value", "location", "locationId")
         if ident not in refs.locations or (row.get("operator") or "equals") not in ("equals", "is", "at"):
             return None
         return {"fact": "location", "location_id": ident, "label": refs.locations[ident]}
     if kind == "quest-status":
-        quest = refs.quests.get(_s(row, "quest", "questId"))
-        status = _s(row, "status", "value").lower()
+        quest = refs.quests.get(_s(row, "questId", "quest"))
+        status = _s(row, "value", "status").lower()
         status = _QUEST_STATUS.get(status, status)
         op = _op(row)
         from app.sim import quests
@@ -412,6 +464,13 @@ def _effect(row, refs: _Refs) -> dict | None:
         effect = {"type": "end_game", "result": kind.split("-")[0]}
         text = " ".join(_s(row, "instruction", "text", "message").split())[:300]
         return {**effect, "text": text} if text else effect
+    if kind == "npc-in-party":
+        # O efeito real: {operator: "set", value: true|false, npc}. `toggle` não tem equivalente.
+        ident = _s(row, "npc", "npcId")
+        if ident not in refs.npcs or row.get("operator", "set") != "set" or not isinstance(row.get("value", True), bool):
+            return None
+        return {"type": "party_add" if row.get("value", True) else "party_remove", "name": refs.npcs[ident],
+                "card_id": ident}
     if kind in ("party-add", "party-remove"):
         ident = _s(row, "npc", "npcId", "value")
         if ident not in refs.npcs:
@@ -424,7 +483,7 @@ def _effect(row, refs: _Refs) -> dict | None:
         return {"type": "faction", "faction_id": faction,
                 "delta": value if row["operator"] == "add" else -value} if value else {}
     if kind in ("narrative-event-start", "event-start"):
-        event = refs.events.get(_s(row, "event", "eventId", "value"))
+        event = refs.events.get(_s(row, "eventId", "event", "value"))
         return {"type": "event_start", "event_id": event} if event else None
     return voyage_mod._effect(_named(row, refs))
 
@@ -537,9 +596,11 @@ def convert_report(document):
         taken_slugs.add(ident)
         return ident
 
-    refs.events = {key: slug(_s(row, "name", "title"), "evento")
-                   for key, row in of_kind("NarrativeEvent") if _s(row, "name", "title")}
-    arc_ids = {key: slug(_s(row, "name", "title"), "arco") for key, row in of_kind("Arc") if _s(row, "name", "title")}
+    refs.events = {key: slug(_s(row, "title", "name"), "evento")
+                   for key, row in of_kind("NarrativeEvent") if _s(row, "title", "name")}
+    arc_ids = {key: slug(_arc_title(row), "arco") for key, row in of_kind("Arc") if _arc_title(row)}
+    # O traço não diz a categoria: é a categoria que lista os traços dela.
+    trait_owner = {trait: key for key, row in of_kind("TraitCategory") for trait in _ref_ids(row.get("traits"))}
 
     # Atributos do autor -> as seis chaves do pacote de regras.
     attributes, attribute_names = _attributes(state.get("attributeSettings"), notes)
@@ -586,25 +647,28 @@ def convert_report(document):
             # A voz do mundo tem `label` no lugar de `name`.
             names = ("label", "name") if kind == "WorldVoice" else ("name", "properName", "title")
             name = _s(row, *names) if isinstance(row, dict) else ""
+            if kind == "Arc" and isinstance(row, dict):
+                name = _arc_title(row)  # o arco real não tem campo de título
             if not name:
                 skipped[kind] += 1
                 continue
-            desc = row.get("description") or ""
-            if not isinstance(desc, str):
-                desc = ""
+            desc = _about(row, *(("basicInfo", "description") if kind in _BASIC_INFO else ("description",)))
             if kind == "Quest":
                 status = str(row.get("status") or "available")
                 status = _QUEST_STATUS.get(status, status)
                 quest = {"id": refs.quests[entity_id], "voyage_id": entity_id, "title": name, "status": status,
                          "description": desc or str(row.get("questSource") or ""), "stages": []}
-                for objective_id in row.get("objectives") or []:
+                listed = row.get("objectives")
+                # O formato real é {id: true}; antes supúnhamos uma lista de ids.
+                for objective_id in listed if isinstance(listed, (list, dict)) else []:
                     if not isinstance(objective_id, str):
                         skipped["Quest.objectives"] += 1
                         continue
                     child = entities.get(objective_id, {}).get("components", {}).get("Objective") or {}
-                    title = child.get("name") or child.get("description")
+                    title = _s(child, "text", "name", "description")
                     if title:
-                        quest["stages"].append({"id": objective_id, "title": title[:120], "done": child.get("completed") is True})
+                        quest["stages"].append({"id": objective_id, "title": title[:120],
+                                                "done": child.get("status") == "completed" or child.get("completed") is True})
                     else:
                         skipped["Quest.objectives"] += 1
                 if isinstance(row.get("xp"), int):
@@ -656,7 +720,8 @@ def convert_report(document):
                     continue
                 starts.append({"id": entity_id, "title": name, "text": row.get("storyStart") or text})
                 setup = {}
-                place = _s(row, "location", "startingLocation", "startLocation", "locationId")
+                place = next((p for p in _ref_ids(row.get("locations")) if p in refs.locations), "") \
+                    or _s(row, "location", "startingLocation", "startLocation", "locationId")
                 if place in refs.locations:
                     setup["location"], setup["location_id"] = refs.locations[place], place
                 items = item_list(_first(row, "startingItems", "items", "partyItems"))
@@ -697,14 +762,20 @@ def convert_report(document):
                 damage_type = _s(row, "damageType")
                 if damage_type:
                     item["damage_type"] = damage_type
+                bonuses = [b for b in (_bonus(b, attribute, refs, lambda label: entity_name(label) or label)
+                                       for b in row.get("bonuses") or []) if b] \
+                    if isinstance(row.get("bonuses"), list) else []
+                if bonuses:
+                    item["bonuses"] = bonuses[:8]
                 config.setdefault("items", []).append(item)
             elif kind == "Ability":
                 power = {"name": name, "description": desc, "voyage_id": entity_id}
-                for target, names in (("cooldown", ("cooldown", "cooldownTurns")), ("bonus", ("bonus", "rollBonus", "modifier")),
-                                      ("min_level", ("minLevel", "requiredLevel"))):
+                for target, names in (("cooldown", ("cooldown", "cooldownTurns")), ("bonus", ("bonus", "rollBonus", "modifier"))):
                     value = _i(row, *names)
                     if value is not None:
                         power[target] = value
+                if _level_needed(row) is not None:
+                    power["min_level"] = _level_needed(row)
                 if _s(row, "damageType"):
                     power["damage_type"] = _s(row, "damageType")
                 needs = [powers.get(p) or refs.traits.get(p) or "" for p in _ref_ids(row.get("prerequisites"))]
@@ -734,12 +805,12 @@ def convert_report(document):
                 config.setdefault("npc_types", []).append(_npc_type(entity_id, name, desc, row, powers, refs))
             elif kind == "TraitCategory":
                 category = {"name": name, "description": desc, "voyage_id": entity_id}
-                picks = _i(row, "startingPicks", "picksAtStart", "initialPicks", "start")
+                picks = _i(row, "maxSelections", "startingPicks", "picksAtStart", "initialPicks", "start")
                 if picks is not None:
-                    category["start"] = picks
+                    category["start"] = max(0, min(5, picks))
                 config.setdefault("trait_categories", []).append(category)
             elif kind == "Trait":
-                category_id = row.get("category") or row.get("categoryId")
+                category_id = trait_owner.get(entity_id) or row.get("category") or row.get("categoryId")
                 trait = {"name": name, "description": desc, "voyage_id": entity_id,
                          "category": (entity_name(category_id) if isinstance(category_id, str) else "")
                          or (category_id if isinstance(category_id, str) else "") or "traço"}
@@ -765,7 +836,7 @@ def convert_report(document):
                 excludes = [refs.traits.get(t) or t for t in _ref_ids(_first(row, "excludedBy", "excludes"))]
                 if excludes:
                     trait["excludes"] = excludes
-                level = _i(row, "minLevel", "requiredLevel")
+                level = _level_needed(row)
                 if level is not None:
                     trait["min_level"] = level
                 config.setdefault("traits", []).append(trait)
@@ -788,8 +859,7 @@ def convert_report(document):
                     config.setdefault("default_mode", mode["id"])
                 config.setdefault("game_modes", []).append(mode)
             elif kind == "Faction":
-                faction = {"id": refs.factions[entity_id], "voyage_id": entity_id, "name": name,
-                           "description": desc or _s(row, "basicInfo")}
+                faction = {"id": refs.factions[entity_id], "voyage_id": entity_id, "name": name, "description": desc}
                 secret = _s(row, "hiddenInfo", "secret")
                 if secret:
                     faction["secret"] = secret
@@ -798,8 +868,8 @@ def convert_report(document):
                 config.setdefault("resources", []).append({**row, "voyage_id": entity_id})
             elif kind == "Arc":
                 arc = {"id": arc_ids[entity_id], "voyage_id": entity_id, "title": name}
-                for target, names in (("theme", ("theme", "description")), ("premise", ("premise", "setup")),
-                                      ("conclusion", ("conclusion", "resolution", "ending"))):
+                for target, names in (("theme", ("theme", "description")), ("premise", ("surfacePremise", "premise", "setup")),
+                                      ("conclusion", ("expectedConclusion", "conclusion", "resolution", "ending"))):
                     if _s(row, *names):
                         arc[target] = _s(row, *names)
                 secrets = _first(row, "secrets", "reveals", "revelations")
@@ -807,8 +877,8 @@ def convert_report(document):
                     if isinstance(secrets, list) else []
                 if any(secrets):
                     arc["secrets"] = [s for s in secrets if s]
-                if _i(row, "minQuests", "minimumQuests") is not None:
-                    arc["min_quests"] = _i(row, "minQuests", "minimumQuests")
+                if _i(row, "minQuestsForConclusion", "minQuests", "minimumQuests") is not None:
+                    arc["min_quests"] = _i(row, "minQuestsForConclusion", "minQuests", "minimumQuests")
                 config.setdefault("arcs", []).append(arc)
             elif kind == "NarrativeEvent":
                 beats = _s(row, "beats", "instructions", "description", "prompt")
@@ -883,7 +953,18 @@ def convert_report(document):
     return scenario, config, report
 
 
+def _arc_title(row) -> str:
+    """Título do arco. O componente real não tem um: sai do tema, ou do começo da premissa."""
+    return (_s(row, "name", "title", "theme") or _s(row, "surfacePremise", "premise")[:60].strip())[:120]
+
+
 def _npc_sheet(sheet, row, refs, npc_types, live, entity_name) -> None:
+    traits = row.get("personality")
+    if isinstance(traits, list):
+        # O formato real é uma lista de traços; a ficha nativa guarda um texto.
+        text = ", ".join(t.strip() for t in traits if isinstance(t, str) and t.strip())
+        if text:
+            sheet["personality"] = text
     for target, names in (("personality", ("personality",)), ("notes", ("hiddenInfo", "secret", "hidden"))):
         text = _s(row, *names)
         if text:
@@ -939,8 +1020,10 @@ def _npc_type(entity_id, name, desc, row, powers, refs) -> dict:
 
 def _attributes(settings, notes) -> tuple[dict, dict]:
     """({rótulo do autor: chave nativa}, attribute_names)."""
-    rows = settings if isinstance(settings, list) else _first(settings, "attributes", "list")
-    rows = [row for row in rows if isinstance(row, dict) and _s(row, "name")] if isinstance(rows, list) else []
+    rows = settings if isinstance(settings, list) else _first(settings, "attributeNames", "attributes", "list")
+    # O formato real é `attributeNames: [nome]`; antes supúnhamos `attributes: [{id, name, shortName}]`.
+    rows = [{"name": row} if isinstance(row, str) else row for row in rows] if isinstance(rows, list) else []
+    rows = [row for row in rows if isinstance(row, dict) and _s(row, "name")]
     lookup, names, taken, late = {}, {}, [], []
     for row in rows:
         key = attribute_key(_s(row, "id", "key"), taken) or attribute_key(_s(row, "name"), taken)
@@ -968,14 +1051,24 @@ def _bind_attribute(lookup, names, row, key) -> None:
     short = _s(row, "shortName", "abbreviation", "short")
     if short:
         entry["short"] = short[:6]
-    names[key] = entry
+    from app import stats
+    if entry != {"name": stats.ABILITY_LABELS.get(key)}:
+        # Atributo com o nome que o motor já usa não é um renome.
+        names[key] = entry
 
 
 def _settings(state, config, refs, notes, item_list) -> None:
     """Seções de initialGameState que não são entidades."""
     from app.sim.gear import DEFAULT_SLOTS
     items = state.get("itemSettings") if isinstance(state.get("itemSettings"), dict) else {}
-    slots = [dict(row) for row in items.get("itemSlots") or [] if isinstance(row, dict) and row.get("slot")]
+    slots = []
+    for row in items.get("itemSlots") or [] if isinstance(items.get("itemSlots"), list) else []:
+        if isinstance(row, dict) and row.get("slot"):
+            # `quantity` é o nome real; o motor guarda `qty`.
+            slot = {key: value for key, value in row.items() if key != "quantity"}
+            if "quantity" in row:
+                slot.setdefault("qty", row["quantity"])
+            slots.append(slot)
     explicit = {item["slot"] for item in config.get("items", []) if item.get("slot")}
     settings = {}
     if slots or explicit:
@@ -983,13 +1076,16 @@ def _settings(state, config, refs, notes, item_list) -> None:
         for slot in sorted(explicit - {row["slot"] for row in slots}):
             slots.append({"slot": slot, "category": slot, "qty": 1})
         settings["slots"] = slots
-    currency = _first(items, "currency", "currencyName")
+    currency = _first(items, "currencyName", "currency")
     if isinstance(currency, str) and currency.strip():
         settings["currency"] = currency.strip()[:40]
     elif isinstance(currency, dict) and _s(currency, "name"):
         settings["currency"] = _s(currency, "name")[:40]
-    for target, names in (("tiers", ("tiers", "itemTiers")), ("categories", ("categories", "itemCategories"))):
+    for target, names in (("tiers", ("tiers", "itemTiers")), ("categories", ("itemCategories", "categories"))):
         rows = _first(items, *names)
+        if isinstance(rows, dict):
+            # As faixas reais são um objeto {id: {displayName…}}: o motor guarda só os nomes.
+            rows = [_s(spec, "displayName", "name") or key for key, spec in rows.items()]
         rows = [r.strip()[:40] if isinstance(r, str) else _s(r, "name")[:40] for r in rows] if isinstance(rows, list) else []
         if any(rows):
             settings[target] = [r for r in rows if r][:40]
@@ -1006,8 +1102,13 @@ def _settings(state, config, refs, notes, item_list) -> None:
     if _s(story, "questGenerationGuidance"):
         config["quest_guidance"] = _s(story, "questGenerationGuidance")
 
+    from app.sim import outcomes, progress, society
     levels, merged = snap_levels(state.get("successLevelSettings"))
-    if levels:
+    usual = outcomes.ladder(None)
+    # Faixa igual à do motor (nome, texto e id) não é troca do autor: não vira regra do mundo.
+    custom = {tier: row for tier, row in levels.items() if row != {
+        "name": usual[tier]["name"], "prompt": usual[tier]["prompt"], "voyage_id": tier}}
+    if custom:
         config["success_levels"] = levels
         notes.extend(merged)
 
@@ -1015,29 +1116,48 @@ def _settings(state, config, refs, notes, item_list) -> None:
     stages = stages if isinstance(stages, list) else _first(stages, "stages", "list")
     rows = []
     for row in stages if isinstance(stages, list) else []:
-        low = _i(row, "min", "minValue", "minScore", "threshold")
+        low = _i(row, "minScore", "min", "minValue", "threshold")
         if _s(row, "name") and low is not None:
             entry = {"name": _s(row, "name")[:40], "min": low}
             if _s(row, "id"):
                 entry["voyage_id"] = _s(row, "id")
             rows.append(entry)
-    if len(rows) >= 2:
-        config["relationship_stages"] = sorted(rows, key=lambda r: r["min"])
+    rows.sort(key=lambda r: r["min"])
+    if len(rows) >= 2 and rows != [dict(row) for row in society.RELATIONSHIP_STAGES]:
+        config["relationship_stages"] = rows
 
     skills = _renamed(state.get("skillSettings"), {
-        "start_xp": ("startXp", "startingXp"), "xp_per_level": ("xpPerLevel",), "max_level": ("maxLevel", "levelCap"),
-        "learn_chance": ("learnChance", "chanceToLearn"), "char_xp_per_level": ("charXpPerLevel", "characterXpPerLevel")})
+        "start_xp": ("startingXPToLevelUpSkill", "startXp", "startingXp"),
+        "xp_per_level": ("additionalXPRequiredPerSkillLevel", "xpPerLevel"),
+        "max_level": ("maxSkillLevel", "maxLevel", "levelCap"),
+        "learn_chance": ("baseChanceToLearnNewSkill", "learnChance", "chanceToLearn"),
+        "char_xp_per_level": ("charXPPerSkillLevel", "charXpPerLevel", "characterXpPerLevel")})
+    rewards = state["skillSettings"].get("skillXPRewards") if isinstance(state.get("skillSettings"), dict) else None
+    if isinstance(rewards, dict) and levels:
+        # XP por faixa de desfecho, pelo id da faixa no documento.
+        by_source = {row.get("voyage_id"): tier for tier, row in levels.items() if row.get("voyage_id")}
+        table = {by_source[key]: int(value) for key, value in rewards.items()
+                 if key in by_source and type(value) in (int, float) and 0 <= value <= 100000}
+        if table:
+            skills["xp"] = table
+    # Valor igual ao padrão do motor não é regra do mundo.
+    skills = {key: value for key, value in skills.items() if value != society.SKILL_DEFAULTS.get(key)}
     if skills:
         config["skill_settings"] = skills
     progression = _renamed(state.get("progressionSettings"), {
-        "first_level_xp": ("firstLevelXp", "baseXp"), "extra_xp_per_level": ("extraXpPerLevel", "xpIncreasePerLevel"),
-        "max_level": ("maxLevel", "levelCap"), "attribute_every": ("attributeEvery", "attributePointsEvery"),
-        "attribute_points": ("attributePoints", "attributePointsPerLevel"), "trait_every": ("traitEvery", "traitPickEvery"),
-        "trait_picks": ("traitPicks", "traitPicksPerLevel"), "quest_xp": ("questXp",), "discovery_xp": ("discoveryXp",)})
+        "first_level_xp": ("startingCharacterLevelUpRequirement", "firstLevelXp", "baseXp"),
+        "extra_xp_per_level": ("extraRequiredXPPerCharacterLevel", "extraXpPerLevel", "xpIncreasePerLevel"),
+        "max_level": ("maxCharacterLevel", "maxLevel", "levelCap"),
+        "attribute_every": ("attributePointEveryLevels", "attributeEvery", "attributePointsEvery"),
+        "attribute_points": ("attributePointsPerGrant", "attributePoints", "attributePointsPerLevel"),
+        "trait_every": ("traitPickEveryLevels", "traitEvery", "traitPickEvery"),
+        "trait_picks": ("traitPicksPerGrant", "traitPicks", "traitPicksPerLevel"), "quest_xp": ("questXp",),
+        "discovery_xp": ("locationDiscoveryXP", "discoveryXp")})
     raw_progression = state.get("progressionSettings") if isinstance(state.get("progressionSettings"), dict) else {}
-    titles = [{"level": _i(row, "level"), "title": _s(row, "title", "name")}
-              for row in raw_progression.get("titles") or [] if isinstance(row, dict)]
+    titles = [{"level": _i(row, "levelGranted", "level"), "title": _s(row, "title", "name")}
+              for row in _first(raw_progression, "milestoneTitles", "titles") or [] if isinstance(row, dict)]
     titles = [row for row in titles if row["level"] is not None and row["title"]]
+    progression = {key: value for key, value in progression.items() if value != progress.DEFAULTS.get(key)}
     if titles:
         progression["titles"] = titles
     if progression:
@@ -1060,6 +1180,9 @@ def _settings(state, config, refs, notes, item_list) -> None:
     if location:
         config["location_settings"] = location
     elements = state.get("encounterElements")
+    if isinstance(elements, dict) and not isinstance(_first(elements, "elements", "list"), list):
+        # O formato real é {nome: descrição}; antes supúnhamos uma lista.
+        elements = [{"name": key, "description": text} for key, text in elements.items() if isinstance(text, str)]
     elements = elements if isinstance(elements, list) else _first(elements, "elements", "list")
     encounters = []
     for row in elements if isinstance(elements, list) else []:
@@ -1107,10 +1230,14 @@ def _settings(state, config, refs, notes, item_list) -> None:
         config["ai_tasks"] = tasks
 
     for target, key in (("random_names", "randomNames"), ("author_seeds", "authorSeeds")):
-        if isinstance(state.get(key), (dict, list)) and state[key]:
-            config[target] = state[key]
-    if isinstance(state.get("tipSettings"), dict) and state["tipSettings"]:
-        config["tips"] = state["tipSettings"]
+        value = state.get(key)
+        # {male: [], female: []} é a seção obrigatória vazia: não há nomes para guardar.
+        if isinstance(value, (dict, list)) and value and not (
+                isinstance(value, dict) and all(row in ([], {}, "", None) for row in value.values())):
+            config[target] = value
+    tips = state.get("tipSettings")
+    if isinstance(tips, dict) and tips and not ("tips" in tips and not tips["tips"]):
+        config["tips"] = tips
     archetypes = {kind: state[key] for kind, key in (("character", "characterArchetypes"),
                   ("location", "locationArchetypes"), ("region", "regionArchetypes")) if state.get(key)}
     if archetypes:

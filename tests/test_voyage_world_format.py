@@ -10,7 +10,7 @@ import pytest
 from app import db, voyage_creator, voyage_file
 from app.sim import triggers, world, world_ids
 from conftest import TEST_AUTH_USER
-from voyage_samples import ent, rich_world
+from voyage_samples import ent, legacy_world, rich_world
 
 IMPORT = "/api/scenarios/world/import-file"
 PREVIEW = "/api/scenarios/world/import-file/preview"
@@ -194,8 +194,110 @@ def test_reference_follows_the_author_when_the_name_is_repointed():
 
 # --- 3. o que a importação representa ---------------------------------------------
 
-def test_rich_world_maps_every_section():
+def test_real_shape_maps_every_section():
+    """O exemplo com os nomes que o validador declarou: cada seção chega ao mundo nativo."""
     scenario, clean, report, warnings = converted(rich_world())
+    cards = {card["sheet"]["voyage_id"]: card for card in scenario["story_cards"]}
+
+    # `basicInfo` é o texto de local, NPC, região, reino e facção.
+    assert cards["locFarol"]["entry"] == "Uma torre caiada." and cards["npcBruma"]["entry"] == "Cuida da lanterna."
+    assert clean["regions"][0]["description"] == "Pedra e vento."
+    assert clean["realms"][0]["description"] == "Tudo acima da linha d'água."
+    assert clean["factions"][0]["description"] == "Vigias da costa."
+    assert cards["locFarol"]["sheet"]["coordinates"] == {"x": 2, "y": 3}
+    assert cards["locCharco"]["sheet"]["coordinates"] == {"x": 21, "y": 1}
+    assert [a["voyage_id"] for a in cards["locFarol"]["sheet"]["areas"]] == ["arLant"]
+
+    # NPC: `personality` é lista; área, facção, tipo e voz pelos ids.
+    bruma = cards["npcBruma"]["sheet"]
+    assert bruma["personality"] == "Seca, leal" and bruma["notes"] == "Sabe do contrabando."
+    assert (bruma["location_id"], bruma["area_id"]) == ("locFarol", "arLant")
+    assert bruma["faction_id"] == "facGuarda" and bruma["npc_type"] == "Vigia" and bruma["voice_id"] == "voBruma"
+    assert "personality" not in cards["npcTito"]["sheet"]
+    # A facção real não lista membros: vem de quem aponta para ela.
+    assert clean["factions"][0]["member_ids"] == ["npcBruma", "npcTito"]
+
+    # O traço não diz a categoria: `TraitCategory.traits` lista os traços dela.
+    trait = clean["traits"][0]
+    assert (trait["category"], trait["category_id"]) == ("Ofício", "tcOficio") and trait["min_level"] == 1
+    assert trait["attributes"] == {"con": 1} and trait["resources"] == {"Fôlego": 2} and trait["powers"] == ["Facho"]
+    assert clean["trait_categories"][0]["start"] == 1
+    # Nível mínimo em `requirements`; bônus de item em `bonuses`.
+    assert clean["powers"][0]["min_level"] == 2 and clean["powers"][0]["bonus"] == 2
+    lamp = clean["items"][0]
+    assert lamp["category"] == "luz" and lamp["slot"] == "mão"
+    assert lamp["bonuses"] == [{"type": "attribute", "value": 1, "target": "con"}]
+    # O recurso guarda os nomes reais; o motor os lê.
+    from app.sim import gear
+    assert gear.normalize_resource(clean["resources"][0]) == {
+        "name": "Fôlego", "max": 10, "initial": 6, "recharge": 1, "gain_per_level": 1, "color": "#3366aa", "usage": ""}
+    assert clean["premade_characters"][0]["attributes"] == {"con": 2}
+    assert clean["premade_characters"][0]["trait_ids"] == ["trMar"]
+
+    # O arco real não tem título: fica o tema. Premissa, desfecho e mínimo de missões pelos nomes reais.
+    arc = clean["arcs"][0]
+    assert arc["title"] == "A luz roubada" and arc["theme"] == "A luz roubada"
+    assert arc["premise"] == "A lanterna some." and arc["conclusion"] == "A luz volta ou a costa escurece."
+    assert arc["min_quests"] == 1 and arc["secrets"] == ["A Guarda vendeu a lente."]
+    assert clean["events"][0]["title"] == "Tempestade" and clean["events"][0]["target_turns"] == 4
+    # Objetivos em {id: true}, com `text` e `status`.
+    assert clean["quests"][0]["stages"] == [{"id": "obSubir", "title": "Subir a escada", "done": False}]
+
+    # Início: `locations` é lista de ids.
+    assert clean["start_setups"] == {"stCais": {
+        "location": "Cais", "location_id": "locCais", "items": [{"name": "Corda", "qty": 1, "id": "itCorda"}],
+        "quests": [voyage_creator._quest_id("qLuz")]}}
+    assert clean["map"]["start_id"] == "locCais"
+
+    # Gatilhos nas formas reais de condição e efeito.
+    triggers = {row["voyage_id"]: row for row in clean["triggers"]}
+    quest = voyage_creator._quest_id("qLuz")
+    assert triggers["trFarol"]["when"] == [{"fact": "location", "location_id": "locFarol", "label": "Farol Velho"}]
+    assert triggers["trVence"]["when"] == [{"fact": "quest", "quest_id": quest, "op": "eq", "value": "completed"}]
+    assert triggers["trVence"]["apply"] == [{"type": "end_game", "result": "win"}]
+    assert triggers["trItem"]["when"] == [{"fact": "item", "name": "Lamparina", "item_id": "itLamp", "op": "gte", "qty": 1}]
+    assert triggers["trItem"]["apply"] == [{"quest_id": quest, "status": "accepted"}]
+    assert triggers["trGrupo"]["apply"] == [
+        {"type": "party_add", "name": "Tito", "card_id": "npcTito"},
+        {"type": "event_start", "event_id": clean["events"][0]["id"]}]
+
+    # Seções de regra pelos nomes reais.
+    levels = clean["success_levels"]
+    assert levels["critical_failure"]["name"] == "Desastre" and levels["mixed"]["name"] == "Raspando"
+    assert clean["relationship_stages"] == [{"name": "Estranho", "min": -100}, {"name": "Conhecido", "min": 0},
+                                            {"name": "Aliado", "min": 50}]
+    skills = clean["skill_settings"]
+    assert (skills["start_xp"], skills["xp_per_level"], skills["max_level"]) == (0, 35, 8)
+    assert (skills["learn_chance"], skills["char_xp_per_level"]) == (0.2, 4)
+    # XP por faixa: pelo id da faixa no documento.
+    assert skills["xp"]["failure"] == 10 and skills["xp"]["mixed"] == 30 and skills["xp"]["critical_success"] == 60
+    progression = clean["level_progression"]
+    assert (progression["first_level_xp"], progression["extra_xp_per_level"], progression["max_level"]) == (120, 60, 12)
+    assert (progression["attribute_every"], progression["attribute_points"]) == (5, 1)
+    assert (progression["trait_every"], progression["trait_picks"], progression["discovery_xp"]) == (2, 2, 30)
+    assert progression["titles"] == [{"level": 3, "title": "Grumete"}]
+    assert clean["end_game"] == {"win": {"instructions": "Feche com o farol aceso."},
+                                 "lose": {"instructions": "Feche com a costa às escuras."}}
+    assert clean["death"] == {"permadeath": False, "instructions": "A maré devolve o corpo à praia."}
+    assert clean["attribute_names"] == {"con": {"name": "Vigor"}, "int": {"name": "Astúcia"}}
+    assert clean["location_settings"] == {"encounters_enabled": True, "region_size": 20}
+    assert [(row["name"], row.get("description")) for row in clean["encounters"]] == [
+        ("Neblina", "Fecha em minutos."), ("Gaivotas", None)]
+    settings = clean["item_settings"]
+    assert settings["currency"] == "conchas" and settings["categories"] == ["luz", "ferramenta"]
+    assert settings["slots"] == [{"slot": "mão", "category": "luz", "qty": 1}]
+    assert settings["starting_items"] == [{"name": "Lamparina", "qty": 1, "id": "itLamp"}]
+    assert clean["ai_tasks"] == {"story": "Sempre cite o mar.", "dialogue": "Falas secas.",
+                                 "image": {"npc": "retrato a óleo", "location": "aquarela"}}
+    assert clean["random_names"] == {"female": ["Alba", "Dora"], "male": ["Nuno"]}
+    assert clean["archetypes"] == {"character": {"Faroleiro": "Vive da luz."}}
+    assert clean["author_seeds"] == {"mar": "o mar cobra"} and clean["tips"]["tips"] == ["Leve luz."]
+    assert report["skipped"] == {"TriggerDefinition": 2} and warnings == []
+
+
+def test_old_field_names_still_map_every_section():
+    """Os nomes que supúnhamos antes da conferência com o validador continuam lidos (arquivos antigos)."""
+    scenario, clean, report, warnings = converted(legacy_world())
     cards = {card["sheet"]["voyage_id"]: card for card in scenario["story_cards"]}
 
     # Locais: posição em km (célula da região × tamanho + x,y), região, oculto e rotas.
@@ -278,8 +380,19 @@ def test_rich_world_maps_every_section():
     assert report["skipped"] == {"MusicCue": 1, "TriggerDefinition": 2} and warnings == []
 
 
-def test_preview_reports_sections_triggers_and_what_stays_in_the_document(client):
+def test_preview_of_the_real_shape_says_which_sections_stay_in_the_document(client):
     report = client.post(PREVIEW, json={"document": rich_world()}).json()
+    assert report["ok"], report["errors"]
+    # Seções reais que o motor não tem como usar: ficam no documento guardado e voltam na exportação.
+    assert report["ignored_sections"] == ["aiInstructions.generateTrivia", "combatSettings", "gameplayMusicSettings",
+                                          "mods", "otherSettings"]
+    rows = {row["key"]: row for row in report["sections"]}
+    assert rows["triggers"] == {"key": "triggers", "found": 8, "kept": 6, "dropped": 2}
+    assert rows["arcs"]["kept"] == 1 and rows["quests"]["kept"] == 1 and rows["traits"]["kept"] == 1
+
+
+def test_preview_reports_sections_triggers_and_what_stays_in_the_document(client):
+    report = client.post(PREVIEW, json={"document": legacy_world()}).json()
     assert report["ok"], report["errors"]
     assert report["ignored_sections"] == ["aiInstructions.generateTrivia", "musicSettings", "storySettings.tone"]
     rows = {row["key"]: row for row in report["sections"]}
@@ -294,8 +407,23 @@ def test_preview_reports_sections_triggers_and_what_stays_in_the_document(client
     assert report["size"]["limit"] == world.MAX_CHARS and 0 < report["size"]["chars"] < 120_000
 
 
-def test_start_brings_location_quests_mode_and_items(client):
+def test_start_of_the_real_shape_brings_location_quests_and_items(client):
     sid = imported(client, rich_world())
+    created = client.post("/api/adventures", json={"scenario_id": sid, "start_id": "stCais", "premade_name": "Brisa"})
+    assert created.status_code == 201, created.text
+    aid = created.json()["id"]
+    view = client.get(f"/api/adventures/{aid}/sim").json()
+    assert view["quests"][0]["status"] == "accepted"
+    items = {row["name"]: row["qty"] for row in view["actor"]["inventory"]}
+    assert items["Corda"] == 1 and items["Lamparina"] >= 1
+    with db.session() as conn:
+        from app import world_map
+        assert world_map.current_location(conn, aid)["title"] == "Cais"
+
+
+def test_start_brings_location_quests_mode_and_items(client):
+    # O modo do início e os itens do personagem pronto só existem nos nomes antigos.
+    sid = imported(client, legacy_world())
     created = client.post("/api/adventures", json={"scenario_id": sid, "start_id": "stCais", "premade_name": "Brisa"})
     assert created.status_code == 201, created.text
     aid = created.json()["id"]
@@ -361,14 +489,14 @@ CONDITIONS = {
     "read-number": {"key": "passos", "operator": "equals", "value": 3},
     "read-string": {"key": "senha", "operator": "equals", "value": "mar"},
     "read-boolean": {"key": "viu", "operator": "equals", "value": True},
-    "player-item": {"item": "it", "operator": "has"},
-    "party-location": {"location": "loc"},
-    "quest-status": {"quest": "q", "status": "completed"},
-    "party-member": {"npc": "npc"},
+    "player-item": {"item": "it", "operator": "greaterThanOrEqual", "value": 1},
+    "party-location": {"operator": "equals", "value": "loc"},
+    "quest-status": {"questId": "q", "operator": "equals", "value": "completed"},
+    "party-member": {"npc": "npc"}, "npc-in-party": {"npc": "npc"},
     "npc-relationship": {"npc": "npc", "operator": "greaterThanOrEqual", "value": 20},
     "faction-reputation": {"faction": "fac", "operator": "greaterThanOrEqual", "value": 10},
     "game-ended": {"value": "win"},
-    "time-of-day": {"value": "night"}, "npc-health": {"npc": "npc", "value": 0},
+    "time-of-day": {"operator": "equals", "value": "night"}, "npc-health": {"npc": "npc", "value": 0},
     "npc-location": {"npc": "npc", "location": "loc"}, "read-array": {"key": "lista", "value": "x"},
     "player-gold": {"operator": "greaterThan", "value": 5}, "player-skill": {"skill": "s", "value": 2},
     "player-attribute": {"attribute": "vigor", "value": 2}, "location-visited": {"location": "loc"},
@@ -382,19 +510,60 @@ EFFECTS = {
     "write-number": {"key": "passos", "operator": "add", "value": 1},
     "write-string": {"key": "senha", "operator": "set", "value": "mar"},
     "write-boolean": {"key": "viu", "operator": "set", "value": True},
-    "quest-init": {"value": "q"}, "quest-accept": {"value": "q"}, "quest-plan": {"value": "q"},
+    "quest-init": {"operator": "set", "value": "q"}, "quest-accept": {"operator": "set", "value": "q"},
+    "quest-plan": {"operator": "set", "value": "q"},
     "quest-complete": {"questId": "q"}, "quest-fail": {"questId": "q"}, "quest-progress": {"questId": "q"},
     "quest-objective-complete": {"questId": "q", "objectiveId": "ob"},
-    "win-game": {"instruction": "Venceu."}, "lose-game": {}, "end-game": {},
+    "win-game": {}, "lose-game": {}, "end-game": {},
+    "npc-in-party": {"operator": "set", "value": True, "npc": "npc"},
     "party-add": {"npc": "npc"}, "party-remove": {"npc": "npc"},
     "faction-reputation": {"faction": "fac", "operator": "add", "value": 5},
-    "narrative-event-start": {"event": "ev"},
-    "location-move": {"location": "loc"}, "music-track-set": {"track": "x"}, "music-track-clear": {},
+    "narrative-event-start": {"eventId": "ev"},
+    "location-move": {"location": "loc"}, "music-track-set": {"trackId": "x"}, "music-track-clear": {},
     "write-array": {"key": "lista", "operator": "push", "value": "x"}, "npc-health": {"npc": "npc", "value": 0},
     "npc-location": {"npc": "npc", "location": "loc"}, "time-advance": {"value": 2},
     "player-gold": {"operator": "add", "value": 5}, "player-level": {"operator": "add", "value": 1},
     "image-show": {"url": "x"},
 }
+
+
+# As formas que supúnhamos antes da conferência com o validador: arquivos antigos as usam.
+OLD_CONDITIONS = {
+    "player-item": {"item": "it", "operator": "has"},
+    "party-location": {"location": "loc"},
+    "quest-status": {"quest": "q", "status": "completed"},
+}
+OLD_EFFECTS = {
+    "quest-init": {"value": "q"}, "quest-accept": {"value": "q"}, "quest-plan": {"value": "q"},
+    "win-game": {"instruction": "Venceu."},
+    "narrative-event-start": {"event": "ev"},
+}
+
+
+@pytest.mark.parametrize("kind", sorted(OLD_CONDITIONS))
+def test_old_condition_shape_reads_the_same_as_the_real_one(kind):
+    old = voyage_creator._condition({"type": kind, **OLD_CONDITIONS[kind]}, _refs())
+    assert old and old == voyage_creator._condition({"type": kind, **CONDITIONS[kind]}, _refs())
+
+
+@pytest.mark.parametrize("kind", sorted(OLD_EFFECTS))
+def test_old_effect_shape_is_still_read(kind):
+    old = voyage_creator._effect({"type": kind, **OLD_EFFECTS[kind]}, _refs())
+    real = voyage_creator._effect({"type": kind, **EFFECTS[kind]}, _refs())
+    # O texto do final só existe na forma antiga; o resto é igual.
+    assert old and {key: value for key, value in old.items() if key != "text"} == real
+    if kind == "win-game":
+        assert old["text"] == "Venceu."
+
+
+def test_party_effect_reads_the_real_form_and_refuses_what_has_no_pair():
+    refs = _refs()
+    row = {"type": "npc-in-party", "operator": "set", "npc": "npc"}
+    assert voyage_creator._effect({**row, "value": True}, refs) == {"type": "party_add", "name": "Bruma", "card_id": "npc"}
+    assert voyage_creator._effect({**row, "value": False}, refs) == {
+        "type": "party_remove", "name": "Bruma", "card_id": "npc"}
+    assert voyage_creator._effect({**row, "operator": "toggle"}, refs) is None
+    assert voyage_creator._effect({**row, "npc": "outro"}, refs) is None
 
 
 def test_samples_cover_the_whole_type_table():
