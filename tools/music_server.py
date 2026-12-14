@@ -41,14 +41,18 @@ Máquina com a GPU e a memória disputadas (o caso da VM do jogo): use
 processo à parte, que carrega o modelo, gera e sai: nada de VRAM nem de RAM
 fica preso entre uma música e outra. Custa o tempo de carregar o modelo a cada
 tomada. `--half` carrega o modelo em meia precisão na GPU (metade da VRAM).
-`--cpu-fallback` gera na CPU quando a GPU está sem memória; sem ele, o pedido
-falha com 503 `out_of_memory` e o autor tenta de novo. Na VM do jogo:
+Quando a GPU está sem memória o pedido falha com 503 `out_of_memory`.
+`--retries N` espera 20 s e tenta de novo, até N vezes (outra geração costuma
+soltar a GPU nesse tempo); `--cpu-fallback` gera na CPU em vez de falhar.
+Na VM do jogo:
 
     python tools/music_server.py --model facebook/musicgen-small --device cuda \
-        --half --isolate --cpu-fallback --offline --host 127.0.0.1 --port 8013
+        --half --isolate --retries 3 --offline --host 127.0.0.1 --port 8013
 
-Medido na L4 da VM com o musicgen-small em meia precisão: 1,8 GB de VRAM
-durante a tomada (devolvidos ao terminar) e 37 s para 10 s de música.
+Medido na L4 da VM com o musicgen-small: em meia precisão na GPU, 1,8 GB de
+VRAM durante a tomada (devolvidos ao terminar) e 37 s para 10 s de música; na
+CPU, 2 min 30 s para os mesmos 10 s, com quase todos os núcleos ocupados (por
+isso a VM não usa `--cpu-fallback`: atrasaria o narrador).
 
 Este arquivo importa só a biblioteca padrão; torch, transformers e numpy são
 carregados na primeira geração, com erro claro se faltarem.
@@ -83,6 +87,7 @@ MAX_REQUEST_BYTES = 64 * 1024
 MAX_AUDIO_BYTES = 40 * 1024 * 1024
 # Uma tomada isolada que passa disto é encerrada (o jogo desiste do pedido em 600 s).
 WORKER_TIMEOUT_SECONDS = 570
+RETRY_WAIT_SECONDS = 20.0
 FADE_SECONDS = 0.03
 PATHS = ("/music", "/generate", "/")
 
@@ -196,17 +201,34 @@ class IsolatedBackend:
 
     def __init__(self, model_id: str = DEFAULT_MODEL, device: str = "auto", *, guidance: float = 3.0,
                  offline: bool = False, half: bool = False, cpu_fallback: bool = False,
+                 retries: int = 0, retry_wait: float = RETRY_WAIT_SECONDS,
                  timeout: float = WORKER_TIMEOUT_SECONDS, command: list[str] | None = None) -> None:
         self.model_id, self.device, self.timeout = model_id, device, timeout
+        self.retries, self.retry_wait = max(0, int(retries)), retry_wait
         self.command = command or [sys.executable, os.path.abspath(__file__), "--take", "--model", model_id,
                                    "--device", device, "--guidance", str(guidance),
                                    *(["--offline"] if offline else []), *(["--half"] if half else []),
                                    *(["--cpu-fallback"] if cpu_fallback else [])]
 
     def generate(self, prompt: str, seconds: float) -> tuple[Any, int]:
+        """Sem memória é passageiro (outra geração ocupando a GPU): espera e tenta de novo."""
+        deadline = time.monotonic() + self.timeout
+        for attempt in range(self.retries + 1):
+            try:
+                return self._take(prompt, seconds, max(1.0, deadline - time.monotonic()))
+            except ServerError as exc:
+                left = deadline - time.monotonic() - self.retry_wait
+                if exc.code != "out_of_memory" or attempt == self.retries or left <= 0:
+                    raise
+                print(f"[music] sem memória; nova tentativa em {self.retry_wait:g} s "
+                      f"({attempt + 1} de {self.retries})", flush=True)
+                time.sleep(self.retry_wait)
+        raise AssertionError("inalcançável")
+
+    def _take(self, prompt: str, seconds: float, timeout: float) -> tuple[Any, int]:
         ask = json.dumps({"prompt": prompt, "seconds": seconds}).encode("utf-8")
         try:
-            done = subprocess.run(self.command, input=ask, capture_output=True, timeout=self.timeout)
+            done = subprocess.run(self.command, input=ask, capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             raise ServerError(500, "generation_timeout",
                               f"A tomada passou de {self.timeout:g} s e foi encerrada.") from None
@@ -498,6 +520,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="cada tomada num processo à parte, que devolve a GPU e a RAM ao terminar")
     parser.add_argument("--cpu-fallback", action="store_true",
                         help="com --isolate: se a GPU estiver sem memória, gera na CPU (mais lento)")
+    parser.add_argument("--retries", type=int, default=0,
+                        help="com --isolate: quantas vezes tentar de novo, a cada 20 s, quando faltar memória")
     parser.add_argument("--take", action="store_true", help=argparse.SUPPRESS)
     return parser
 
@@ -524,11 +548,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.isolate and args.preload:
         print("--isolate e --preload não combinam: isolado, nada fica carregado", file=sys.stderr)
         return 2
-    if args.cpu_fallback and not args.isolate:
-        print("--cpu-fallback só vale com --isolate", file=sys.stderr)
+    if (args.cpu_fallback or args.retries) and not args.isolate:
+        print("--cpu-fallback e --retries só valem com --isolate", file=sys.stderr)
+        return 2
+    if not 0 <= args.retries <= 10:
+        print("--retries precisa estar entre 0 e 10", file=sys.stderr)
         return 2
     options = {"guidance": args.guidance, "offline": args.offline, "half": args.half}
-    backend = (IsolatedBackend(args.model, args.device, cpu_fallback=args.cpu_fallback, **options)
+    backend = (IsolatedBackend(args.model, args.device, cpu_fallback=args.cpu_fallback,
+                               retries=args.retries, **options)
                if args.isolate else MusicGenBackend(args.model, args.device, **options))
     service = MusicService(backend, max_seconds=args.max_seconds,
                            log=lambda text: print(f"[music] {text}", flush=True))

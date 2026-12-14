@@ -429,6 +429,24 @@ def test_worker_failures_reach_the_author_with_the_reason(tmp_path, capsys):
     status, _headers, body = _post(missing, {"prompt": "x", "duration": 5})
     assert status == 503 and json.loads(body)["error"]["code"] == "worker_unavailable"
 
+    # Sem memória é passageiro: espera e tenta de novo; na terceira vez a GPU está livre.
+    count = tmp_path / "count"
+    busy = ("import json, pathlib, sys\nimport numpy as np\n"
+            f"mark = pathlib.Path({str(count)!r})\n"
+            "seen = int(mark.read_text()) if mark.exists() else 0\nmark.write_text(str(seen + 1))\n"
+            "if seen < 2:\n"
+            "    sys.stdout.write(json.dumps({'error': {'status': 503, 'code': 'out_of_memory',"
+            " 'message': 'Faltou memoria.'}}) + chr(10))\n    sys.exit(1)\n"
+            "tone = np.zeros(32000, dtype='<f4')\n"
+            "sys.stdout.buffer.write(json.dumps({'rate': 32000, 'channels': 1, 'frames': 32000}).encode()"
+            " + bytes([10]) + tone.tobytes())\n")
+    status, _headers, wav = _post(service_for(busy, retries=3, retry_wait=0.01), {"prompt": "x", "duration": 1})
+    assert status == 200 and _wav_info(wav) == (1, RATE, 1.0) and count.read_text() == "3"
+    count.write_text("0")
+    status, _headers, body = _post(service_for(said, retries=2, retry_wait=0.01), {"prompt": "x", "duration": 5})
+    assert status == 503 and json.loads(body)["error"]["code"] == "out_of_memory"
+    capsys.readouterr()
+
     # As opções chegam ao processo da tomada; combinações sem sentido são recusadas.
     command = music_server.IsolatedBackend("pasta/local", "cuda", offline=True, half=True, cpu_fallback=True).command
     assert command[1].endswith("music_server.py") and command[2:7] == ["--take", "--model", "pasta/local",
@@ -436,6 +454,8 @@ def test_worker_failures_reach_the_author_with_the_reason(tmp_path, capsys):
     assert {"--offline", "--half", "--cpu-fallback"} <= set(command)
     assert music_server.main(["--isolate", "--preload"]) == 2
     assert music_server.main(["--cpu-fallback"]) == 2
+    assert music_server.main(["--retries", "2"]) == 2
+    assert music_server.main(["--isolate", "--retries", "11"]) == 2
     assert "--isolate" in capsys.readouterr().err
 
 
