@@ -96,10 +96,11 @@ export function InspectorPane({
         {onClose && (
           <button
             onClick={onClose}
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl text-secondary hover:bg-elevated hover:text-primary transition"
+            type="button"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-elevated hover:text-primary transition"
             aria-label="Fechar painel"
           >
-            <X className="w-4 h-4" />
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
         )}
       </div>
@@ -160,8 +161,9 @@ export default function Drawer({
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
+      aria-label="Painel da aventura"
       tabIndex={-1}
-      className="fixed inset-0 z-40 flex justify-end bg-black/75 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-40 flex justify-end bg-black/60 backdrop-blur-sm animate-fade-in"
       onPointerDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <InspectorPane

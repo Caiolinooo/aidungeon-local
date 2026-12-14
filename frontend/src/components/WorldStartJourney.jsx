@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { ArrowLeft, ArrowRight, Check, Compass } from 'lucide-react'
 
 import { api } from '../api.js'
 import Modal from './Modal.jsx'
+import { btnPrimary, btnSecondary } from './modalUi.jsx'
 import StartingCharacter from './StartingCharacter.jsx'
 import { useToast } from './Toast.jsx'
 import { coverSrc, fallbackArt, initialOf } from '../pages/homeEntry.js'
@@ -92,22 +94,52 @@ export default function WorldStartJourney({ kind, id, version, source, title, de
   }
 
   return (
-    <Modal title={title} onClose={onClose} wide minimizable={false}>
+    <Modal
+      title={title}
+      icon={Compass}
+      onClose={onClose}
+      wide
+      minimizable={false}
+      footer={(
+        <>
+          <button
+            type="button"
+            onClick={index === 0 ? onClose : () => go(index - 1)}
+            disabled={creating}
+            className={`${btnSecondary} mr-auto ${focusRing}`}
+          >
+            {index > 0 && <ArrowLeft className="h-4 w-4" aria-hidden="true" />}
+            {index === 0 ? 'Cancelar' : 'Voltar'}
+          </button>
+          {last ? (
+            <button type="button" onClick={begin} disabled={creating} className={`${btnPrimary} ${focusRing}`}>
+              {creating ? 'Criando…' : 'Começar aventura'}
+            </button>
+          ) : (
+            <button type="button" onClick={() => go(index + 1)} className={`${btnPrimary} ${focusRing}`}>
+              Continuar
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </>
+      )}
+    >
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] sm:gap-5">
         <aside className="flex flex-col gap-3 sm:sticky sm:top-0 sm:self-start">
           <JourneyCover src={coverSrc(cover)} title={title} />
-          <ol ref={stepsRef} className="flex gap-1.5 overflow-x-auto sm:flex-col sm:gap-1" aria-label="Etapas para começar">
+          <ol ref={stepsRef} className="flex gap-1 sm:flex-col" aria-label="Etapas para começar">
             {steps.map((s, i) => {
               const current = i === index
               const open = i <= reached && !creating
               return (
-                <li key={s} className="shrink-0">
+                <li key={s} className={`min-w-0 ${current ? 'shrink-0' : 'flex-1 sm:flex-none'}`}>
                   <button
                     type="button"
                     onClick={() => go(i)}
                     disabled={!open || current}
                     aria-current={current ? 'step' : undefined}
-                    className={`flex min-h-9 w-full items-center gap-2 rounded-full px-2.5 text-left text-xs font-medium transition sm:rounded-lg ${focusRing} ${
+                    aria-label={STEP_LABELS[s]}
+                    className={`flex min-h-10 w-full items-center justify-center gap-2 rounded-full px-2.5 text-left text-xs font-medium transition sm:min-h-9 sm:justify-start sm:rounded-lg ${focusRing} ${
                       current
                         ? 'bg-accent-pri/15 text-accent-pri'
                         : open
@@ -121,9 +153,9 @@ export default function WorldStartJourney({ kind, id, version, source, title, de
                         current ? 'border-accent-pri bg-accent-pri text-canvas' : i < reached ? 'border-accent-pri/60 text-accent-pri' : 'border-subtle'
                       }`}
                     >
-                      {i < index ? '✓' : i + 1}
+                      {i < index ? <Check className="h-3 w-3" /> : i + 1}
                     </span>
-                    {STEP_LABELS[s]}
+                    <span className={`truncate ${current ? '' : 'hidden sm:inline'}`}>{STEP_LABELS[s]}</span>
                   </button>
                 </li>
               )
@@ -238,35 +270,6 @@ export default function WorldStartJourney({ kind, id, version, source, title, de
               {note && <p className="text-xs text-muted">{note}</p>}
             </div>
           )}
-
-          <div className="sticky bottom-0 -mx-1 mt-auto flex items-center justify-between gap-2 bg-elevated px-1 pt-2">
-            <button
-              type="button"
-              onClick={index === 0 ? onClose : () => go(index - 1)}
-              disabled={creating}
-              className={`min-h-11 rounded-lg border border-subtle px-4 text-sm text-secondary hover:bg-surface disabled:opacity-50 ${focusRing}`}
-            >
-              {index === 0 ? 'Cancelar' : '← Voltar'}
-            </button>
-            {last ? (
-              <button
-                type="button"
-                onClick={begin}
-                disabled={creating}
-                className={`min-h-11 rounded-lg bg-accent-pri px-5 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50 ${focusRing}`}
-              >
-                {creating ? 'Criando…' : 'Começar aventura'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => go(index + 1)}
-                className={`min-h-11 rounded-lg bg-accent-pri px-5 text-sm font-semibold text-canvas hover:bg-accent-hov ${focusRing}`}
-              >
-                Continuar →
-              </button>
-            )}
-          </div>
         </section>
       </div>
     </Modal>

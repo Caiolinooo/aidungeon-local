@@ -8,6 +8,7 @@ import { storyStartsFromScenario } from '../api/storyStarts.js'
 import { clearToken } from '../auth.js'
 import { useToast } from '../components/Toast.jsx'
 import Modal from '../components/Modal.jsx'
+import { Field, btnDanger, btnPrimary, btnRowDanger, btnSecondary, inputCls, labelCls } from '../components/modalUi.jsx'
 import GenerateAdventureModal from '../components/GenerateAdventureModal.jsx'
 import PublicationPlayModal from '../components/PublicationPlayModal.jsx'
 import WorldStartJourney from '../components/WorldStartJourney.jsx'
@@ -44,6 +45,7 @@ import {
   Copy,
   Package,
   Search, Images,
+  Pencil,
 } from 'lucide-react'
 
 // Tela 1 — Home: entrada do jogo. Primeiro a tarefa do jogador — continuar a
@@ -891,7 +893,20 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
   }
 
   return (
-    <Modal title="Nova aventura" onClose={onClose} wide>
+    <Modal
+      title="Nova aventura"
+      icon={Feather}
+      onClose={onClose}
+      wide
+      footer={(
+        <>
+          <button type="button" onClick={onClose} className={btnSecondary}>Cancelar</button>
+          <button type="button" onClick={start} disabled={creating || scenarios === null} className={btnPrimary}>
+            {creating ? 'Criando…' : 'Começar aventura'}
+          </button>
+        </>
+      )}
+    >
       {bar}
       {scenarios === null ? (
         <p className="text-sm text-muted">Carregando cenários…</p>
@@ -899,17 +914,18 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
         <div className="flex flex-col gap-2">
           {stories.length > 0 && (
             <div className="mb-2 rounded-lg border border-subtle p-3">
-              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+              <div className={`${labelCls} mb-2`}>
                 Apagar uma aventura existente
               </div>
               <ul className="max-h-40 space-y-1 overflow-y-auto">
                 {stories.map((story) => (
-                  <li key={story.id} className="flex items-center justify-between gap-2 rounded px-1 py-1">
+                  <li key={story.id} className="flex items-center justify-between gap-2 rounded px-1 py-0.5">
                     <span className="truncate text-sm text-primary">{story.title}</span>
                     <button
                       type="button"
                       onClick={() => setPendingDelete(story)}
-                      className="shrink-0 rounded px-2 py-1 text-xs text-danger-300 hover:bg-danger-950"
+                      aria-label={`Apagar “${story.title}”`}
+                      className="inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-xs font-medium text-danger-300 hover:bg-danger-950"
                     >
                       Apagar
                     </button>
@@ -917,13 +933,13 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
                 ))}
               </ul>
               {pendingDelete && (
-                <div className="mt-2 rounded border border-danger-900 bg-danger-950/40 p-2 text-sm text-danger-100">
+                <div className="mt-2 rounded-lg border border-danger-900 bg-danger-950/40 p-3 text-sm text-danger-100" role="alert">
                   Mandar “{pendingDelete.title}” para a lixeira? Ela fica lá por 30 dias.
                   <div className="mt-2 flex justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setPendingDelete(null)}
-                      className="rounded border border-subtle px-2 py-1 text-xs text-secondary"
+                      className="inline-flex min-h-9 items-center rounded-lg border border-subtle px-3 text-xs font-medium text-secondary hover:bg-surface"
                     >
                       Cancelar
                     </button>
@@ -931,7 +947,7 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
                       type="button"
                       onClick={confirmDelete}
                       disabled={deleting}
-                      className="rounded bg-danger-700 px-2 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                      className={btnRowDanger}
                     >
                       {deleting ? 'Apagando…' : 'Apagar'}
                     </button>
@@ -981,18 +997,18 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
                   title="Editar cenário"
                   aria-label={`Editar “${s.title}”`}
                   onClick={(e) => editScenario(e, s)}
-                  className="rounded-lg border border-subtle px-2 py-1 text-sm text-secondary hover:bg-surface"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-subtle text-secondary hover:bg-surface hover:text-primary"
                 >
-                  ✎
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   title="Apagar cenário"
                   aria-label={`Apagar “${s.title}”`}
                   onClick={(e) => deleteScenario(e, s)}
-                  className="rounded-lg border border-subtle px-2 py-1 text-sm text-secondary hover:bg-surface"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-subtle text-secondary hover:bg-danger-950 hover:text-danger-300"
                 >
-                  🗑
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>}
             </label>
@@ -1027,19 +1043,10 @@ function NewAdventureModal({ onClose, onDeleted, initialId, session, onScenarios
             </div>
             )
           })}
-
-          <div className="mt-3 flex items-center justify-between">
-            <Link to="/scenarios/new" className="text-sm text-accent-pri hover:underline" onClick={onClose}>
-              + Criar um novo cenário
-            </Link>
-            <button
-              onClick={start}
-              disabled={creating}
-              className="rounded-lg bg-accent-pri px-5 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50"
-            >
-              {creating ? 'Criando…' : 'Começar aventura'}
-            </button>
-          </div>
+          <Link to="/scenarios/new" className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-accent-pri hover:underline" onClick={onClose}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Criar um novo cenário
+          </Link>
         </div>
       )}
     </Modal>
@@ -1071,8 +1078,31 @@ function ImportModal({ onClose, onImported }) {
     }
   }
 
+  const single = report && !report.multi ? importSummary(report) : null
   return (
-    <Modal title="Importar backup ou pacote" onClose={onClose}>
+    <Modal
+      title="Importar backup ou pacote"
+      icon={Upload}
+      onClose={onClose}
+      footer={!report ? (
+        <>
+          <button type="button" onClick={onClose} className={btnSecondary}>Cancelar</button>
+          <button type="button" onClick={doImport} disabled={!file || importing} className={btnPrimary}>
+            {importing ? 'Importando…' : 'Importar'}
+          </button>
+        </>
+      ) : single ? (
+        <>
+          <button type="button" onClick={onClose} className={btnSecondary}>Fechar</button>
+          <button type="button" onClick={() => navigate(`/play/${single.adventureId}`)} className={btnPrimary}>
+            <Play className="h-4 w-4" aria-hidden="true" />
+            Abrir aventura
+          </button>
+        </>
+      ) : (
+        <button type="button" onClick={onClose} className={btnPrimary}>Concluir</button>
+      )}
+    >
       {!report ? (
         <div className="flex flex-col gap-4">
           <p className="text-sm text-secondary">
@@ -1083,15 +1113,17 @@ function ImportModal({ onClose, onImported }) {
             memórias dos NPCs e mídias incluídas). Você verá o que foi restaurado antes de abrir a história.
           </p>
           <button
+            type="button"
             onClick={() => fileRef.current?.click()}
-            className="rounded-lg border border-dashed border-subtle p-6 text-center text-sm text-secondary hover:border-subtle"
+            className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-subtle p-6 text-center text-sm text-secondary transition hover:border-accent-pri/60 hover:bg-surface/60"
           >
+            <Package className="h-6 w-6 text-muted" aria-hidden="true" />
             {file ? (
-              <span className="text-primary">
-                📦 {file.name} <span className="text-muted">({(file.size / 1024).toFixed(0)} KB)</span>
+              <span className="break-all text-primary">
+                {file.name} <span className="text-muted">({(file.size / 1024).toFixed(0)} KB)</span>
               </span>
             ) : (
-              'Clique para escolher o arquivo .zip'
+              'Toque para escolher o arquivo .zip'
             )}
           </button>
           <input
@@ -1101,18 +1133,6 @@ function ImportModal({ onClose, onImported }) {
             className="hidden"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
-          <div className="flex justify-end gap-2">
-            <button onClick={onClose} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-surface">
-              Cancelar
-            </button>
-            <button
-              onClick={doImport}
-              disabled={!file || importing}
-              className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50"
-            >
-              {importing ? 'Importando…' : 'Importar'}
-            </button>
-          </div>
         </div>
       ) : (
         <div className="flex flex-col gap-4">
@@ -1150,18 +1170,9 @@ function ImportModal({ onClose, onImported }) {
                   </div>
                 ) : null
               })()}
-
-              <div className="flex justify-end">
-                <button
-                  onClick={onClose}
-                  className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov"
-                >
-                  Concluir
-                </button>
-              </div>
             </>
           ) : (
-            <SingleImportReport summary={importSummary(report)} onClose={onClose} navigate={navigate} />
+            <SingleImportReport summary={single} />
           )}
         </div>
       )}
@@ -1170,7 +1181,7 @@ function ImportModal({ onClose, onImported }) {
 }
 
 // Resumo de uma aventura importada (ZIP do AI Dungeon ou pacote nativo).
-function SingleImportReport({ summary, onClose, navigate }) {
+function SingleImportReport({ summary }) {
   if (!summary) return null
   return (
     <>
@@ -1198,18 +1209,6 @@ function SingleImportReport({ summary, onClose, navigate }) {
           </ul>
         </div>
       )}
-
-      <div className="flex justify-end gap-2">
-        <button onClick={onClose} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-surface">
-          Fechar
-        </button>
-        <button
-          onClick={() => navigate(`/play/${summary.adventureId}`)}
-          className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov"
-        >
-          ▶ Abrir aventura
-        </button>
-      </div>
     </>
   )
 }
@@ -1376,43 +1375,39 @@ function RenameModal({ adventure, onClose, onRenamed }) {
   }
 
   return (
-    <Modal title="Renomear aventura" onClose={onClose}>
+    <Modal
+      title="Renomear aventura"
+      icon={Pencil}
+      onClose={onClose}
+      footer={(
+        <>
+          <button type="button" onClick={onClose} className={btnSecondary}>Cancelar</button>
+          <button type="button" onClick={save} disabled={saving || !title.trim()} className={btnPrimary}>
+            {saving ? 'Salvando…' : 'Salvar'}
+          </button>
+        </>
+      )}
+    >
       <div className="flex flex-col gap-4">
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-medium text-secondary">Título</span>
+        <Field label="Título">
           <input
-            autoFocus
+            data-autofocus=""
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') save()
             }}
-            className="rounded-lg border border-subtle bg-surface px-3 py-2 text-sm text-primary outline-none focus:border-accent-pri"
+            className={inputCls}
           />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-medium text-secondary">
-            Descrição <span className="text-muted">(opcional)</span>
-          </span>
+        </Field>
+        <Field label="Descrição (opcional)">
           <textarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={3}
-            className="resize-y rounded-lg border border-subtle bg-surface px-3 py-2 text-sm text-primary outline-none focus:border-accent-pri"
+            className={`${inputCls} resize-y`}
           />
-        </label>
-        <div className="flex justify-end gap-2">
-          <button onClick={onClose} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-surface">
-            Cancelar
-          </button>
-          <button
-            onClick={save}
-            disabled={saving || !title.trim()}
-            className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50"
-          >
-            {saving ? 'Salvando…' : 'Salvar'}
-          </button>
-        </div>
+        </Field>
       </div>
     </Modal>
   )
@@ -1438,7 +1433,19 @@ function DeleteModal({ adventure, onClose, onDeleted }) {
   }
 
   return (
-    <Modal title="Apagar aventura" onClose={onClose}>
+    <Modal
+      title="Apagar aventura"
+      icon={Trash2}
+      onClose={onClose}
+      footer={(
+        <>
+          <button type="button" data-autofocus="" onClick={onClose} className={btnSecondary}>Cancelar</button>
+          <button type="button" onClick={confirm} disabled={busy} className={btnDanger}>
+            {busy ? 'Apagando…' : 'Mover para a lixeira'}
+          </button>
+        </>
+      )}
+    >
       <div className="flex flex-col gap-4">
         <p className="text-sm text-secondary">
           Apagar <span className="font-semibold text-primary">“{adventure.title}”</span>?
@@ -1447,18 +1454,6 @@ function DeleteModal({ adventure, onClose, onDeleted }) {
           A aventura vai para a lixeira com a história, as fichas e as memórias. Você pode restaurar
           por 30 dias; depois disso ela é apagada de vez.
         </p>
-        <div className="flex justify-end gap-2">
-          <button onClick={onClose} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-surface">
-            Cancelar
-          </button>
-          <button
-            onClick={confirm}
-            disabled={busy}
-            className="rounded-lg bg-danger-700 px-4 py-2 text-sm font-semibold text-white hover:bg-danger-600 disabled:opacity-50"
-          >
-            {busy ? 'Apagando…' : 'Mover para a lixeira'}
-          </button>
-        </div>
       </div>
     </Modal>
   )

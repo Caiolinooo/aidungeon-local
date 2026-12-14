@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { X } from 'lucide-react'
 
 import { request } from '../api.js'
+import { useDialog } from '../hooks/useDialog.js'
 
 export const inputCls =
   'w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-600'
@@ -70,34 +72,56 @@ export function Cover({ item, className = 'h-24' }) {
   )
 }
 
-/** Moldura dos diálogos de detalhe: fecha no Esc e no clique fora. */
-export function DetailDialog({ item, label, onClose, children, testId }) {
-  useEffect(() => {
-    const onKey = (event) => { if (event.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+/**
+ * Moldura dos diálogos de detalhe, com a capa no topo: mesma cara do Modal do
+ * jogo (fundo desfocado, folha no celular), fecha no Esc e no clique fora,
+ * prende o foco e o devolve a quem abriu. `footer` fica fixo abaixo da rolagem.
+ */
+export function DetailDialog({ item, label, onClose, children, testId, footer }) {
+  const titleId = useId()
+  const dialogRef = useDialog(true, onClose)
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4"
-      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm animate-fade-in sm:items-center sm:p-4"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) {
+          event.preventDefault()
+          onClose()
+        }
+      }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={label}
+        aria-labelledby={titleId}
+        tabIndex={-1}
         data-testid={testId}
-        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-zinc-800 bg-zinc-900 text-zinc-100 sm:rounded-2xl"
-        onClick={(event) => event.stopPropagation()}
+        className="modal-panel flex max-h-[min(92dvh,var(--app-height,92dvh))] w-full animate-modal-in flex-col overflow-hidden rounded-t-2xl border border-subtle bg-elevated text-primary shadow-2xl outline-none sm:max-w-2xl sm:rounded-2xl"
       >
-        {item && <Cover item={item} className="h-28 shrink-0" />}
-        <div className="flex flex-col gap-3 overflow-y-auto p-5">
-          <div className="flex items-start justify-between gap-3">
-            <h2 className="text-xl font-bold">{label}</h2>
-            <button onClick={onClose} aria-label="Fechar" className="rounded-lg px-2 text-xl text-zinc-400 hover:text-zinc-100">×</button>
+        <div className="relative shrink-0">
+          {item && <Cover item={item} className="h-24 sm:h-28" />}
+          <div className="flex items-center justify-between gap-2 border-b border-subtle py-2 pl-5 pr-2 sm:pr-3">
+            <h2 id={titleId} className="min-w-0 text-base font-semibold tracking-wide text-primary sm:text-lg">{label}</h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar"
+              data-dialog-chrome=""
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-secondary transition hover:bg-surface hover:text-primary"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
           </div>
+        </div>
+        <div className={`flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-5 py-4 ${footer ? '' : 'pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4'}`}>
           {children}
         </div>
+        {footer && (
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-subtle px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:pb-3">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   )

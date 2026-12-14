@@ -7,10 +7,9 @@ import { getOpenTable, joinOpenTable, listOpenTables, setOpenTable } from '../ap
 import HeroChoice from './HeroChoice.jsx'
 import { joinNotice } from './heroView.js'
 import Modal from './Modal.jsx'
+import { EmptyState, Field, btnPrimary, btnSecondary, inputCls } from './modalUi.jsx'
 import { useToast } from './Toast.jsx'
 import { joinLabel, tableLine } from './openTablesView.js'
-
-const inputCls = 'w-full rounded-lg border border-subtle bg-elevated px-3 py-2 text-sm text-primary outline-none focus:border-accent-pri'
 
 // Dono abre (ou fecha) uma das suas mesas para as contas do servidor.
 function OpenMine({ me, onClose, onChanged }) {
@@ -46,8 +45,27 @@ function OpenMine({ me, onClose, onChanged }) {
   }
 
   return (
-    <Modal title="Abrir uma mesa minha" onClose={onClose}>
-      <div className="flex flex-col gap-3">
+    <Modal
+      title="Abrir uma mesa minha"
+      icon={UsersIcon}
+      onClose={onClose}
+      footer={(
+        <>
+          <button type="button" onClick={onClose} className={btnSecondary}>{pick && flag ? 'Cancelar' : 'Fechar'}</button>
+          {pick && flag?.open && (
+            <button type="button" disabled={busy} onClick={() => save(false)} className={btnSecondary}>
+              Fechar a mesa
+            </button>
+          )}
+          {pick && flag && (
+            <button type="button" disabled={busy} onClick={() => save(true)} className={btnPrimary}>
+              {busy ? 'Salvando…' : flag.open ? 'Salvar recado' : 'Abrir a mesa'}
+            </button>
+          )}
+        </>
+      )}
+    >
+      <div className="flex flex-col gap-4">
         <p className="text-sm text-secondary">
           Uma mesa aberta aparece na tela inicial de todas as contas deste servidor e qualquer uma pode entrar,
           sem código. Quem já entrou continua na mesa depois que você fechar.
@@ -55,36 +73,27 @@ function OpenMine({ me, onClose, onChanged }) {
         {mine === null ? (
           <p className="text-sm text-muted">Carregando suas aventuras…</p>
         ) : mine.length === 0 ? (
-          <p className="text-sm text-muted">Você ainda não tem aventuras.</p>
+          <EmptyState icon={UsersIcon} title="Você ainda não tem aventuras">
+            Crie uma aventura e volte aqui para abrir a mesa.
+          </EmptyState>
         ) : (
-          <select aria-label="Aventura" value={pick} onChange={(event) => setPick(event.target.value)} className={inputCls}>
-            <option value="">Escolha a aventura…</option>
-            {mine.map((adv) => <option key={adv.id} value={adv.id}>{adv.title}</option>)}
-          </select>
+          <Field label="Aventura">
+            <select aria-label="Aventura" value={pick} onChange={(event) => setPick(event.target.value)} className={inputCls}>
+              <option value="">Escolha a aventura…</option>
+              {mine.map((adv) => <option key={adv.id} value={adv.id}>{adv.title}</option>)}
+            </select>
+          </Field>
         )}
         {pick && flag && (
-          <>
-            <label className="flex flex-col gap-1 text-xs text-muted">
-              Recado para quem chega (opcional)
-              <input
-                maxLength={280}
-                value={flag.note}
-                placeholder="Ex.: jogamos às sextas, tom de terror leve."
-                onChange={(event) => setFlag({ ...flag, note: event.target.value })}
-                className={inputCls}
-              />
-            </label>
-            <div className="flex flex-wrap justify-end gap-2">
-              {flag.open && (
-                <button type="button" disabled={busy} onClick={() => save(false)} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-elevated disabled:opacity-50">
-                  Fechar a mesa
-                </button>
-              )}
-              <button type="button" disabled={busy} onClick={() => save(true)} className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50">
-                {flag.open ? 'Salvar recado' : 'Abrir a mesa'}
-              </button>
-            </div>
-          </>
+          <Field label="Recado para quem chega (opcional)">
+            <input
+              maxLength={280}
+              value={flag.note}
+              placeholder="Ex.: jogamos às sextas, tom de terror leve."
+              onChange={(event) => setFlag({ ...flag, note: event.target.value })}
+              className={inputCls}
+            />
+          </Field>
         )}
       </div>
     </Modal>
@@ -167,26 +176,27 @@ export default function OpenTables() {
         </ul>
       )}
       {confirm && (
-        <Modal title={`Entrar em «${confirm.title}»`} onClose={() => setConfirm(null)}>
-          <div className="flex flex-col gap-3">
+        <Modal
+          title={`Entrar em «${confirm.title}»`}
+          icon={UsersIcon}
+          onClose={() => setConfirm(null)}
+          footer={(
+            <>
+              <button type="button" onClick={() => setConfirm(null)} className={btnSecondary}>
+                Agora não
+              </button>
+              <button type="button" disabled={Boolean(joining)} onClick={() => enter(confirm)} className={btnPrimary}>
+                {joinLabel(confirm, Boolean(joining))}
+              </button>
+            </>
+          )}
+        >
+          <div className="flex flex-col gap-4">
             <p className="text-sm text-secondary">Antes de entrar, o combinado da mesa:</p>
             <ul className="list-disc space-y-1 pl-5 text-sm text-primary">
               {data.orientation.map((line) => <li key={line}>{line}</li>)}
             </ul>
             <HeroChoice value={heroId} onChange={setHeroId} disabled={Boolean(joining)} />
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setConfirm(null)} className="rounded-lg border border-subtle px-4 py-2 text-sm text-secondary hover:bg-elevated">
-                Agora não
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(joining)}
-                onClick={() => enter(confirm)}
-                className="rounded-lg bg-accent-pri px-4 py-2 text-sm font-semibold text-canvas hover:bg-accent-hov disabled:opacity-50"
-              >
-                {joinLabel(confirm, Boolean(joining))}
-              </button>
-            </div>
           </div>
         </Modal>
       )}

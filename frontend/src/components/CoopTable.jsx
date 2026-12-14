@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as coopApi from '../api/coop.js'
+import { confirmDialog, promptDialog } from './askDialog.js'
 import {
   GM_TIMEOUT_OPTIONS, TIMER_OPTIONS, chatAuthor, clientIdFor, clockText, gmTimeoutLabel, lastChatId,
   loadSeen, mergeChat, myNames, newClientId, policyLabel, replySnippet, roundSummary, saveSeen,
@@ -377,7 +378,10 @@ function ChatLine({ m, coop, names, mine, onReply, onEdit }) {
           {own && <button type="button" className={link} onClick={() => onEdit(m)}>editar</button>}
           {own && (
             <button type="button" className={`${link} hover:text-red-400`}
-              onClick={() => { if (window.confirm('Apagar esta mensagem para toda a mesa?')) quiet(coop.deleteChat(m.id)) }}>
+              onClick={async () => {
+                const yes = await confirmDialog('Apagar esta mensagem para toda a mesa?', { title: 'Apagar mensagem', confirmLabel: 'Apagar', danger: true })
+                if (yes) quiet(coop.deleteChat(m.id))
+              }}>
               apagar
             </button>
           )}
@@ -569,8 +573,8 @@ function GmTools({ coop, round, busy }) {
     if (!focused.current) setNote(round.gm_note || '')
   }, [round.gm_note, round.id])
 
-  const giveBack = (intent) => {
-    const reply = window.prompt(`Recado para ${intent.username} (por que a ação voltou):`, '')
+  const giveBack = async (intent) => {
+    const reply = await promptDialog(`Recado para ${intent.username} (por que a ação voltou):`, '', { title: 'Devolver a ação', confirmLabel: 'Devolver', multiline: true })
     if (reply === null) return
     quiet(coop.mark(intent.username, { status: 'returned', reply }))
   }

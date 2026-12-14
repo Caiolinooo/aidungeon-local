@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { SlidersHorizontal, X } from 'lucide-react'
 import { api } from '../api.js'
+import { useDialog } from '../hooks/useDialog.js'
+import { backdropCls, headerBtnCls, labelCls, panelTitleCls } from './modalUi.jsx'
 import { useToast } from './Toast.jsx'
+
+const selectCls = 'min-h-11 w-full rounded-lg border border-subtle bg-elevated px-3 text-sm text-primary outline-none focus:border-accent-pri disabled:opacity-60 sm:min-h-10'
 
 const DEFAULTS = { max_tokens: 300, temperature: 0.85, auto_narrate: false, auto_see: false }
 function popoverStyle(trigger) {
@@ -46,18 +50,15 @@ export default function GenerationPreferences({
       if (anchorEl()) setAnchor(popoverStyle(anchorEl()))
     }
     place()
-    const onKey = (event) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
     window.addEventListener('resize', place)
     window.visualViewport?.addEventListener('resize', place)
-    document.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('resize', place)
       window.visualViewport?.removeEventListener('resize', place)
-      document.removeEventListener('keydown', onKey)
     }
   }, [open])
+  // Esc fecha, Tab fica dentro do painel e o foco volta a quem abriu.
+  const dialogRef = useDialog(open && Boolean(anchor), () => setOpen(false))
 
   const toggle = () => {
     if (anchorEl()) setAnchor(popoverStyle(anchorEl()))
@@ -97,59 +98,69 @@ export default function GenerationPreferences({
         <div className="fixed inset-0 z-50">
           <button
             type="button"
-            className="absolute inset-0 cursor-default"
+            tabIndex={-1}
+            className={`absolute inset-0 cursor-default ${backdropCls}`}
             aria-label="Fechar preferências"
             onClick={() => setOpen(false)}
           />
           <section
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
             aria-label="Preferências desta aventura"
+            tabIndex={-1}
             style={anchor}
-            className="fixed z-10 max-h-[min(70dvh,var(--app-height,100dvh))] max-w-[min(25rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border border-subtle bg-surface p-4 shadow-2xl max-md:inset-x-3 md:w-[min(25rem,calc(100vw-1.5rem))]"
+            className="fixed z-10 flex max-h-[min(70dvh,var(--app-height,100dvh))] max-w-[min(25rem,calc(100vw-1.5rem))] animate-modal-in flex-col overflow-hidden rounded-2xl border border-subtle bg-surface shadow-2xl outline-none max-md:inset-x-3 md:w-[min(25rem,calc(100vw-1.5rem))]"
           >
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold text-primary">Desta aventura</h2>
-                <p className="text-[11px] text-muted">Não altera os padrões globais.</p>
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle py-1.5 pl-4 pr-1.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <SlidersHorizontal className="h-5 w-5 shrink-0 text-accent-pri" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h2 className={panelTitleCls}>Desta aventura</h2>
+                  <p className="truncate text-xs text-muted">Não altera os padrões globais.</p>
+                </div>
               </div>
-              <button type="button" onClick={() => setOpen(false)} aria-label="Fechar preferências" className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-secondary hover:bg-elevated">
-                <X className="h-4 w-4" />
+              <button type="button" onClick={() => setOpen(false)} aria-label="Fechar preferências" data-dialog-chrome="" className={headerBtnCls}>
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
-            <div className="space-y-3">
-              <label className="block text-xs text-secondary">
-                <span className="mb-1 block font-semibold">Tamanho da resposta</span>
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+              <label className="block">
+                <span className={`${labelCls} mb-1.5`}>Tamanho da resposta</span>
                 <select
                   value={value.max_tokens}
                   disabled={saving}
                   onChange={(e) => save({ max_tokens: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-subtle bg-elevated px-3 py-2 text-primary"
+                  className={selectCls}
                 >
                   <option value={180}>Curta</option>
                   <option value={300}>Média</option>
                   <option value={600}>Longa</option>
                 </select>
               </label>
-              <label className="block text-xs text-secondary">
-                <span className="mb-1 block font-semibold">Criatividade</span>
+              <label className="block">
+                <span className={`${labelCls} mb-1.5`}>Criatividade</span>
                 <select
                   value={value.temperature}
                   disabled={saving}
                   onChange={(e) => save({ temperature: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-subtle bg-elevated px-3 py-2 text-primary"
+                  className={selectCls}
                 >
                   <option value={0.45}>Mais fiel</option>
                   <option value={0.85}>Equilibrada</option>
                   <option value={1.15}>Mais criativa</option>
                 </select>
               </label>
-              <label className="flex items-center gap-2 text-xs text-secondary">
-                <input type="checkbox" checked={value.auto_narrate} disabled={saving} onChange={(e) => save({ auto_narrate: e.target.checked })} />
-                Narrar novas respostas em voz alta
-              </label>
-              <label className="flex items-center gap-2 text-xs text-secondary">
-                <input type="checkbox" checked={value.auto_see} disabled={saving} onChange={(e) => save({ auto_see: e.target.checked })} />
-                Gerar imagem após novas respostas
-              </label>
+              <div>
+                <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-primary sm:min-h-9">
+                  <input type="checkbox" className="h-4 w-4 accent-accent-600" checked={value.auto_narrate} disabled={saving} onChange={(e) => save({ auto_narrate: e.target.checked })} />
+                  Narrar novas respostas em voz alta
+                </label>
+                <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-primary sm:min-h-9">
+                  <input type="checkbox" className="h-4 w-4 accent-accent-600" checked={value.auto_see} disabled={saving} onChange={(e) => save({ auto_see: e.target.checked })} />
+                  Gerar imagem após novas respostas
+                </label>
+              </div>
             </div>
           </section>
         </div>,

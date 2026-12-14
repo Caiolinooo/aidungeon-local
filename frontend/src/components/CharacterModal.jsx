@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { Dices, UserRound, X } from 'lucide-react'
 import { api } from '../api.js'
 import Modal from './Modal.jsx'
+import { btnPrimary, btnSecondary } from './modalUi.jsx'
 import { useToast } from './Toast.jsx'
 import CharacterPortraitPanel from './CharacterPortraitPanel.jsx'
 import SaveHeroPanel from './SaveHeroPanel.jsx'
@@ -21,7 +23,7 @@ const ROLL_MAX = 18
 
 const inputCls =
   'w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-600 disabled:opacity-60'
-const labelCls = 'mb-1 block text-xs font-semibold uppercase tracking-wide text-zinc-500'
+const labelCls = 'mb-1.5 block text-xs font-semibold uppercase tracking-wider text-muted'
 const stepBtnCls =
   'h-7 w-7 shrink-0 rounded-md border border-zinc-600 bg-zinc-800 text-base leading-none text-zinc-100 hover:bg-zinc-700 disabled:opacity-40 sm:h-8 sm:w-8 touch-manipulation'
 
@@ -231,9 +233,10 @@ function AttributesEditor({
             type="button"
             onClick={rollAll}
             disabled={busy}
-            className="rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-zinc-700 px-3 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
           >
-            🎲 Rolar 4d6
+            <Dices className="h-4 w-4" aria-hidden="true" />
+            Rolar 4d6
           </button>
         </div>
       )}
@@ -323,9 +326,9 @@ function AttributesEditor({
                   onClick={() => setExtras((rows) => rows.filter((_, j) => j !== i))}
                   disabled={busy}
                   aria-label={`Remover atributo ${row.key || i + 1}`}
-                  className="h-8 w-8 shrink-0 rounded-lg text-sm text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40"
                 >
-                  ✕
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </li>
             ))}
@@ -345,6 +348,7 @@ export default function CharacterModal({
   onSaved,
 }) {
   const toast = useToast()
+  const formId = useId()
   const [title, setTitle] = useState('')
   const [classRole, setClassRole] = useState('')
   const [appearance, setAppearance] = useState('')
@@ -513,9 +517,32 @@ export default function CharacterModal({
   const remaining = POINT_BUDGET - spent
   const selectedPreset = CHARACTER_PRESETS.find((preset) => preset.id === presetId) || null
 
+  const lastStep = step >= WIZARD_STEPS.length - 1
+  const footer = (
+    <>
+      <button type="button" onClick={onClose} disabled={saving} className={btnSecondary}>
+        Cancelar
+      </button>
+      {guided && formReady && step > 0 && (
+        <button type="button" onClick={goBack} disabled={saving} className={btnSecondary}>
+          Voltar
+        </button>
+      )}
+      {guided && formReady && !lastStep ? (
+        <button type="button" onClick={goNext} disabled={saving || (step === 0 && !title.trim())} className={btnPrimary}>
+          Continuar
+        </button>
+      ) : (
+        <button type="submit" form={formId} disabled={!formReady || saving || !title.trim()} className={btnPrimary}>
+          {saving ? 'Salvando…' : 'Salvar'}
+        </button>
+      )}
+    </>
+  )
+
   return (
-    <Modal title="🧙 Personagem" onClose={saving ? undefined : onClose} wide>
-      <form onSubmit={submit} className="flex flex-col gap-3">
+    <Modal title="Personagem" icon={UserRound} onClose={saving ? undefined : onClose} wide footer={footer}>
+      <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
         {rulesText && (
           <div className="rounded-lg border border-amber-700/60 bg-amber-950/50 px-3 py-2">
             <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
@@ -864,64 +891,6 @@ export default function CharacterModal({
 
         {formError && <p className="text-sm text-red-300">{formError}</p>}
 
-        {guided && formReady ? (
-          <div className="flex justify-end gap-2 border-t border-zinc-800 pt-3">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={saving}
-              className="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
-            >
-              Cancelar
-            </button>
-            {step > 0 && (
-              <button
-                type="button"
-                onClick={goBack}
-                disabled={saving}
-                className="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
-              >
-                Voltar
-              </button>
-            )}
-            {step < WIZARD_STEPS.length - 1 ? (
-              <button
-                type="button"
-                onClick={goNext}
-                disabled={saving || (step === 0 && !title.trim())}
-                className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
-              >
-                Continuar
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!formReady || saving || !title.trim()}
-                className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
-              >
-                {saving ? 'Salvando…' : 'Salvar'}
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="flex justify-end gap-2 border-t border-zinc-800 pt-3">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={saving}
-              className="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={!formReady || saving || !title.trim()}
-              className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
-            >
-              {saving ? 'Salvando…' : 'Salvar'}
-            </button>
-          </div>
-        )}
       </form>
     </Modal>
   )

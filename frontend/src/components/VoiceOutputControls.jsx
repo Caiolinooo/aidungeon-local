@@ -48,7 +48,7 @@ export default function VoiceOutputControls({ compact = false }) {
   }
 
   const label = 'text-xs font-semibold uppercase tracking-wider text-muted'
-  const range = 'w-full accent-accent-500 h-1.5 bg-elevated rounded-lg appearance-none cursor-pointer'
+  const range = 'w-full accent-accent-500 h-1.5 bg-zinc-700 rounded-lg appearance-none cursor-pointer'
   return (
     <div className={compact ? 'space-y-3' : 'space-y-4'}>
       <div>

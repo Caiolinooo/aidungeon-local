@@ -2,14 +2,16 @@
 // aventura, com favoritas, coleções, busca, baixar e apagar.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Download, Star, Trash2 } from 'lucide-react'
+import { Download, Image as ImageIcon, Star, Trash2, X } from 'lucide-react'
 
 import {
   deleteCollection, deleteImage, fetchImageFile, getPortraitProgress, listMyImages, markImage,
   queueMissingPortraits, renameCollection,
 } from '../api/media.js'
 import GalleryThumb from '../components/GalleryThumb.jsx'
+import { promptDialog } from '../components/askDialog.js'
 import Modal from '../components/Modal.jsx'
+import { Field, btnRowDanger, btnSecondary } from '../components/modalUi.jsx'
 import { useToast } from '../components/Toast.jsx'
 import { useConfirm } from '../confirm.jsx'
 import {
@@ -24,7 +26,7 @@ const chipCls = (on) => `rounded-full border px-3 py-1 text-xs transition ${
   on ? 'border-emerald-600 bg-emerald-900/40 text-emerald-200' : 'border-zinc-700 text-zinc-300 hover:bg-zinc-800'
 }`
 const btnCls =
-  'inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40'
+  'inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40'
 
 async function saveToDisk(item) {
   const blob = await fetchImageFile(item.id)
@@ -142,21 +144,28 @@ function Detail({ item, collections, onClose, onMarked, onDeleted }) {
   const download = () => saveToDisk(item).catch((error) => toast(error.message))
 
   return (
-    <Modal title={item.label} onClose={onClose} wide minimizable={false}>
-      <div className="flex flex-col gap-3">
+    <Modal
+      title={item.label}
+      icon={ImageIcon}
+      onClose={onClose}
+      wide
+      minimizable={false}
+      footer={<button type="button" onClick={onClose} className={btnSecondary}>Fechar</button>}
+    >
+      <div className="flex flex-col gap-4">
         <div className="flex max-h-[50dvh] min-h-32 items-center justify-center overflow-hidden rounded-lg bg-black">
           {url
             ? <img src={url} alt={item.label} className="max-h-[50dvh] w-auto max-w-full object-contain" />
             : <span className="text-xs text-muted">Carregando…</span>}
         </div>
-        <p className="text-xs text-zinc-400">
+        <p className="text-xs text-muted">
           {kindLabel(item.kind)} · {item.adventure_title || 'Aventura sem título'}
           {item.created_at ? ` · ${new Date(item.created_at).toLocaleDateString('pt-BR')}` : ''}
           {item.uploaded ? ' · enviada por você' : ''}
         </p>
         {item.prompt && (
-          <details className="text-xs text-zinc-400">
-            <summary className="cursor-pointer text-zinc-300">Descrição usada na geração</summary>
+          <details className="text-xs text-secondary">
+            <summary className="flex min-h-9 cursor-pointer items-center text-primary">Descrição usada na geração</summary>
             <p className="mt-1 whitespace-pre-wrap break-words">{item.prompt}</p>
           </details>
         )}
@@ -176,16 +185,15 @@ function Detail({ item, collections, onClose, onMarked, onDeleted }) {
             <Download size={14} aria-hidden="true" /> Baixar
           </button>
           {item.can_delete && (
-            <button type="button" disabled={busy} onClick={remove} className={`${btnCls} border-red-900 text-red-400 hover:bg-red-950`}>
+            <button type="button" disabled={busy} onClick={remove} className={btnRowDanger}>
               <Trash2 size={14} aria-hidden="true" /> Apagar
             </button>
           )}
         </div>
         {confirm.bar}
-        <div className="flex flex-col gap-2 border-t border-zinc-800 pt-3">
-          <span className="text-xs font-semibold text-zinc-300">Coleções</span>
+        <Field label="Coleções" as="div" className="border-t border-subtle pt-4" hint={item.collections.length ? 'Toque numa coleção para tirar a imagem dela.' : 'Esta imagem ainda não está em nenhuma coleção.'}>
           {item.collections.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="mb-2 flex flex-wrap gap-1.5">
               {item.collections.map((collection) => (
                 <button
                   key={collection}
@@ -193,9 +201,11 @@ function Detail({ item, collections, onClose, onMarked, onDeleted }) {
                   disabled={busy}
                   onClick={() => mark(collection, false)}
                   title={`Tirar de ${collection}`}
-                  className="rounded-full border border-emerald-700 bg-emerald-900/30 px-2.5 py-0.5 text-xs text-emerald-200 hover:bg-emerald-900/60"
+                  aria-label={`Tirar de ${collection}`}
+                  className="inline-flex min-h-9 items-center gap-1 rounded-full border border-emerald-700 bg-emerald-900/30 px-3 text-xs text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-50"
                 >
-                  {collection} ✕
+                  {collection}
+                  <X className="h-3 w-3" aria-hidden="true" />
                 </button>
               ))}
             </div>
@@ -215,7 +225,7 @@ function Detail({ item, collections, onClose, onMarked, onDeleted }) {
             </datalist>
             <button type="submit" disabled={busy || !cleanCollection(name)} className={btnCls}>Adicionar</button>
           </form>
-        </div>
+        </Field>
       </div>
     </Modal>
   )
@@ -273,7 +283,8 @@ export default function Gallery() {
     toast('Imagem apagada.')
   }
   const rename = async () => {
-    const next = cleanCollection(window.prompt('Novo nome da coleção', filters.collection) || '')
+    const answer = await promptDialog('Novo nome da coleção', filters.collection, { title: 'Renomear coleção', confirmLabel: 'Renomear', maxLength: 60 })
+    const next = cleanCollection(answer || '')
     if (!next || next === filters.collection) return
     try {
       await renameCollection(filters.collection, next)

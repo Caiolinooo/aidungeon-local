@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Bell } from 'lucide-react'
+import { Bell, X } from 'lucide-react'
+import { useDialog } from '../hooks/useDialog.js'
+import { headerBtnCls, panelTitleCls } from './modalUi.jsx'
 
 import { listNotifications, markNotificationsRead } from '../api/community.js'
 import { timeAgo } from './catalog/catalogView.js'
@@ -34,7 +36,7 @@ function markRead(ids) {
   markNotificationsRead(ids).then(() => store.refresh()).catch(() => store.refresh())
 }
 
-const panelBase = 'z-50 flex max-h-[min(70dvh,28rem)] flex-col overflow-hidden rounded-xl border border-subtle bg-surface shadow-2xl'
+const panelBase = 'z-50 flex max-h-[min(70dvh,28rem)] animate-modal-in flex-col overflow-hidden rounded-2xl border border-subtle bg-surface shadow-2xl outline-none'
 
 function NotificationPanel({ data, onClose, className }) {
   const navigate = useNavigate()
@@ -43,18 +45,32 @@ function NotificationPanel({ data, onClose, className }) {
     if (!item.read_at) markRead([item.id])
     navigate(notificationView(item).to)
   }
+  // Esc fecha, Tab fica dentro da caixa e o foco volta ao sino.
+  const dialogRef = useDialog(true, onClose)
   return (
-    <div role="dialog" aria-label="Avisos" data-testid="notification-panel" className={`${panelBase} ${className}`}>
-      <div className="flex items-center justify-between gap-2 border-b border-subtle px-3 py-2">
-        <span className="text-sm font-semibold text-primary">Avisos</span>
-        {data.unread > 0 && (
-          <button type="button" onClick={() => markRead()} className="text-xs text-accent-pri hover:underline">
-            Marcar tudo como lido
+    <div ref={dialogRef} role="dialog" aria-label="Avisos" tabIndex={-1} data-testid="notification-panel" className={`${panelBase} ${className}`}>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle py-1 pl-4 pr-1.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Bell className="h-5 w-5 shrink-0 text-accent-pri" aria-hidden="true" />
+          <h2 className={panelTitleCls}>Avisos</h2>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {data.unread > 0 && (
+            <button type="button" onClick={() => markRead()} data-dialog-chrome="" className="min-h-11 px-1 text-xs text-accent-pri hover:underline">
+              Marcar tudo como lido
+            </button>
+          )}
+          <button type="button" onClick={onClose} aria-label="Fechar avisos" data-dialog-chrome="" className={headerBtnCls}>
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
-        )}
+        </div>
       </div>
       {data.items.length === 0 ? (
-        <p className="px-3 py-6 text-center text-sm text-muted">Nenhum aviso por enquanto.</p>
+        <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center" role="status">
+          <Bell className="h-6 w-6 text-muted" aria-hidden="true" />
+          <p className="text-sm font-medium text-secondary">Nenhum aviso por enquanto</p>
+          <p className="text-xs text-muted">Novidades dos mundos e das mesas que você acompanha aparecem aqui.</p>
+        </div>
       ) : (
         <ul className="overflow-y-auto">
           {data.items.map((item) => (
@@ -62,7 +78,7 @@ function NotificationPanel({ data, onClose, className }) {
               <button
                 type="button"
                 onClick={() => follow(item)}
-                className="flex w-full items-start gap-2 px-3 py-2.5 text-left text-sm hover:bg-elevated"
+                className="flex min-h-11 w-full items-start gap-2 px-4 py-2.5 text-left text-sm hover:bg-elevated"
               >
                 <span
                   aria-hidden="true"

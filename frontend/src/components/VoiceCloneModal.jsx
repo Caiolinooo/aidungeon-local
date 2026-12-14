@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Mic, Square, Upload } from 'lucide-react'
 import { api } from '../api.js'
-import { useDialog } from '../hooks/useDialog.js'
+import Modal from './Modal.jsx'
+import { EmptyState, Field, btnPrimary, btnSecondary, inputCls, labelCls } from './modalUi.jsx'
 import { REFERENCE_MAX_S, shortenReference } from '../voiceReference.js'
 
 // O servidor recusa acima de 30 s; o gravador para antes para sobrar folga.
@@ -37,7 +39,7 @@ function durationHint(seconds) {
 }
 
 // Botões de texto com área de toque de 40 px no celular.
-const linkBtn = 'min-h-10 rounded-lg px-2 text-sm underline disabled:opacity-40 sm:min-h-0 sm:py-1'
+const linkBtn = 'min-h-10 rounded-lg px-2 text-sm underline underline-offset-2 hover:text-primary disabled:opacity-40 sm:min-h-9'
 
 export default function VoiceCloneModal({ open, onClose, onDeleted, assign }) {
   const [name, setName] = useState(() => (
@@ -70,9 +72,10 @@ export default function VoiceCloneModal({ open, onClose, onDeleted, assign }) {
   const sampleRef = useRef(null)
   busyRef.current = busy
 
-  const dialogRef = useDialog(Boolean(open), () => {
+  // Salvando, a janela não fecha por Esc, ✕ nem clique fora.
+  const requestClose = () => {
     if (!busyRef.current) close(null)
-  })
+  }
 
   function stopSample() {
     const sample = sampleRef.current
@@ -326,92 +329,115 @@ export default function VoiceCloneModal({ open, onClose, onDeleted, assign }) {
   const canSave = !busy && !recording && name.trim() && refText.trim() && audioFile
   const hint = durationHint(duration)
 
+  const pickBtn = `${btnSecondary} cursor-pointer`
   return createPortal(
-    <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
-      onClick={() => { if (!busy) close(null) }}
+    <Modal
+      title="Clonar voz"
+      subtitle={target}
+      icon={Mic}
+      onClose={requestClose}
+      minimizable={false}
+      layer="raised"
+      footer={(
+        <>
+          <button type="button" disabled={busy} onClick={() => close(null)} className={btnSecondary}>
+            Cancelar
+          </button>
+          <button type="button" disabled={!canSave} onClick={save} className={btnPrimary}>
+            {busy ? 'Salvando…' : 'Salvar e usar'}
+          </button>
+        </>
+      )}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="voice-clone-title"
-        className="h-[100dvh] max-h-[100dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-none border-0 bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-secondary sm:h-auto sm:max-h-[90dvh] sm:rounded-xl sm:border sm:border-subtle"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h2 id="voice-clone-title" className="text-base font-semibold">Clonar voz</h2>
-        <p className="mt-1 text-xs text-muted">{target}</p>
-
-        <label className="mt-4 block text-xs font-semibold uppercase tracking-wide text-muted">
-          Nome
+      <div className="flex flex-col gap-4 text-secondary">
+        <Field label="Nome">
           <input
             value={name}
             maxLength={40}
             onChange={(event) => setName(event.target.value)}
-            className="mt-1 w-full rounded-lg border border-subtle bg-surface px-3 py-2 text-sm normal-case tracking-normal outline-none"
+            className={inputCls}
           />
-        </label>
+        </Field>
 
-        <div className="mt-3 rounded-lg border border-subtle p-3 text-xs text-muted">
-          <p>
-            Grave de {IDEAL_MIN_S} a {IDEAL_MAX_S} segundos num lugar quieto, só uma pessoa falando, no tom em que a voz deve narrar.
-            Se não souber o que dizer, leia:
-          </p>
-          <p className="mt-2 text-sm italic text-secondary">{SCRIPT}</p>
-        </div>
+        <div>
+          <div className={`${labelCls} mb-1.5`}>Áudio de referência</div>
+          <div className="rounded-lg border border-subtle bg-surface/60 p-3 text-xs text-muted">
+            <p>
+              Grave de {IDEAL_MIN_S} a {IDEAL_MAX_S} segundos num lugar quieto, só uma pessoa falando, no tom em que a voz deve narrar.
+              Se não souber o que dizer, leia:
+            </p>
+            <p className="mt-2 text-sm italic text-secondary">{SCRIPT}</p>
+          </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <label className="min-h-10 cursor-pointer rounded-lg border border-subtle px-3 py-2 text-sm">
-            Enviar áudio
-            <input
-              type="file"
-              accept="audio/*"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files && event.target.files[0]
-                event.target.value = ''
-                if (file) setAudio(file)
-              }}
-            />
-          </label>
-          {recording ? (
-            <button type="button" onClick={stopRec} className="min-h-10 rounded-lg border border-subtle px-3 py-2 text-sm">
-              Parar ({seconds}s de {RECORD_MAX_S}s)
-            </button>
-          ) : (
-            <button type="button" onClick={startRec} disabled={busy} className="min-h-10 rounded-lg border border-subtle px-3 py-2 text-sm disabled:opacity-40">
-              Gravar
-            </button>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <label className={pickBtn}>
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              Enviar áudio
+              <input
+                type="file"
+                accept="audio/*"
+                className="sr-only"
+                onChange={(event) => {
+                  const file = event.target.files && event.target.files[0]
+                  event.target.value = ''
+                  if (file) setAudio(file)
+                }}
+              />
+            </label>
+            {recording ? (
+              <button type="button" onClick={stopRec} className={`${btnSecondary} border-red-700/70 text-red-300`}>
+                <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                Parar ({seconds}s de {RECORD_MAX_S}s)
+              </button>
+            ) : (
+              <button type="button" onClick={startRec} disabled={busy} className={btnSecondary}>
+                <Mic className="h-4 w-4" aria-hidden="true" />
+                Gravar
+              </button>
+            )}
+          </div>
+
+          {audioUrl && (
+            <>
+              <audio
+                className="mt-3 w-full"
+                controls
+                src={audioUrl}
+                onLoadedMetadata={(event) => {
+                  const value = event.currentTarget.duration
+                  if (Number.isFinite(value) && value > 0) setDuration(value)
+                }}
+              />
+              {duration > 0 && (
+                <p className={`mt-1 text-xs ${hint ? 'text-amber-400' : 'text-muted'}`}>
+                  {Math.round(duration)} s{hint ? ` · ${hint}` : ''}
+                </p>
+              )}
+              {trimmedFrom > 0 && (
+                <p className="mt-1 text-xs text-muted">
+                  Usei os primeiros {Math.round(duration)} s dos {Math.round(trimmedFrom)} s: com referência curta a voz fala rápido o bastante para narrar ao vivo.
+                </p>
+              )}
+            </>
           )}
         </div>
 
-        {audioUrl && (
-          <>
-            <audio
-              className="mt-3 w-full"
-              controls
-              src={audioUrl}
-              onLoadedMetadata={(event) => {
-                const value = event.currentTarget.duration
-                if (Number.isFinite(value) && value > 0) setDuration(value)
-              }}
-            />
-            {duration > 0 && (
-              <p className={`mt-1 text-xs ${hint ? 'text-amber-400' : 'text-muted'}`}>
-                {Math.round(duration)} s{hint ? ` · ${hint}` : ''}
-              </p>
-            )}
-            {trimmedFrom > 0 && (
-              <p className="mt-1 text-xs text-muted">
-                Usei os primeiros {Math.round(duration)} s dos {Math.round(trimmedFrom)} s: com referência curta a voz fala rápido o bastante para narrar ao vivo.
-              </p>
-            )}
-          </>
-        )}
-
-        <label className="mt-3 block text-xs font-semibold uppercase tracking-wide text-muted">
-          O que foi dito
+        <Field
+          label="O que foi dito"
+          as="div"
+          action={(
+            <button
+              type="button"
+              disabled={!audioFile || busy || transcribing}
+              onClick={() => audioFile && transcribe(audioFile, true)}
+              className="min-h-9 text-xs text-muted underline underline-offset-2 hover:text-primary disabled:opacity-40"
+            >
+              {transcribing ? 'Transcrevendo…' : 'Transcrever de novo'}
+            </button>
+          )}
+        >
           <textarea
+            aria-label="O que foi dito"
             value={refText}
             rows={3}
             onChange={(event) => {
@@ -419,43 +445,21 @@ export default function VoiceCloneModal({ open, onClose, onDeleted, assign }) {
               setRefText(event.target.value)
             }}
             placeholder={transcribing ? 'Transcrevendo…' : 'O texto exato do áudio. Ele é preenchido sozinho depois de gravar.'}
-            className="mt-1 w-full resize-y rounded-lg border border-subtle bg-surface px-3 py-2 text-sm normal-case tracking-normal outline-none"
+            className={`${inputCls} resize-y`}
           />
-        </label>
-        <div className="mt-1 flex items-center gap-2">
-          <button
-            type="button"
-            disabled={!audioFile || busy || transcribing}
-            onClick={() => audioFile && transcribe(audioFile, true)}
-            className={`${linkBtn} text-xs text-muted`}
-          >
-            {transcribing ? 'Transcrevendo…' : 'Transcrever de novo'}
-          </button>
-        </div>
+        </Field>
 
-        {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}
+        {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
 
-        <div className="sticky bottom-0 -mx-4 mt-4 flex flex-col-reverse gap-2 border-t border-subtle bg-surface px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:p-0">
-          <button type="button" disabled={busy} onClick={() => close(null)} className="min-h-10 w-full rounded-lg px-3 py-2 text-sm sm:min-h-0 sm:w-auto">
-            Cancelar
-          </button>
-          <button
-            type="button"
-            disabled={!canSave}
-            onClick={save}
-            className="min-h-10 w-full rounded-lg border border-subtle px-3 py-2 text-sm disabled:opacity-40 sm:min-h-0 sm:w-auto"
-          >
-            {busy ? 'Salvando…' : 'Salvar e usar'}
-          </button>
-        </div>
-
-        <div className="mt-5 border-t border-subtle pt-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Vozes salvas</h3>
-          {cloned.length === 0 && <p className="mt-2 text-xs text-muted">Nenhuma voz clonada ainda.</p>}
-          <ul className="mt-2 flex flex-col gap-1">
+        <div className="border-t border-subtle pt-4">
+          <h3 className={`${labelCls} mb-2`}>Vozes salvas</h3>
+          {cloned.length === 0 && (
+            <EmptyState icon={Mic} title="Nenhuma voz clonada ainda">A voz que você salvar aparece aqui.</EmptyState>
+          )}
+          <ul className="flex flex-col divide-y divide-subtle">
             {cloned.map((item) => (
-              <li key={item.id} className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
-                <span className="min-w-0 truncate">{item.name}</span>
+              <li key={item.id} className="flex flex-wrap items-center justify-between gap-x-2 py-0.5 text-sm">
+                <span className="min-w-0 truncate text-primary">{item.name}</span>
                 {confirmId === item.id ? (
                   <span className="flex items-center gap-1">
                     <span className="text-xs text-muted">Apagar de vez?</span>
@@ -489,7 +493,7 @@ export default function VoiceCloneModal({ open, onClose, onDeleted, assign }) {
           </ul>
         </div>
       </div>
-    </div>,
+    </Modal>,
     document.body,
   )
 }

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { ExternalLink } from 'lucide-react'
 
 import { api } from '../api.js'
 import {
@@ -8,6 +9,7 @@ import {
 } from '../api/mods.js'
 import { contentChips } from '../components/modContents.js'
 import ModPreview from '../components/ModPreview.jsx'
+import { Field, btnPrimary, btnRow, btnRowDanger, btnSecondary, inputCls as fieldCls } from '../components/modalUi.jsx'
 import VoyageBrowser, { DetailDialog, inputCls } from '../components/VoyageBrowser.jsx'
 import VoyageKey from '../components/VoyageKey.jsx'
 
@@ -129,12 +131,12 @@ function ModDialog({ mod, me, onClose, onChanged, onOpen }) {
           <span className="min-w-0 flex-1 text-zinc-200">
             O mod sai do catálogo. Aventuras e mundos que já usam continuam com ele.
           </span>
-          <button disabled={busy} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs" onClick={() => setConfirmDelete(false)}>
+          <button disabled={busy} className={btnRow} onClick={() => setConfirmDelete(false)}>
             Cancelar
           </button>
           <button
             disabled={busy}
-            className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            className={btnRowDanger}
             onClick={() => run(async () => { await deleteMod(mod.id); await onChanged(); onClose() })}
           >
             Apagar mod
@@ -204,6 +206,7 @@ function GenerateDialog({ seed, hasKey, onClose, onCreated }) {
   const [description, setDescription] = useState(seed?.description || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const formId = useId()
 
   async function importOriginal() {
     setBusy(true)
@@ -231,7 +234,25 @@ function GenerateDialog({ seed, hasKey, onClose, onCreated }) {
   }
 
   return (
-    <DetailDialog item={seed?.genres ? seed : null} label={seed ? seed.title : 'Criar mod com IA'} onClose={onClose} testId="mod-generate-dialog">
+    <DetailDialog
+      item={seed?.genres ? seed : null}
+      label={seed ? seed.title : 'Criar mod com IA'}
+      onClose={onClose}
+      testId="mod-generate-dialog"
+      footer={(
+        <>
+          <button type="button" onClick={onClose} className={btnSecondary}>Cancelar</button>
+          <button
+            type="submit"
+            form={formId}
+            disabled={busy || !title.trim() || description.trim().length < 20}
+            className={seed?.url ? btnSecondary : btnPrimary}
+          >
+            {busy ? 'Aguarde… pode levar um minuto' : 'Gerar mod com minha IA'}
+          </button>
+        </>
+      )}
+    >
       {seed?.url && (
         <div data-testid="mod-import-original" className="flex flex-col gap-2 rounded-xl border border-emerald-900 bg-emerald-950/30 p-3">
           <p className="text-sm text-zinc-300">
@@ -243,7 +264,7 @@ function GenerateDialog({ seed, hasKey, onClose, onCreated }) {
               type="button"
               disabled={busy || !hasKey}
               onClick={importOriginal}
-              className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              className={btnPrimary}
             >
               {busy ? 'Aguarde…' : 'Importar o mod original'}
             </button>
@@ -253,49 +274,42 @@ function GenerateDialog({ seed, hasKey, onClose, onCreated }) {
           </div>
         </div>
       )}
-      <form onSubmit={submit} className="flex flex-col gap-3">
-        <p className="text-sm text-zinc-400">
+      <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
+        <p className="text-sm text-secondary">
           {seed?.url ? 'Ou refaça o mod pela descrição: a' : 'A'} IA do jogo lê a descrição e monta um mod seu,
           com instruções ao narrador, gatilhos e trocas de nomes. {seed?.url
             ? 'O catálogo público só mostra o começo da descrição: cole a descrição completa abaixo para o mod sair mais fiel.'
             : 'Descreva o comportamento que você quer: quando acontece e o que o narrador deve fazer.'}
         </p>
-        <input
-          required
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder="Nome do mod"
-          aria-label="Nome do mod"
-          maxLength={120}
-          className={inputCls}
-        />
-        <textarea
-          required
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-          placeholder="Descrição do mod"
-          aria-label="Descrição do mod"
-          rows={10}
-          minLength={20}
-          maxLength={12000}
-          className={inputCls}
-        />
+        <Field label="Nome do mod">
+          <input
+            required
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            aria-label="Nome do mod"
+            maxLength={120}
+            className={fieldCls}
+          />
+        </Field>
+        <Field label="Descrição do mod" hint="Pelo menos 20 caracteres: quando acontece e o que o narrador deve fazer.">
+          <textarea
+            required
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            aria-label="Descrição do mod"
+            rows={8}
+            minLength={20}
+            maxLength={12000}
+            className={`${fieldCls} resize-y`}
+          />
+        </Field>
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            disabled={busy || !title.trim() || description.trim().length < 20}
-            className={`rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50 ${seed?.url
-              ? 'border border-zinc-700 text-zinc-100 hover:border-emerald-600'
-              : 'bg-emerald-600 text-white hover:bg-emerald-500'}`}
-          >
-            {busy ? 'Aguarde… pode levar um minuto' : 'Gerar mod com minha IA'}
-          </button>
-          {seed?.url && (
-            <a href={seed.url} target="_blank" rel="noreferrer" className="text-sm text-emerald-400 hover:underline">
-              Abrir no Voyage ↗
-            </a>
-          )}
-        </div>
+        {seed?.url && (
+          <a href={seed.url} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1.5 self-start text-sm text-emerald-400 hover:underline">
+            Abrir no Voyage
+            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+          </a>
+        )}
       </form>
     </DetailDialog>
   )

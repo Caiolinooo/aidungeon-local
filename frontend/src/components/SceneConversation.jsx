@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import { MessageCircle, MessagesSquare } from 'lucide-react'
 import Modal from './Modal.jsx'
+import { btnSecondary } from './modalUi.jsx'
 import NpcConversation from './drawer/NpcConversation.jsx'
 import AskNarrator from './AskNarrator.jsx'
 import { conversationTabs } from './askNarrator.js'
@@ -17,9 +19,31 @@ export default function SceneConversation({ adventureId, card, initialTab = 'tal
   const name = String(card?.title || 'Personagem')
   const title = active === 'ask' ? 'Perguntar ao narrador' : `Conversa com ${name}`
   return (
-    <Modal title={title} onClose={onClose} minimizable={false}>
+    <Modal
+      title={title}
+      icon={active === 'ask' ? MessageCircle : MessagesSquare}
+      onClose={onClose}
+      minimizable={false}
+      footer={(
+        <>
+          {onOpenSheet && card && active === 'talk' && (
+            <button
+              type="button"
+              onClick={() => onOpenSheet(card)}
+              aria-label={`Ver a ficha de ${name}`}
+              className="mr-auto min-h-11 text-xs font-semibold text-secondary underline-offset-2 hover:text-primary hover:underline sm:min-h-10"
+            >
+              Ver a ficha
+            </button>
+          )}
+          <button type="button" onClick={onClose} className={btnSecondary}>
+            Voltar à cena
+          </button>
+        </>
+      )}
+    >
       {tabs.length > 1 && (
-        <div role="tablist" aria-label="Tipo de conversa" className="mb-3 flex gap-1 overflow-x-auto">
+        <div role="tablist" aria-label="Tipo de conversa" className="mb-3 flex gap-1">
           {tabs.map((row) => (
             <button
               key={row.key}
@@ -27,7 +51,7 @@ export default function SceneConversation({ adventureId, card, initialTab = 'tal
               role="tab"
               aria-selected={active === row.key}
               onClick={() => setTab(row.key)}
-              className={`min-h-11 shrink-0 rounded-full px-3 text-xs font-semibold sm:min-h-9 ${active === row.key ? 'bg-accent-pri text-canvas' : 'border border-subtle bg-surface text-secondary hover:text-primary'}`}
+              className={`min-h-11 min-w-0 flex-1 truncate rounded-full px-3 text-xs font-semibold sm:min-h-9 sm:flex-none ${active === row.key ? 'bg-accent-pri text-canvas' : 'border border-subtle bg-surface text-secondary hover:text-primary'}`}
             >
               {row.label}
             </button>
@@ -45,24 +69,6 @@ export default function SceneConversation({ adventureId, card, initialTab = 'tal
       ) : (
         <AskNarrator adventureId={adventureId} />
       )}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-subtle pt-3">
-        {onOpenSheet && card && active === 'talk' ? (
-          <button
-            type="button"
-            onClick={() => onOpenSheet(card)}
-            className="min-h-11 text-xs font-semibold text-secondary underline-offset-2 hover:text-primary hover:underline sm:min-h-8"
-          >
-            Ver a ficha de {name}
-          </button>
-        ) : <span />}
-        <button
-          type="button"
-          onClick={onClose}
-          className="min-h-11 rounded-full border border-subtle bg-surface px-4 text-sm font-semibold text-primary hover:border-accent-pri/60 sm:min-h-9"
-        >
-          Voltar à cena
-        </button>
-      </div>
     </Modal>
   )
 }
