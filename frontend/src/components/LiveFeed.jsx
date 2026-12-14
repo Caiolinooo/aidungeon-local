@@ -361,10 +361,10 @@ export default function LiveFeed({ adventureId, open: openProp, onOpenChange, an
             ))}
           </div>
           <div className="flex shrink-0 flex-wrap gap-2 border-b border-subtle p-2">
-            <select aria-label="Filtrar por NPC" value={npcFilter} onChange={(event) => setNpcFilter(event.target.value)} className="min-h-8 max-w-28 rounded-md bg-elevated px-2 text-xs text-secondary">
+            <select aria-label="Filtrar por NPC" value={npcFilter} onChange={(event) => setNpcFilter(event.target.value)} className="min-h-8 max-w-40 rounded-md bg-elevated px-2 text-xs text-secondary">
               <option value="all">Todos NPCs</option>{npcs.map((npc) => <option key={npc} value={npc}>{npc}</option>)}
             </select>
-            <select aria-label="Filtrar por local" value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)} className="min-h-8 max-w-28 rounded-md bg-elevated px-2 text-xs text-secondary">
+            <select aria-label="Filtrar por local" value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)} className="min-h-8 max-w-40 rounded-md bg-elevated px-2 text-xs text-secondary">
               <option value="all">Todos locais</option>{locations.map((location) => <option key={location} value={location}>{location}</option>)}
             </select>
             <select aria-label="Filtrar por gravidade" value={severityFilter} onChange={(event) => setSeverityFilter(event.target.value)} className="min-h-8 rounded-md bg-elevated px-2 text-xs text-secondary">
