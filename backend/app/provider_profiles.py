@@ -281,7 +281,7 @@ def profile_templates() -> list[dict[str, Any]]:
             "requires_api_key": True,
             "capabilities": ["llm", "image", "embeddings"],
             "llm": {"model_alias": "gemini-2.5-flash"},
-            "image": {"provider": "openai_compatible", "model": "imagen-3.0-generate-002", "size": "1024x1024"},
+            "image": {"provider": "openai_compatible", "model": "gemini-2.5-flash-image", "size": "1024x1024"},
             "embeddings": {"model": "gemini-embedding-001"},
         },
         {

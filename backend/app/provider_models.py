@@ -250,11 +250,11 @@ def provider_presets() -> dict[str, list[dict[str, Any]]]:
             },
             {
                 "id": "gemini",
-                "label": "Google Gemini (Imagen)",
+                "label": "Google Gemini (imagem)",
                 "provider": "openai_compatible",
                 "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                 "requires_api_key": True,
-                "default_model": "imagen-3.0-generate-002",
+                "default_model": "gemini-2.5-flash-image",
                 "default_size": "1024x1024",
             },
             {

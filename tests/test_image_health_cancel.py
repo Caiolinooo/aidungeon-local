@@ -234,3 +234,72 @@ def test_cancel_requires_ownership_and_pending_does_not_interrupt(client):
     resp = client.post(url, headers={"Authorization": f"Bearer {alice}"})
     assert resp.status_code == 200
     assert resp.json()["status"] == "canceled"
+
+
+def _gemini_cfg(**extra):
+    return _cfg(provider="openai_compatible",
+                openai_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+                openai_api_key="google-key", openai_model="models/gemini-3-pro-image-preview",
+                openai_size="1344x768", **extra)
+
+
+def test_gemini_image_model_uses_native_generate_content():
+    """A rota /openai/images/generations do Google devolve 404 para o id com
+    `models/` (o formato que a própria lista de modelos entrega) e para os
+    modelos mais novos. A rota nativa aceita todos."""
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, dict(request.headers), json.loads(request.content)))
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [
+            {"text": "here it is"},
+            {"inlineData": {"mimeType": "image/png", "data": PNG_B64}},
+        ]}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        content, width, height = image_client._generate_openai(_gemini_cfg(), client, "a lantern")
+
+    assert content.startswith(b"\x89PNG")
+    assert (width, height) == (None, None)
+    [(path, headers, body)] = seen
+    assert path == "/v1beta/models/gemini-3-pro-image-preview:generateContent"
+    assert headers["x-goog-api-key"] == "google-key"
+    assert "authorization" not in headers
+    assert body["contents"] == [{"parts": [{"text": "a lantern"}]}]
+    assert body["generationConfig"]["imageConfig"] == {"aspectRatio": "16:9"}
+
+
+def test_gemini_image_retries_plain_when_options_are_rejected():
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "generationConfig" in body:
+            return httpx.Response(400, json={"error": {"message": "Unknown field imageConfig"}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [
+            {"inline_data": {"mime_type": "image/png", "data": PNG_B64}}]}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        content, _, _ = image_client._generate_openai(_gemini_cfg(), client, "a lantern")
+
+    assert content.startswith(b"\x89PNG")
+    assert [("generationConfig" in body) for body in bodies] == [True, False]
+
+
+def test_gemini_image_explains_quota_and_refusal():
+    def quota(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": {"message": "You exceeded your current quota"}})
+
+    def refused(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"candidates": [{"finishReason": "IMAGE_SAFETY",
+                                                         "content": {"parts": []}}]})
+
+    for handler, expected in ((quota, "cota"), (refused, "IMAGE_SAFETY")):
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            try:
+                image_client._generate_openai(_gemini_cfg(), client, "a lantern")
+            except image_client.ImageError as exc:
+                assert expected in exc.message
+            else:
+                raise AssertionError("expected ImageError")

@@ -7,7 +7,9 @@ Providers (settings.image.provider, config efetiva de settings_store):
 - `openai_compatible`: POST {openai_base_url}/images/generations com Bearer
   (openai_api_key, pode ser vazia), JSON {model, prompt, size, response_format:
   "b64_json"}; aceita `data[0].b64_json` ou `data[0].url` (neste caso baixa o
-  arquivo da URL).
+  arquivo da URL). Dois endereços fogem desse contrato: OpenRouter gera por
+  /chat/completions e o Google (generativelanguage.googleapis.com) pela rota
+  nativa `models/<id>:generateContent`.
 - `comfyui`: POST {comfyui_base_url}/prompt e depois GET /history/{prompt_id}
   e GET /view. `engine` omisso ou `qwen` (default) monta UNETLoader,
   CLIPLoader qwen_image, TextEncodeQwenImage21, ModelSamplingAuraFlow,
@@ -46,6 +48,7 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import re
 import logging
 import random
@@ -482,6 +485,84 @@ def _generate_openrouter_image(
     return content, None, None
 
 
+# Proporções que os modelos de imagem do Gemini aceitam em imageConfig.aspectRatio.
+_GEMINI_ASPECTS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
+
+
+def _gemini_aspect(size: Any) -> str | None:
+    """Proporção do Gemini mais próxima de um tamanho "LxA"; None se ilegível."""
+    try:
+        width, height = (int(v) for v in str(size).lower().split("x", 1))
+        ratio = width / height
+    except (ValueError, ZeroDivisionError):
+        return None
+    if ratio <= 0:
+        return None
+
+    def distance(aspect: str) -> float:
+        w, h = aspect.split(":")
+        return abs(math.log(ratio * int(h) / int(w)))
+
+    return min(_GEMINI_ASPECTS, key=distance)
+
+
+def _generate_gemini_image(
+    cfg: dict, client: httpx.Client, base: str, prompt: str,
+) -> tuple[bytes, int | None, int | None]:
+    """Imagem pela rota nativa do Google (`models/<id>:generateContent`).
+
+    A rota compatível `/openai/images/generations` só conhece dois modelos e
+    devolve 404 para os demais e para o id com `models/`, que é o formato que a
+    lista de modelos do próprio Google entrega (medido em 2026-12-21). A nativa
+    atende todos os modelos de imagem da lista e aceita proporção.
+    """
+    root = base[: -len("/openai")] if base.lower().endswith("/openai") else base
+    model = str(cfg.get("openai_model") or "").strip()
+    if model.lower().startswith("models/"):
+        model = model[len("models/"):]
+    if not model:
+        raise ImageError("config_error: modelo de imagem do Google vazio")
+    headers = {"Accept": "application/json"}
+    if cfg.get("openai_api_key"):
+        headers["x-goog-api-key"] = str(cfg["openai_api_key"])
+    payload: dict[str, Any] = {"contents": [{"parts": [{"text": prompt}]}]}
+    generation: dict[str, Any] = {"responseModalities": ["IMAGE"]}
+    aspect = _gemini_aspect(cfg.get("openai_size"))
+    if aspect:
+        generation["imageConfig"] = {"aspectRatio": aspect}
+    url = f"{root}/models/{model}:generateContent"
+    try:
+        try:
+            data = _post_json(client, url, {**payload, "generationConfig": generation},
+                              headers, "generateContent")
+        except ImageError as exc:
+            if "HTTP 400" not in exc.message:
+                raise
+            # Modelo que não aceita essas opções: pede só com o texto.
+            data = _post_json(client, url, payload, headers, "generateContent")
+    except ImageError as exc:
+        if "HTTP 429" in exc.message:
+            raise ImageError(
+                "O Google recusou o pedido por cota (HTTP 429). A chave gratuita do Google "
+                "tem cota zero para gerar imagens: ative o faturamento do projeto em "
+                "aistudio.google.com. Se a conta já é paga, o limite por minuto estourou; "
+                "tente de novo em instantes.") from exc
+        raise
+    candidates = data.get("candidates")
+    first = candidates[0] if isinstance(candidates, list) and candidates else {}
+    first = first if isinstance(first, dict) else {}
+    content = first.get("content") if isinstance(first.get("content"), dict) else {}
+    for part in content.get("parts") or []:
+        if not isinstance(part, dict):
+            continue
+        inline = part.get("inlineData") or part.get("inline_data")
+        if isinstance(inline, dict) and inline.get("data"):
+            return _decode_b64(str(inline["data"]), "generateContent"), None, None
+    feedback = data.get("promptFeedback") if isinstance(data.get("promptFeedback"), dict) else {}
+    reason = feedback.get("blockReason") or first.get("finishReason") or "sem motivo informado"
+    raise ImageError(f"o Google não devolveu imagem (motivo: {reason})")
+
+
 def _generate_openai(cfg: dict, client: httpx.Client, prompt: str) -> tuple[bytes, int | None, int | None]:
     base = cfg["openai_base_url"].rstrip("/")
     if not base:
@@ -493,14 +574,16 @@ def _generate_openai(cfg: dict, client: httpx.Client, prompt: str) -> tuple[byte
     if "openrouter.ai" in low_base:
         headers["X-Title"] = "AI Dungeon Local"
         return _generate_openrouter_image(cfg, client, base, headers, prompt)
+    if "generativelanguage.googleapis.com" in low_base:
+        return _generate_gemini_image(cfg, client, base, prompt)
 
     payload: dict[str, Any] = {
         "model": cfg["openai_model"],
         "prompt": prompt,
         "response_format": "b64_json",
     }
-    # xAI (grok-2-image) e Google Gemini Imagen rejeitam o campo `size` no /images/generations
-    omit_size_host = ("api.x.ai" in low_base or "generativelanguage.googleapis.com" in low_base)
+    # xAI (grok-2-image) rejeita o campo `size` no /images/generations
+    omit_size_host = "api.x.ai" in low_base
     if cfg.get("openai_size") and not omit_size_host:
         payload["size"] = cfg["openai_size"]
 
