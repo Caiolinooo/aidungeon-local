@@ -59,7 +59,10 @@ def _mask_names(text: str) -> tuple[str, list[str]]:
         names.append(word)
         return f"[[{len(names) - 1}]]"
 
-    return _NAME_SPAN.sub(replace, text), names
+    # "BREAK Fotografia" parece um nome composto. Preserve o separador
+    # entre cena e estilo e numere os nomes de todos os blocos em sequência.
+    sections = re.split(r"\bBREAK\b", text)
+    return "BREAK".join(_NAME_SPAN.sub(replace, section) for section in sections), names
 
 
 def _clean_reply(reply: str) -> str:

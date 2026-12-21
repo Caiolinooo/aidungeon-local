@@ -64,6 +64,26 @@ def test_portuguese_clause_is_translated_and_break_is_preserved(monkeypatch):
     assert "vampiro" not in system
 
 
+def test_capitalized_style_after_break_is_translated_instead_of_masked(monkeypatch):
+    source = "Ana Costa com uma lanterna BREAK Fotografia em tons de azul"
+    calls = install_stub(monkeypatch, "[[0]] with a lantern BREAK Photography in shades of blue")
+
+    result = image_english.render_english(source, llm_cfg={})
+
+    assert result == "Ana Costa with a lantern BREAK Photography in shades of blue"
+    assert len(calls) == 1
+    assert calls[0]["messages"][-1]["content"] == (
+        "[[0]] com uma lanterna BREAK Fotografia em tons de azul"
+    )
+
+
+def test_break_keeps_adjacent_names_separate_and_numbered_across_sections():
+    masked, names = image_english._mask_names("João Silva BREAK Ana Costa BREAK Vila Nova")
+
+    assert masked == "[[0]] BREAK [[1]] BREAK [[2]]"
+    assert names == ["João Silva", "Ana Costa", "Vila Nova"]
+
+
 def test_names_are_masked_and_restored(monkeypatch):
     calls = install_stub(monkeypatch, "[[0]] bites the neck")
 
