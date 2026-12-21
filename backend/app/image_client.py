@@ -7,8 +7,8 @@ Providers (settings.image.provider, config efetiva de settings_store):
 - `openai_compatible`: POST {openai_base_url}/images/generations com Bearer
   (openai_api_key, pode ser vazia), JSON {model, prompt, size, response_format:
   "b64_json"}; aceita `data[0].b64_json` ou `data[0].url` (neste caso baixa o
-  arquivo da URL). Dois endereços fogem desse contrato: OpenRouter gera por
-  /chat/completions e o Google (generativelanguage.googleapis.com) pela rota
+  arquivo da URL). Fogem desse contrato: OpenRouter e Nous geram por
+  /chat/completions (também o servidor sem /images/generations) e o Google pela rota
   nativa `models/<id>:generateContent`.
 - `comfyui`: POST {comfyui_base_url}/prompt e depois GET /history/{prompt_id}
   e GET /view. `engine` omisso ou `qwen` (default) monta UNETLoader,
@@ -465,21 +465,40 @@ def _extract_chat_image_url(data: dict) -> str | None:
     return None
 
 
-def _generate_openrouter_image(
+def _generate_chat_image(
     cfg: dict, client: httpx.Client, base: str, headers: dict[str, str], prompt: str,
 ) -> tuple[bytes, int | None, int | None]:
+    """Imagem por `/chat/completions` com `modalities`, o contrato do OpenRouter.
+
+    É como OpenRouter e Nous entregam os modelos que devolvem imagem: a Nous
+    responde 404 em `/images/generations` (medido em 2026-12-21).
+    """
     payload: dict[str, Any] = {
         "model": cfg["openai_model"],
         "messages": [{"role": "user", "content": prompt}],
         "modalities": ["image", "text"],
     }
-    data = _post_json(client, f"{base}/chat/completions", payload, headers,
-                      "chat/completions (image)")
+    if "nousresearch.com" in base.lower():
+        payload["tags"] = ["user=aidungeon"]  # a Nous exige em parte do catálogo
+    aspect = _gemini_aspect(cfg.get("openai_size"))
+    if aspect:
+        payload["image_config"] = {"aspect_ratio": aspect}
+    try:
+        data = _post_json(client, f"{base}/chat/completions", payload, headers,
+                          "chat/completions (image)")
+    except ImageError as exc:
+        if "image_config" not in payload or (
+                "HTTP 400" not in exc.message and "HTTP 422" not in exc.message):
+            raise
+        # Modelo que não aceita proporção: pede sem ela.
+        payload.pop("image_config")
+        data = _post_json(client, f"{base}/chat/completions", payload, headers,
+                          "chat/completions (image)")
     target = _extract_chat_image_url(data)
     if not target:
-        raise ImageError("resposta do OpenRouter sem imagem em choices[0].message.images")
+        raise ImageError("o modelo respondeu pela rota de chat sem nenhuma imagem")
     if target.lstrip().startswith("data:"):
-        content = _decode_b64(target, "openrouter/image")
+        content = _decode_b64(target, "chat/completions (image)")
     else:
         content = _download(client, target, headers, base)
     return content, None, None
@@ -492,7 +511,7 @@ _GEMINI_ASPECTS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:
 def _gemini_aspect(size: Any) -> str | None:
     """Proporção do Gemini mais próxima de um tamanho "LxA"; None se ilegível."""
     try:
-        width, height = (int(v) for v in str(size).lower().split("x", 1))
+        width, height = (int(v) for v in str(size).lower().replace("×", "x").split("x", 1))
         ratio = width / height
     except (ValueError, ZeroDivisionError):
         return None
@@ -563,7 +582,40 @@ def _generate_gemini_image(
     raise ImageError(f"o Google não devolveu imagem (motivo: {reason})")
 
 
+# Endereços que entregam imagem só pela rota de chat.
+_CHAT_IMAGE_HOSTS = ("openrouter.ai", "nousresearch.com")
+# Rota que já gerou imagem, por (endereço, modelo): poupa o pedido que dá 404.
+_IMAGE_ROUTE: dict[tuple[str, str], str] = {}
+
+
+def _as_png(content: bytes, width: int | None, height: int | None,
+            ) -> tuple[bytes, int | None, int | None]:
+    """Garante PNG no disco (há provedor que devolve JPEG) e lê o tamanho real.
+
+    Bytes que não abrem como imagem seguem como vieram.
+    """
+    import io
+
+    from PIL import Image
+    try:
+        with Image.open(io.BytesIO(content)) as img:
+            size = img.size
+            if img.format != "PNG":
+                out = io.BytesIO()
+                img.convert("RGBA" if "A" in img.getbands() else "RGB").save(out, format="PNG")
+                content = out.getvalue()
+    except Exception:  # noqa: BLE001 - imagem ilegível não é erro deste passo
+        return content, width, height
+    return content, size[0], size[1]
+
+
 def _generate_openai(cfg: dict, client: httpx.Client, prompt: str) -> tuple[bytes, int | None, int | None]:
+    """Imagem em servidor remoto, pela rota que o endereço e o modelo atendem.
+
+    Google: rota nativa. OpenRouter e Nous: chat. Os demais: `/images/generations`
+    e, se o servidor não tiver essa rota (404/405/501), chat; a rota que
+    funcionou fica lembrada para os pedidos seguintes.
+    """
     base = cfg["openai_base_url"].rstrip("/")
     if not base:
         raise ImageError("config_error: image.providers.openai_compatible.base_url vazio")
@@ -573,9 +625,33 @@ def _generate_openai(cfg: dict, client: httpx.Client, prompt: str) -> tuple[byte
         headers["Authorization"] = f"Bearer {cfg['openai_api_key']}"
     if "openrouter.ai" in low_base:
         headers["X-Title"] = "AI Dungeon Local"
-        return _generate_openrouter_image(cfg, client, base, headers, prompt)
     if "generativelanguage.googleapis.com" in low_base:
-        return _generate_gemini_image(cfg, client, base, prompt)
+        return _as_png(*_generate_gemini_image(cfg, client, base, prompt))
+    key = (low_base, str(cfg.get("openai_model") or ""))
+    route = _IMAGE_ROUTE.get(key) or (
+        "chat" if any(host in low_base for host in _CHAT_IMAGE_HOSTS) else "images")
+    if route == "chat":
+        return _as_png(*_generate_chat_image(cfg, client, base, headers, prompt))
+    try:
+        result = _generate_images_route(cfg, client, base, headers, prompt)
+    except ImageError as exc:
+        if not any(f"HTTP {status} em images/generations" in exc.message
+                   for status in (404, 405, 501)):
+            raise
+        try:
+            result = _generate_chat_image(cfg, client, base, headers, prompt)
+        except ImageError as chat_exc:
+            raise type(chat_exc)(
+                f"{exc.message.strip()} | pela rota de chat: {chat_exc.message}") from chat_exc
+        _IMAGE_ROUTE[key] = "chat"
+    return _as_png(*result)
+
+
+def _generate_images_route(
+    cfg: dict, client: httpx.Client, base: str, headers: dict[str, str], prompt: str,
+) -> tuple[bytes, int | None, int | None]:
+    """POST {base}/images/generations (OpenAI, Together, xAI, Fireworks, locais)."""
+    low_base = base.lower()
 
     payload: dict[str, Any] = {
         "model": cfg["openai_model"],

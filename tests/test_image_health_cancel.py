@@ -260,7 +260,7 @@ def test_gemini_image_model_uses_native_generate_content():
         content, width, height = image_client._generate_openai(_gemini_cfg(), client, "a lantern")
 
     assert content.startswith(b"\x89PNG")
-    assert (width, height) == (None, None)
+    assert (width, height) == (1, 1)  # tamanho lido da própria imagem
     [(path, headers, body)] = seen
     assert path == "/v1beta/models/gemini-3-pro-image-preview:generateContent"
     assert headers["x-goog-api-key"] == "google-key"
@@ -303,3 +303,114 @@ def test_gemini_image_explains_quota_and_refusal():
                 assert expected in exc.message
             else:
                 raise AssertionError("expected ImageError")
+
+
+def _chat_image_response(data_url: str) -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{"message": {
+        "role": "assistant", "content": None,
+        "images": [{"type": "image_url", "image_url": {"url": data_url}}]}}]})
+
+
+def _remote_cfg(base: str, **extra):
+    values = {"provider": "openai_compatible", "openai_base_url": base,
+              "openai_api_key": "provider-secret", "openai_model": "google/gemini-nano-banana-3",
+              "openai_size": "1344x768"}
+    values.update(extra)
+    return _cfg(**values)
+
+
+def test_nous_generates_images_through_chat_route():
+    """A Nous não tem /images/generations (404): os modelos de imagem dela
+    respondem por /chat/completions, como no OpenRouter."""
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        return _chat_image_response(f"data:image/png;base64,{PNG_B64}")
+
+    cfg = _remote_cfg("https://inference-api.nousresearch.com/v1")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        content, _, _ = image_client._generate_openai(cfg, client, "a lantern")
+
+    assert content.startswith(b"\x89PNG")
+    [(path, body)] = seen
+    assert path == "/v1/chat/completions"
+    assert body["modalities"] == ["image", "text"]
+    assert body["tags"] == ["user=aidungeon"]
+    assert body["image_config"] == {"aspect_ratio": "16:9"}
+    assert body["messages"] == [{"role": "user", "content": "a lantern"}]
+
+
+def test_unknown_server_without_images_route_falls_back_to_chat_and_remembers():
+    paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/v1/images/generations":
+            return httpx.Response(404, text="404 Not Found")
+        return _chat_image_response(f"data:image/png;base64,{PNG_B64}")
+
+    cfg = _remote_cfg("https://gateway-a.example/v1")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        first, _, _ = image_client._generate_openai(cfg, client, "a lantern")
+        second, _, _ = image_client._generate_openai(cfg, client, "a lantern")
+
+    assert first.startswith(b"\x89PNG") and second.startswith(b"\x89PNG")
+    assert paths == ["/v1/images/generations", "/v1/chat/completions", "/v1/chat/completions"]
+
+
+def test_error_names_both_routes_when_neither_generates():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/images/generations":
+            return httpx.Response(404, text="404 Not Found")
+        return httpx.Response(400, json={"error": {"message": "model has no image output"}})
+
+    cfg = _remote_cfg("https://gateway-b.example/v1")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        try:
+            image_client._generate_openai(cfg, client, "a lantern")
+        except image_client.ImageError as exc:
+            assert "images/generations" in exc.message
+            assert "model has no image output" in exc.message
+        else:
+            raise AssertionError("expected ImageError")
+
+
+def test_chat_route_retries_without_image_config_when_rejected():
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "image_config" in body:
+            return httpx.Response(400, json={"error": {"message": "unknown field image_config"}})
+        return _chat_image_response(f"data:image/png;base64,{PNG_B64}")
+
+    cfg = _remote_cfg("https://openrouter.ai/api/v1")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        content, _, _ = image_client._generate_openai(cfg, client, "a lantern")
+
+    assert content.startswith(b"\x89PNG")
+    assert [("image_config" in body) for body in bodies] == [True, False]
+    assert "tags" not in bodies[0]
+
+
+def test_remote_jpeg_is_stored_as_png_with_real_dimensions():
+    import base64
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (48, 32), (200, 40, 40)).save(buffer, format="JPEG")
+    jpeg_b64 = base64.b64encode(buffer.getvalue()).decode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _chat_image_response(f"data:image/jpeg;base64,{jpeg_b64}")
+
+    cfg = _remote_cfg("https://inference-api.nousresearch.com/v1")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        content, width, height = image_client._generate_openai(cfg, client, "a lantern")
+
+    assert content.startswith(b"\x89PNG")
+    assert (width, height) == (48, 32)
