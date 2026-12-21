@@ -1,4 +1,4 @@
-// Fileira de retratos acima da cena, como no Voyage: o personagem do jogador
+// Fileira de retratos junto da cena: o personagem do jogador
 // primeiro, depois cada NPC presente, com barra de vida quando o motor sabe.
 // Cada cartão usa o retrato principal do card (card.portrait.id) e o visual_state.
 // Carregado via React.lazy. A narração PCM sai pelo primeiro NPC visível.
@@ -102,7 +102,7 @@ function DockAvatar({ adventureId, card, avatarRef, visual, voice, vitals, vital
       title={action === 'talk' ? `${tip}\nClique para conversar (não gasta turno)` : tip}
       aria-label={label}
       data-cast-action={action}
-      className="group flex w-[3.25rem] shrink-0 flex-col items-center gap-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-pri focus-visible:ring-offset-2 focus-visible:ring-offset-canvas sm:w-[4.25rem] xl:w-[4.75rem]"
+      className="group flex w-[3.25rem] shrink-0 flex-col items-center gap-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-pri focus-visible:ring-offset-2 focus-visible:ring-offset-canvas sm:w-14 xl:w-16"
     >
       <div className={`relative aspect-[3/4] w-full overflow-hidden rounded-lg border-2 bg-surface shadow-md transition group-hover:border-accent-pri ${ring} ${scene?.stepped ? 'npc-react' : ''}`}>
         <PortraitAvatar2D

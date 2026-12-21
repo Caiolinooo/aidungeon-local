@@ -282,7 +282,7 @@ export default function InputBar({
     })
   }
 
-  // auto-resize da textarea (2..10 linhas)
+  // O campo cresce a partir de uma linha até o limite da tela.
   useEffect(() => {
     const el = areaRef.current
     if (!el) return
@@ -291,7 +291,7 @@ export default function InputBar({
   }, [text])
 
   return (
-    <div className="w-full border-t border-subtle bg-surface/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 backdrop-blur">
+    <div className="w-full shrink-0 border-t border-subtle bg-surface/95 px-3 pb-[max(0.375rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur">
       <div className="mx-auto w-full max-w-4xl 2xl:max-w-5xl">
         {storyActions.length > 0 && (
           <div className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -339,13 +339,13 @@ export default function InputBar({
               }
             }}
             disabled={inputLocked}
-            rows={2}
+            rows={1}
             placeholder={disabled ? 'A IA está escrevendo…' : active.placeholder}
             aria-label={active.label || 'Ação da história'}
             enterKeyHint="send"
-            className="block max-h-60 min-w-0 w-full resize-none rounded-t-2xl bg-transparent px-4 pb-1 pt-3 font-prose text-[15px] leading-relaxed text-primary outline-none placeholder:text-muted disabled:opacity-60"
+            className="block max-h-[min(18dvh,15rem)] min-w-0 w-full resize-none rounded-t-2xl bg-transparent px-3 py-1.5 font-prose text-[15px] leading-relaxed text-primary outline-none placeholder:text-muted disabled:opacity-60"
           />
-          <div className="flex min-w-0 items-center gap-1 px-1.5 pb-1.5">
+          <div className="flex min-w-0 items-center gap-1 px-1.5 pb-1.5 max-[380px]:gap-0 max-[380px]:px-0.5 max-[380px]:[&>button]:w-9 max-[380px]:[&>button]:min-w-9">
             <div
               className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               role="tablist"
@@ -360,7 +360,7 @@ export default function InputBar({
                   onClick={() => setTab(t.id)}
                   disabled={inputLocked}
                   title={t.placeholder || t.label}
-                  className={`min-h-11 shrink-0 whitespace-nowrap rounded-full px-3 text-xs font-semibold transition-colors sm:min-h-9 ${
+                  className={`min-h-11 shrink-0 whitespace-nowrap rounded-full px-1.5 text-xs font-semibold transition-colors sm:min-h-9 sm:px-3 ${
                     tab === t.id
                       ? 'bg-accent-pri/15 text-accent-pri'
                       : 'text-muted hover:bg-surface hover:text-primary'

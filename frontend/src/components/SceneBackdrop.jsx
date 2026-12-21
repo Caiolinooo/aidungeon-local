@@ -1,4 +1,4 @@
-// Faixa da cena, acima do texto — nunca atrás dele.
+// Cena ao lado da narrativa ou acima dela em telas estreitas.
 //
 // POST /scene devolve o lugar (card type=location), o clima lido do texto
 // e os NPCs mencionados, com o retrato de cada um. A pintura do fundo é um
@@ -9,6 +9,8 @@
 // passo) e ao clima (noite, fogo, chuva…) via filtro sobre a pintura.
 // O feed em si fica no fundo sólido da página: a imagem não atravessa a prosa.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Maximize2 } from 'lucide-react'
+import Modal from './Modal.jsx'
 import { api } from '../api.js'
 import { playerDisplayText } from '../utils.js'
 import { useToast } from './Toast.jsx'
@@ -39,25 +41,6 @@ const ATMOSPHERE_FILTER = {
 function namedIn(text, title) {
   if (!text || !title) return false
   return text.toLowerCase().includes(title.trim().toLowerCase())
-}
-
-// Tela larga (1280 px ou mais): os cartões do elenco saem de cima da pintura e
-// vão para a margem (Play.css), então a faixa de versões cabe dentro dela.
-const WIDE_STAGE = '(min-width: 1280px)'
-
-function useWideStage() {
-  const [wide, setWide] = useState(
-    () => typeof window !== 'undefined' && Boolean(window.matchMedia?.(WIDE_STAGE).matches),
-  )
-  useEffect(() => {
-    const query = window.matchMedia?.(WIDE_STAGE)
-    if (!query) return undefined
-    const sync = () => setWide(query.matches)
-    sync()
-    query.addEventListener('change', sync)
-    return () => query.removeEventListener('change', sync)
-  }, [])
-  return wide
 }
 
 export default function SceneBackdrop({
@@ -99,7 +82,7 @@ export default function SceneBackdrop({
     onChanged: resyncScene,
     toast,
   })
-  const wideStage = useWideStage()
+  const [expanded, setExpanded] = useState(false)
 
   useEffect(() => {
     if (!adventureId || generating) return undefined
@@ -267,91 +250,79 @@ export default function SceneBackdrop({
 
   return (
     <>
-    <section className="play-scene relative min-h-0 shrink overflow-hidden border-b border-subtle bg-black max-md:max-h-[28svh] max-sm:[html.kb-open_&]:h-16 max-sm:[html.kb-open_&]:max-h-16">
-      <div className="play-media-frame relative flex min-h-0 w-full max-h-full items-center justify-center bg-black">
-      {backdropUrl && (
-        <img src={backdropUrl} alt="" aria-hidden="true" className="play-scene-fill" />
+      <section className="play-scene relative overflow-hidden bg-black">
+        {backdropUrl && (
+          <img src={backdropUrl} alt="" aria-hidden="true" className="play-scene-fill" />
+        )}
+        {playingClip ? (
+          <video
+            key={sceneClip.clip.id}
+            src={sceneClip.clip.url}
+            {...videoProps}
+            onError={sceneClip.failPlayback}
+            className="play-scene-media"
+          />
+        ) : (
+          <button
+            type="button"
+            className="absolute inset-0 h-full w-full cursor-zoom-in focus-visible:outline-offset-[-3px]"
+            onClick={() => setExpanded(true)}
+            aria-label="Ampliar cenário"
+          >
+            <img
+              src={backdropUrl}
+              alt={place || 'Cenário da cena'}
+              className={`play-scene-media transition-[filter] duration-700 ${filters} ${reacting ? 'scene-react' : ''}`}
+            />
+            <Maximize2 className="absolute right-2 top-2 h-7 w-7 rounded-md bg-black/65 p-1.5 text-white" aria-hidden="true" />
+          </button>
+        )}
+        {line && !playingClip && (
+          <p className="pointer-events-none absolute inset-x-2 bottom-2 truncate rounded-md bg-black/75 px-2 py-1 text-center text-xs text-white">
+            {line}
+          </p>
+        )}
+      </section>
+
+      <div className="play-scene-tools flex min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap px-2 py-1.5">
+        {scene.backdrop?.status === 'error' && (
+          <button
+            type="button"
+            onClick={retry}
+            title="Cenário falhou — repetir"
+            className="rounded-full border border-warn-800 bg-canvas/90 px-2.5 py-1 text-[10px] text-warn-200 hover:bg-warn-950/60 transition"
+          >
+            Repetir cenário
+          </button>
+        )}
+        {sourceImageId && (
+          <ClipActions
+            className="shrink-0"
+            pending={sceneClip.pending}
+            hasClip={Boolean(sceneClip.clip?.url)}
+            showingVideo={sceneClip.showVideo}
+            downloadHref={sceneClip.clip?.url || ''}
+            downloadName={mediaDownloadName(sceneClip.clip?.id, sceneClip.clip?.mediaType || 'video/mp4', { prefix: 'clip' })}
+            onStart={sceneClip.start}
+            onCancel={sceneClip.cancel}
+            onShowImage={sceneClip.showImage}
+            onShowClip={sceneClip.showClip}
+            chipClass="rounded-full border border-subtle bg-canvas/90 px-2.5 py-1 text-[10px] font-medium text-primary hover:bg-elevated transition disabled:opacity-40"
+          />
+        )}
+        {sourceImageId && scene.signature && !playingClip && <SceneArtChip art={sceneArt} />}
+        {scene.notice && <span className="text-xs text-warn-200">{scene.notice}</span>}
+      </div>
+      {sceneArt.open && !playingClip && (
+        <div className="play-scene-versions min-w-0 shrink-0 overflow-x-auto">
+          <SceneArtStrip art={sceneArt} imagesEnabled={scene.backdrop?.status !== 'disabled'} />
+        </div>
       )}
-      {playingClip ? (
-        <video
-          key={sceneClip.clip.id}
-          src={sceneClip.clip.url}
-          {...videoProps}
-          onError={sceneClip.failPlayback}
-          className="play-scene-media relative h-auto max-h-full w-full object-contain object-center max-md:max-h-[28svh] md:max-h-[min(40vh,26rem)]"
-        />
-      ) : backdropUrl ? (
-        <img
-          src={backdropUrl}
-          alt={place || 'Cenário da cena'}
-          className={`play-scene-media relative h-auto max-h-full w-full object-contain object-center max-md:max-h-[28svh] md:max-h-[min(40vh,26rem)] transition-all duration-700 ${filters} ${
-            reacting ? 'scene-react' : ''
-          }`}
-        />
-      ) : null}
-      <div className={`play-scene-chrome pointer-events-none absolute inset-0 bg-gradient-to-t max-sm:[html.kb-open_&]:hidden ${
-        playingClip ? 'from-canvas/35 via-transparent to-canvas/20' : 'from-canvas via-canvas/10 via-45% to-transparent'
-      }`} />
-
-      <div className="play-scene-chrome pointer-events-none absolute inset-0 flex min-h-0 flex-col px-4 py-3 max-sm:[html.kb-open_&]:hidden">
-        <div className="pointer-events-auto flex items-start justify-between gap-2">
-          {scene.notice ? (
-            <div className="max-w-[75%] rounded-md border border-warn-800 bg-canvas/90 px-2 py-1 text-[10px] font-medium text-warn-200">{scene.notice}</div>
-          ) : <span />}
-          <div className="flex shrink-0 flex-col items-end gap-1.5">
-            {scene.backdrop?.status === 'error' && (
-              <button
-                type="button"
-                onClick={retry}
-                className="rounded-full border border-warn-800 bg-canvas/90 px-2.5 py-1 text-[10px] text-warn-200 hover:bg-warn-950/60 transition"
-              >
-                Cenário falhou — repetir
-              </button>
-            )}
-            {sourceImageId && (
-              <ClipActions
-                pending={sceneClip.pending}
-                hasClip={Boolean(sceneClip.clip?.url)}
-                showingVideo={sceneClip.showVideo}
-                downloadHref={sceneClip.clip?.url || ''}
-                downloadName={mediaDownloadName(sceneClip.clip?.id, sceneClip.clip?.mediaType || 'video/mp4', { prefix: 'clip' })}
-                onStart={sceneClip.start}
-                onCancel={sceneClip.cancel}
-                onShowImage={sceneClip.showImage}
-                onShowClip={sceneClip.showClip}
-                chipClass="rounded-full border border-subtle bg-canvas/90 px-2.5 py-1 text-[10px] font-medium text-primary hover:bg-elevated transition disabled:opacity-40"
-              />
-            )}
-            {sourceImageId && scene.signature && !playingClip && <SceneArtChip art={sceneArt} />}
-            {/* Logo abaixo do botão, à direita: em tela larga os cartões do elenco
-                ficam na margem esquerda, longe daqui. */}
-            {!playingClip && wideStage && (
-              <div className="max-w-[min(30rem,calc(100vw-2rem))]">
-                <SceneArtStrip art={sceneArt} imagesEnabled={scene.backdrop?.status !== 'disabled'} />
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className={`mt-auto flex min-h-0 min-w-0 flex-col gap-1 ${playingClip ? 'pb-7' : ''}`}>
-        <p className={`truncate text-center text-[11px] leading-tight text-secondary ${
-          playingClip ? 'hidden' : line ? '' : 'invisible'
-        }`}>
-          {line || '·'}
-        </p>
-        </div>
-      </div>
-      </div>
-    </section>
-    {/* Versões da arte fora da tela larga: uma faixa própria logo abaixo da
-        pintura. Sobre ela não cabe ao lado dos cartões do elenco e do botão
-        "Ocultar" quando a cena encolhe (celular, rodada simultânea aberta).
-        Play.css sobe os cartões a altura desta faixa. */}
-    {sceneArt.open && !playingClip && !wideStage && (
-      <div className="play-scene-versions">
-        <SceneArtStrip art={sceneArt} imagesEnabled={scene.backdrop?.status !== 'disabled'} />
-      </div>
-    )}
+      {expanded && backdropUrl && (
+        <Modal title={place || 'Cenário da cena'} wide minimizable={false} onClose={() => setExpanded(false)}>
+          <img src={backdropUrl} alt={place || 'Cenário da cena'} className="max-h-[70dvh] w-full rounded-lg object-contain" />
+        </Modal>
+      )}
     </>
   )
 }

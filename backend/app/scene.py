@@ -594,6 +594,19 @@ def _fit(required: list, beat: str, beat_at: int, optional: list,
     return text
 
 
+_FRAMING = re.compile(
+    r"(?i)\b(?:close[- ]?up|close (?:de|da|do|em)|plano (?:aberto|geral|fechado|detalhe)|"
+    r"corpo inteiro|vista (?:a[eé]rea|de cima|panor[aâ]mica)|"
+    r"(?:wide|long|aerial|overhead|establishing) shot|full[- ]body|"
+    r"bird[’']?s[- ]eye view|over[- ]the[- ]shoulder|from above)\b"
+)
+
+
+def has_framing(text: str) -> bool:
+    """Uma câmera já descrita dispensa o plano médio padrão."""
+    return bool(_FRAMING.search(text))
+
+
 def _prompt(title: str, entry: str, style: str, atmosphere: str,
             cast: list[dict], moment: str = "") -> tuple[str, bool]:
     """Lugar, e as pessoas só quando o card já tem o rosto.
@@ -724,14 +737,15 @@ def _prompt(title: str, entry: str, style: str, atmosphere: str,
         # Dentro de um ponto (cabana, caverna) a nota de interior é obrigatória:
         # como opcional ela caía primeiro e o fundo voltava para fora.
         indoor = entry if entry == _indoor_note() else ""
+        beat = _latest_words(beat, 280)
+        camera = (f"Scene in {title}" if has_framing(beat) else
+                  f"medium shot in {title}, the characters near the camera with large clear faces")
         required = [
             sex_line,
             clause,
             headcount,
             state_line,
-            # Plano médio, como no Voyage: o plano aberto deixava os rostos
-            # minúsculos e a cena parecia vista de longe.
-            f"medium shot in {title}, the characters near the camera with large clear faces, "
+            f"{camera}, "
             f"only the characters named above, {keep}. "
             f"{_alone_there(len(cast), beasts)}",
             indoor,
@@ -746,7 +760,6 @@ def _prompt(title: str, entry: str, style: str, atmosphere: str,
         beat_at = sum(
             1 for part in (sex_line, clause, headcount, state_line)
             if part and str(part).strip())
-        beat = _latest_words(beat, 280)
         text = _fit(required, beat, beat_at,
                     [reaction, "" if indoor else clip_words(uncrowded(entry or ""), 400)],
                     beat_limit=280, look=clause)

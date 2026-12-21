@@ -62,12 +62,12 @@ function PortraitThumb({ card, activeJob, blocked = '' }) {
   }, [card.portrait?.id])
 
   return (
-    <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-subtle bg-surface sm:h-24 sm:w-24">
+    <div className="relative w-16 shrink-0 overflow-hidden rounded-lg border border-subtle bg-surface sm:w-20">
       {url ? (
         <img
           src={url}
           alt={`${card.title || 'Retrato do NPC'}${blocked ? ` (${blocked})` : ''}`}
-          className={`h-full w-full object-cover ${blocked ? 'grayscale' : ''}`}
+          className={`absolute inset-0 h-full w-full object-cover object-top ${blocked ? 'grayscale' : ''}`}
         />
       ) : (
         <div className="flex h-full w-full items-center justify-center text-2xl font-semibold text-muted">
@@ -667,13 +667,13 @@ function NpcRow({
     JSON.stringify(form.sheet) !== JSON.stringify(parseSheet(card.sheet))
 
   const inputCls =
-    'w-full rounded-lg border border-subtle bg-surface px-2 py-1.5 text-sm outline-none focus:border-accent-pri sm:px-3 sm:py-2'
+    'w-full rounded-lg border border-subtle bg-surface px-2 py-1.5 text-sm outline-none focus:border-accent-pri sm:text-[13px]'
 
   return (
-    <li className="min-w-0 rounded-lg border border-subtle bg-surface/50 p-2.5 sm:p-3">
-      <div className="flex min-w-0 gap-2 sm:gap-3">
+    <li className="min-w-0 rounded-lg border border-subtle bg-surface/50 p-2.5">
+      <div className="flex min-w-0 gap-2">
         <PortraitThumb card={card} activeJob={jobActive ? job : null} blocked={talkBlock} />
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <input
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
@@ -687,92 +687,94 @@ function NpcRow({
             placeholder="Descrição do NPC"
             className={`${inputCls} resize-y`}
           />
-          <label className="flex flex-col gap-1">
-            <span className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-muted">
-              <span>Prompt do retrato</span>
-              <button
-                type="button"
-                title="Regerar o prompt do retrato"
-                onClick={() => onRegenerateField?.(card, 'portrait_prompt')}
-                className="rounded border border-subtle px-1 text-[10px] normal-case tracking-normal text-secondary hover:bg-elevated"
-              >
-                ↻
-              </button>
-            </span>
-            <textarea
-              value={form.portrait_prompt}
-              onChange={(e) => setForm({ ...form, portrait_prompt: e.target.value })}
-              rows={2}
-              placeholder="deixe vazio e a IA escreve um a partir da descrição"
-              className={`${inputCls} resize-y`}
-            />
-          </label>
-          <label className="flex flex-wrap items-center gap-2 text-sm text-secondary">
-            <span className="text-xs font-semibold uppercase tracking-wide text-muted">Voz</span>
-            <select
-              value={form.voice}
-              onChange={(e) => setForm({ ...form, voice: e.target.value, world_voice_id: '' })}
-              className="min-w-0 flex-1 rounded-lg border border-subtle bg-surface px-2 py-1 text-sm outline-none focus:border-accent-pri"
-            >
-              <option value="">Sem voz</option>
-              {voiceOptions.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-              {form.voice && !voiceOptions.some((c) => c.id === form.voice) && (
-                <option value={form.voice}>{form.voice}</option>
-              )}
-            </select>
+        </div>
+      </div>
+      <div className="mt-2 flex min-w-0 flex-col gap-2">
+        <label className="flex flex-col gap-1">
+          <span className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-muted">
+            <span>Prompt do retrato</span>
             <button
               type="button"
-              onClick={() => setCloneOpen(true)}
-              className="rounded-lg border border-subtle px-2 py-1 text-xs"
+              title="Regerar o prompt do retrato"
+              onClick={() => onRegenerateField?.(card, 'portrait_prompt')}
+              className="rounded border border-subtle px-1 text-[10px] normal-case tracking-normal text-secondary hover:bg-elevated"
             >
-              Clonar
+              ↻
             </button>
-            {cloneOpen && (
-              <VoiceCloneModal
-                open
-                assign={{
-                  kind: 'card',
-                  adventureId,
-                  cardId: card.id,
-                  cardName: card.title || 'Personagem',
-                }}
-                onDeleted={(id) => {
-                  setForm((f) => (f.voice === id ? { ...f, voice: '', world_voice_id: '' } : f))
-                  onVoiceDeleted?.(id)
-                }}
-                onClose={(result) => {
-                  setCloneOpen(false)
-                  if (!result?.id) return
-                  setForm((f) => ({ ...f, voice: result.id, world_voice_id: '' }))
-                  onVoiceSaved?.(result)
-                }}
-              />
-            )}
-            <NpcVoicePreview voice={form.voice} name={form.title} description={form.entry} adventureId={adventureId}
-              speed={voiceSpeed(worldVoices, form.voice, form.world_voice_id)} />
-          </label>
-          <WorldVoicePicker id={adventureId} value={form.voice} voiceId={form.world_voice_id} onVoices={setWorldVoices}
-            onPick={(voice) => setForm((f) => ({ ...f, voice: voice.voice, world_voice_id: voice.id }))} />
-          <button
-            onClick={() => setSheetOpen((o) => !o)}
-            className="flex items-center gap-1 text-left text-xs font-semibold uppercase tracking-wide text-muted hover:text-secondary"
+          </span>
+          <textarea
+            value={form.portrait_prompt}
+            onChange={(e) => setForm({ ...form, portrait_prompt: e.target.value })}
+            rows={2}
+            placeholder="deixe vazio e a IA escreve um a partir da descrição"
+            className={`${inputCls} resize-y`}
+          />
+        </label>
+        <label className="flex flex-wrap items-center gap-2 text-sm text-secondary">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted">Voz</span>
+          <select
+            value={form.voice}
+            onChange={(e) => setForm({ ...form, voice: e.target.value, world_voice_id: '' })}
+            className="min-w-0 flex-1 rounded-lg border border-subtle bg-surface px-2 py-1 text-sm outline-none focus:border-accent-pri"
           >
-            <span>{sheetOpen ? '▾' : '▸'}</span>
-            <span>Ficha do personagem</span>
-            {sheetHasContent(parseSheet(card.sheet)) && (
-              <span className="h-1.5 w-1.5 rounded-full bg-accent-500" title="Ficha preenchida" />
+            <option value="">Sem voz</option>
+            {voiceOptions.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+            {form.voice && !voiceOptions.some((c) => c.id === form.voice) && (
+              <option value={form.voice}>{form.voice}</option>
             )}
+          </select>
+          <button
+            type="button"
+            onClick={() => setCloneOpen(true)}
+            className="rounded-lg border border-subtle px-2 py-1 text-xs"
+          >
+            Clonar
           </button>
-          {sheetOpen && (
-            <SheetPanel
-              sheet={form.sheet}
-              onChange={(s) => setForm({ ...form, sheet: s })}
-              onRegenerateField={(field) => onRegenerateField?.(card, field)}
+          {cloneOpen && (
+            <VoiceCloneModal
+              open
+              assign={{
+                kind: 'card',
+                adventureId,
+                cardId: card.id,
+                cardName: card.title || 'Personagem',
+              }}
+              onDeleted={(id) => {
+                setForm((f) => (f.voice === id ? { ...f, voice: '', world_voice_id: '' } : f))
+                onVoiceDeleted?.(id)
+              }}
+              onClose={(result) => {
+                setCloneOpen(false)
+                if (!result?.id) return
+                setForm((f) => ({ ...f, voice: result.id, world_voice_id: '' }))
+                onVoiceSaved?.(result)
+              }}
             />
           )}
-        </div>
+          <NpcVoicePreview voice={form.voice} name={form.title} description={form.entry} adventureId={adventureId}
+            speed={voiceSpeed(worldVoices, form.voice, form.world_voice_id)} />
+        </label>
+        <WorldVoicePicker id={adventureId} value={form.voice} voiceId={form.world_voice_id} onVoices={setWorldVoices}
+          onPick={(voice) => setForm((f) => ({ ...f, voice: voice.voice, world_voice_id: voice.id }))} />
+        <button
+          onClick={() => setSheetOpen((o) => !o)}
+          className="flex items-center gap-1 text-left text-xs font-semibold uppercase tracking-wide text-muted hover:text-secondary"
+        >
+          <span>{sheetOpen ? '▾' : '▸'}</span>
+          <span>Ficha do personagem</span>
+          {sheetHasContent(parseSheet(card.sheet)) && (
+            <span className="h-1.5 w-1.5 rounded-full bg-accent-500" title="Ficha preenchida" />
+          )}
+        </button>
+        {sheetOpen && (
+          <SheetPanel
+            sheet={form.sheet}
+            onChange={(s) => setForm({ ...form, sheet: s })}
+            onRegenerateField={(field) => onRegenerateField?.(card, field)}
+          />
+        )}
       </div>
       <div className="mt-2 min-w-0 break-words rounded-lg border border-subtle bg-elevated/40 p-2 text-xs text-secondary">
         <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Estado</p>

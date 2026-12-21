@@ -519,6 +519,7 @@ export default function Play() {
   const seeJobRef = useRef(null)
   const feedRef = useRef(null)
   const nearBottomRef = useRef(true)
+  const feedSizeRef = useRef(null)
   const newBlockIdRef = useRef(null)
   const initialScrollDone = useRef(false)
   const pendingPrependRef = useRef(null)
@@ -1215,6 +1216,11 @@ export default function Play() {
   const onFeedScroll = useCallback(() => {
     const el = feedRef.current
     if (!el) return
+    // A cena e as imagens podem redimensionar o feed antes de o navegador
+    // entregar o scroll anterior. Aguarde o ResizeObserver nesse caso.
+    const size = feedSizeRef.current
+    if (size && nearBottomRef.current &&
+        (size.viewport !== el.clientHeight || size.content !== el.firstElementChild?.offsetHeight)) return
     nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
   }, [])
 
@@ -1254,17 +1260,23 @@ export default function Play() {
     if (nearBottomRef.current) el.scrollTop = el.scrollHeight
   }, [actions, gen?.text, seeing, live, visibleCount])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = feedRef.current
     const content = el?.firstElementChild
     if (!el || !content || typeof ResizeObserver === 'undefined') return undefined
+    feedSizeRef.current = { viewport: el.clientHeight, content: content.offsetHeight }
     const observer = new ResizeObserver(() => {
+      feedSizeRef.current = { viewport: el.clientHeight, content: content.offsetHeight }
       if (initialScrollDone.current && nearBottomRef.current && !pendingPrependRef.current) {
         el.scrollTop = el.scrollHeight
       }
     })
+    observer.observe(el)
     observer.observe(content)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      feedSizeRef.current = null
+    }
   }, [id, feedMounted])
 
   // SSE Stream runner
@@ -1950,7 +1962,6 @@ export default function Play() {
   }[readerPrefs?.lineHeight || 'relaxed']
 
   const fontSizeValue = readerPrefs?.fontSize || 19
-  const storyFontSize = `calc(${fontSizeValue}px * var(--ui-scale, 1))`
 
   const packOn = !!(adventure?.sim_state?.pack)
   const controlsContent = uiProfile ? (
@@ -1972,9 +1983,9 @@ export default function Play() {
   return (
     <div className="play-shell flex h-full w-full min-w-0 max-w-full overflow-hidden bg-canvas text-primary">
       {/* LEFT COLUMN: Main Story Pane */}
-      <div className="relative flex h-full min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden">
+      <div className="play-main relative flex h-full min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden">
         {/* Topo: só o essencial do turno; o resto fica no menu ⋯ */}
-        <header className="relative z-30 flex min-w-0 shrink-0 items-center gap-2 border-b border-subtle/70 bg-canvas/95 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur">
+        <header className="relative z-30 flex min-w-0 shrink-0 items-center gap-2 border-b border-subtle/70 bg-canvas/95 px-2 py-1 pt-[max(0.25rem,env(safe-area-inset-top))] backdrop-blur">
           <Link
             to="/"
             title="Voltar ao início"
@@ -2206,173 +2217,170 @@ export default function Play() {
           chatUnread={coop.chatUnread}
         />
 
-        {/* Quem está na cena, como no Voyage: cartões em fileira acima da cena;
-            em tela larga eles descem para a margem desfocada ao lado da pintura. */}
-        <div className="play-stage relative flex min-h-0 shrink flex-col">
-        <Suspense fallback={null}>
-          <ChatAvatarDock
-            adventureId={id}
-            storyText={latestStoryText}
-            refreshKey={dockRefresh}
-            spotlightIds={[
-              ...spotlightIds(liveBeat),
-              ...spotlightIds(beatsBySeq[String(lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq)]),
-            ]}
-            beatSeqs={[
-              lastPlayer?.seq,
-              lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq,
-            ]}
-            visualHints={{
-              ...visualHints(beatsBySeq[String(lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq)]),
-              ...visualHints(liveBeat),
-            }}
-            hud={simHud}
-            playerCardId={playerCard?.id || ''}
-            onOpenCard={(card) => {
-              // Como no Voyage: um clique no retrato de um NPC abre a conversa
-              // na própria cena; o seu cartão abre a ficha.
-              const action = castCardAction(card, playerCard?.id || '')
-              if (action === 'character') openCharacter()
-              else if (action === 'talk') setTalkCard(card)
-              else openNpcs()
-            }}
-            widthClass={colWidthCls}
-            sceneCast={sceneInfo?.cast || []}
-          />
-        </Suspense>
-
-        {/* Scene Backdrop */}
-        <SceneBackdrop
-          adventureId={id}
-          refreshKey={dockRefresh}
-          storyText={latestStoryText}
-          generating={generating}
-          playerAction={lastPlayer}
-          onSceneChange={setSceneInfo}
-        />
-        </div>
-
-        {generating && (
-          <div
-            className="shrink-0 border-b border-accent-pri/30 bg-canvas/95 px-4 py-1.5 text-sm text-accent-pri"
-            role="status"
-            aria-live="polite"
-          >
-            {gen.phaseLabel || (gen.text ? 'Narrando' : 'Preparando narrativa')}
+        <div className="play-reading flex min-w-0 flex-1 flex-col">
+          <div className="play-stage min-w-0">
+            <SceneBackdrop
+              adventureId={id}
+              refreshKey={dockRefresh}
+              storyText={latestStoryText}
+              generating={generating}
+              playerAction={lastPlayer}
+              onSceneChange={setSceneInfo}
+            />
+            <Suspense fallback={null}>
+              <ChatAvatarDock
+                adventureId={id}
+                storyText={latestStoryText}
+                refreshKey={dockRefresh}
+                spotlightIds={[
+                  ...spotlightIds(liveBeat),
+                  ...spotlightIds(beatsBySeq[String(lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq)]),
+                ]}
+                beatSeqs={[
+                  lastPlayer?.seq,
+                  lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq,
+                ]}
+                visualHints={{
+                  ...visualHints(beatsBySeq[String(lastMatchingAction(actions, (action) => action?.type === 'continue')?.seq)]),
+                  ...visualHints(liveBeat),
+                }}
+                hud={simHud}
+                playerCardId={playerCard?.id || ''}
+                onOpenCard={(card) => {
+                  // Como no Voyage: um clique no retrato de um NPC abre a conversa
+                  // na própria cena; o seu cartão abre a ficha.
+                  const action = castCardAction(card, playerCard?.id || '')
+                  if (action === 'character') openCharacter()
+                  else if (action === 'talk') setTalkCard(card)
+                  else openNpcs()
+                }}
+                widthClass={colWidthCls}
+                sceneCast={sceneInfo?.cast || []}
+              />
+            </Suspense>
           </div>
-        )}
 
-        {adventure.turn_mode && (
-          <div
-            className={`shrink-0 border-b px-4 py-2 text-center text-sm font-semibold ${
-              myTurn
-                ? 'border-accent-pri/40 bg-accent-hov/15 text-accent-pri'
-                : 'border-accent-pri/40 bg-accent-pri/15 text-accent-pri'
-            }`}
-            role="status"
-          >
-            {myTurn ? '🎲 Sua vez' : `🎲 Vez de ${adventure.turn_user || '…'}`}
-          </div>
-        )}
+          <div className="play-story-pane flex min-h-0 min-w-0 max-w-full flex-1 flex-col bg-canvas">
+            {generating && (
+              <div
+                className="shrink-0 border-b border-accent-pri/30 bg-canvas/95 px-4 py-1.5 text-sm text-accent-pri"
+                role="status"
+                aria-live="polite"
+              >
+                {gen.phaseLabel || (gen.text ? 'Narrando' : 'Preparando narrativa')}
+              </div>
+            )}
 
-        {/* Prosa no centro; os retratos ficam na fileira de cima. */}
-        <div className="play-story-pane flex min-h-0 min-w-0 max-w-full flex-1 flex-col bg-canvas">
-          <RecapCard view={recap.view} onDismiss={recap.dismiss} widthClass={colWidthCls} />
-          <main
-            ref={feedRef}
-            onScroll={onFeedScroll}
-            tabIndex={0}
-            aria-label="História. Setas, Page Up, Page Down, Home e End rolam o texto."
-            className="outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-pri/60 min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 py-6"
-          >
-            <div
-              className={`mx-auto flex w-full min-w-0 flex-col gap-6 pb-14 sm:pb-4 transition-all duration-150 ${colWidthCls} ${fontFamilyCls}`}
-              style={{
-                fontSize: storyFontSize,
-                lineHeight: lineHeightValue,
-              }}
+            {adventure.turn_mode && (
+              <div
+                className={`shrink-0 border-b px-4 py-2 text-center text-sm font-semibold ${
+                  myTurn
+                    ? 'border-accent-pri/40 bg-accent-hov/15 text-accent-pri'
+                    : 'border-accent-pri/40 bg-accent-pri/15 text-accent-pri'
+                }`}
+                role="status"
+              >
+                {myTurn ? '🎲 Sua vez' : `🎲 Vez de ${adventure.turn_user || '…'}`}
+              </div>
+            )}
+
+            <RecapCard view={recap.view} onDismiss={recap.dismiss} widthClass={colWidthCls} />
+            <main
+              ref={feedRef}
+              onScroll={onFeedScroll}
+              tabIndex={0}
+              aria-label="História. Setas, Page Up, Page Down, Home e End rolam o texto."
+              className="outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-pri/60 min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 py-3 sm:px-6 sm:py-4"
             >
-              {actions.length === 0 && !generating && (
-                <div className="rounded-2xl border border-dashed border-subtle p-8 text-center text-xs text-muted">
-                  <p className="font-semibold text-primary mb-1">Uma aventura nova começa.</p>
-                  <p>Envie uma ação de <b>História</b> abaixo para abrir a cena, ou pressione <b>▶ Continuar</b> para a IA narrar o começo.</p>
-                </div>
-              )}
-
-              {visibleStart > 0 && (
-                <button
-                  type="button"
-                  onClick={loadEarlier}
-                  className="self-center rounded-full border border-subtle bg-surface px-4 py-2 text-xs font-semibold text-secondary hover:bg-elevated hover:text-primary transition"
-                >
-                  Carregar {Math.min(FEED_PAGE_SIZE, visibleStart)} ações anteriores
-                </button>
-              )}
-
-              {visibleActions.map((a, index) => {
-                const check = a?.id != null ? actionChecks[String(a.id)] : null
-                const rules = a?.id != null ? (feedRules[String(a.id)] || null) : null
-                return (
-                  <StoryFeedItem
-                    key={a.id ?? a.seq ?? `${visibleStart + index}`}
-                    action={a}
-                    check={check}
-                    rules={rules}
-                    beat={a?.type === 'continue' && a.seq != null ? beatsBySeq[String(a.seq)] : null}
-                    onEdit={setEditing}
-                    disabled={generating}
-                    isLatest={a.id === lastAiTextId}
-                    adventureId={id}
-                    speakers={speakerNames}
-                    talkCards={talkCards}
-                    onTalk={setTalkCard}
-                  />
-                )
-              })}
-
-              {generating && liveBeat ? <TurnBeat beat={liveBeat} /> : null}
-
-              {/* Streaming Cursor Block */}
-              {generating && (
-                <div className="animate-fade-in border-l-2 border-accent-pri/70 pl-4">
-                  <div className="mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-pri">
-                    <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent-pri" />
-                    {gen.phaseLabel || (gen.text ? 'Narrando' : 'Preparando narrativa')}
+              <div
+                className={`mx-auto flex w-full min-w-0 flex-col gap-4 transition-all duration-150 ${colWidthCls} ${fontFamilyCls}`}
+                style={{
+                  fontSize: fontSizeValue,
+                  lineHeight: lineHeightValue,
+                }}
+              >
+                {actions.length === 0 && !generating && (
+                  <div className="rounded-2xl border border-dashed border-subtle p-8 text-center text-xs text-muted">
+                    <p className="font-semibold text-primary mb-1">Uma aventura nova começa.</p>
+                    <p>Envie uma ação de <b>História</b> abaixo para abrir a cena, ou pressione <b>▶ Continuar</b> para a IA narrar o começo.</p>
                   </div>
-                  <p className="streaming-cursor whitespace-pre-wrap font-prose text-primary">
-                    {loosenProse(gen.text)}
-                  </p>
-                </div>
-              )}
+                )}
 
-              {!generating && live && (
-                <div className="animate-fade-in border-l-2 border-accent-pri/70 pl-4">
-                  <div className="mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-pri">
-                    <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent-pri" />
-                    Narrando
-                  </div>
-                  <p className="streaming-cursor whitespace-pre-wrap font-prose text-primary">
-                    {loosenProse(live)}
-                  </p>
-                </div>
-              )}
+                {visibleStart > 0 && (
+                  <button
+                    type="button"
+                    onClick={loadEarlier}
+                    className="self-center rounded-full border border-subtle bg-surface px-4 py-2 text-xs font-semibold text-secondary hover:bg-elevated hover:text-primary transition"
+                  >
+                    Carregar {Math.min(FEED_PAGE_SIZE, visibleStart)} ações anteriores
+                  </button>
+                )}
 
-              {/* See image generation placeholder */}
-              {seeing && (
-                <div className="rounded-xl border border-subtle bg-elevated/60 p-4 animate-fade-in">
-                  <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent-pri">
-                    <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-accent-pri" />
-                    Gerando a pintura da cena… (pode levar de 20 a 60 segundos)
-                  </div>
-                  <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-subtle text-xs text-muted">
-                    Pintando a cena...
-                  </div>
-                </div>
-              )}
-            </div>
-          </main>
+                {visibleActions.map((a, index) => {
+                  const check = a?.id != null ? actionChecks[String(a.id)] : null
+                  const rules = a?.id != null ? (feedRules[String(a.id)] || null) : null
+                  return (
+                    <StoryFeedItem
+                      key={a.id ?? a.seq ?? `${visibleStart + index}`}
+                      action={a}
+                      check={check}
+                      rules={rules}
+                      beat={a?.type === 'continue' && a.seq != null ? beatsBySeq[String(a.seq)] : null}
+                      onEdit={setEditing}
+                      disabled={generating}
+                      isLatest={a.id === lastAiTextId}
+                      adventureId={id}
+                      speakers={speakerNames}
+                      talkCards={talkCards}
+                      onTalk={setTalkCard}
+                    />
+                  )
+                })}
 
+                {generating && liveBeat ? <TurnBeat beat={liveBeat} /> : null}
+
+                {/* Streaming Cursor Block */}
+                {generating && (
+                  <div className="animate-fade-in border-l-2 border-accent-pri/70 pl-4">
+                    <div className="mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-pri">
+                      <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent-pri" />
+                      {gen.phaseLabel || (gen.text ? 'Narrando' : 'Preparando narrativa')}
+                    </div>
+                    <p className="streaming-cursor whitespace-pre-wrap font-prose text-primary">
+                      {loosenProse(gen.text)}
+                    </p>
+                  </div>
+                )}
+
+                {!generating && live && (
+                  <div className="animate-fade-in border-l-2 border-accent-pri/70 pl-4">
+                    <div className="mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-pri">
+                      <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent-pri" />
+                      Narrando
+                    </div>
+                    <p className="streaming-cursor whitespace-pre-wrap font-prose text-primary">
+                      {loosenProse(live)}
+                    </p>
+                  </div>
+                )}
+
+                {/* See image generation placeholder */}
+                {seeing && (
+                  <div className="rounded-xl border border-subtle bg-elevated/60 p-4 animate-fade-in">
+                    <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent-pri">
+                      <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-accent-pri" />
+                      Gerando a pintura da cena… (pode levar de 20 a 60 segundos)
+                    </div>
+                    <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-subtle text-xs text-muted">
+                      Pintando a cena...
+                    </div>
+                  </div>
+                )}
+              </div>
+            </main>
+          </div>
         </div>
+
         {panelOpen && !isInspectorDocked && (
           <div
             className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-stretch sm:justify-end"
@@ -2408,8 +2416,8 @@ export default function Play() {
 
         {/* Suggestion Choices Chips */}
         {showChoices && (
-          <div className="z-10 min-w-0 max-w-full border-t border-subtle bg-surface/95 px-4 pt-2.5 backdrop-blur">
-            <div className={`mx-auto flex min-w-0 max-w-full items-center gap-2 overflow-x-auto pb-2 ${colWidthCls}`}>
+          <div className="z-10 min-w-0 max-w-full border-t border-subtle bg-surface/95 px-3 py-1 backdrop-blur">
+            <div className="mx-auto flex w-full max-w-4xl items-center gap-2 overflow-x-auto 2xl:max-w-5xl">
               <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">
                 Sugestões:
               </span>
@@ -2418,11 +2426,11 @@ export default function Play() {
                   key={i}
                   onClick={() => pickChoice(c)}
                   disabled={actionLocked || adventureOver}
-                  title={adventureOver ? ADVENTURE_ENDED_TEXT : (actionLocked ? 'Aguarde a sua vez' : 'Colocar no campo para revisar antes de enviar')}
-                  className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-subtle bg-elevated px-3 py-1 text-xs text-secondary hover:border-accent-pri hover:text-primary transition disabled:cursor-not-allowed disabled:opacity-40"
+                  title={adventureOver ? ADVENTURE_ENDED_TEXT : (actionLocked ? 'Aguarde a sua vez' : `${c.text} — Colocar no campo para revisar antes de enviar`)}
+                  className="flex min-h-10 w-[75%] shrink-0 items-center gap-1.5 rounded-lg border border-subtle bg-elevated px-2 py-1 text-left text-xs text-primary sm:min-h-8 sm:w-auto sm:min-w-0 sm:flex-1 hover:border-accent-pri hover:text-primary transition disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <span className="text-[10px] font-bold uppercase text-accent-pri">{choiceTypeLabel(c.type, uiProfile?.tabs) || c.type}</span>
-                  <span className="truncate max-w-[14rem]">{c.text}</span>
+                  <span className="min-w-0 truncate sm:line-clamp-2 sm:whitespace-normal sm:break-words">{c.text}</span>
                 </button>
               ))}
             </div>
@@ -2430,8 +2438,8 @@ export default function Play() {
         )}
 
         {webSources.length > 0 && (
-          <div className="z-10 min-w-0 max-w-full border-t border-subtle bg-surface/95 px-4 pt-2.5 backdrop-blur">
-            <div className={`mx-auto flex min-w-0 max-w-full items-center gap-2 overflow-x-auto pb-2 ${colWidthCls}`}>
+          <div className="z-10 min-w-0 max-w-full border-t border-subtle bg-surface/95 px-3 py-1 backdrop-blur">
+            <div className="mx-auto flex w-full max-w-4xl items-center gap-2 overflow-x-auto 2xl:max-w-5xl">
               <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">
                 🌐 Fontes:
               </span>

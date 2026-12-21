@@ -538,3 +538,47 @@ def test_a_first_name_shared_by_two_cards_does_not_pull_both_in():
     # o primeiro nome que é de um cartão só continua valendo
     assert [card["title"] for card in scene._cast([beatriz, marina], "Maria sorri.")] \
         == ["Maria Beatriz"]
+
+
+def test_automatic_scene_respects_framing_in_the_current_beat():
+    cast = [_card("Marina", portrait_prompt="A woman with black hair")]
+    for moment in ("Plano aberto de Marina cruzando a ponte.",
+                   "A close-up of Marina holding the compass."):
+        prompt, people = scene._prompt("the bridge", "", "", "day", cast, moment)
+        assert people
+        assert moment.rstrip(".") in prompt
+        assert "medium shot" not in prompt
+        assert "near the camera" not in prompt
+
+    plain, _ = scene._prompt("the bridge", "", "", "day", cast,
+                             "Marina holds the compass in her left hand.")
+    assert "medium shot" in plain
+
+
+def test_see_keeps_requested_composition_and_story_action(tmp_db, monkeypatch):
+    from conftest import make_adventure
+
+    adv = make_adventure()
+    cast = [_card("Marina", portrait_prompt="A woman with black hair"),
+            _card("Bruno", portrait_prompt="A man with a beard")]
+    moment = "Marina and Bruno inspect the compass on the bridge."
+    actions = [{"seq": 0, "type": "start", "text": moment}]
+    monkeypatch.setattr(images, "_require_cast", lambda *_: None)
+    monkeypatch.setattr(llm_client, "chat_completion", lambda *args, **kwargs: moment)
+    order = "Close-up of the compass, Bruno behind Marina"
+    monkeypatch.setattr(images.image_english, "render_english", lambda *a, **kw: order)
+
+    def paint(detail):
+        result = images._build_final_prompt(
+            adv, actions, images.SeeRequest(action_seq=0, extra_prompt=detail),
+            {"prompt_builder": {}, "style_suffix": ""}, {}, cast, None)
+        return result[:2]
+
+    prompt, negative = paint("Close da bússola, Bruno atrás de Marina")
+    assert order in prompt and "inspect the compass" in prompt
+    assert "medium shot" not in prompt and "close-up" not in negative
+    assert "on the left" not in prompt and "on the right" not in prompt
+    assert "Exactly 2 people" in prompt
+    default, negative = paint("")
+    assert "medium shot" in default and "close-up" in negative
+    assert "on the left" in default and "on the right" in default

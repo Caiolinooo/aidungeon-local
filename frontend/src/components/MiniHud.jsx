@@ -172,8 +172,8 @@ export default function MiniHud({
     .join(' · ')
 
   return (
-    <div className="shrink-0 border-b border-subtle/60 bg-surface/60 px-3 py-1.5 backdrop-blur sm:px-4">
-      <div className="mx-auto flex w-full min-w-0 max-w-[1680px] flex-wrap items-center gap-x-4 gap-y-1 sm:flex-nowrap">
+    <div className="play-hud shrink-0 border-b border-subtle/60 bg-surface/60 px-2 py-1 backdrop-blur sm:px-3">
+      <div className="mx-auto flex w-full min-w-0 max-w-[1680px] flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap">
         {hasShortcuts && (
           <div className="flex shrink-0 items-center gap-1.5">
             <Shortcut
@@ -197,7 +197,7 @@ export default function MiniHud({
         )}
 
         {hasScene && (
-          <div className="flex min-w-0 flex-1 items-baseline gap-2 sm:flex-none" role="group" aria-label="Onde você está">
+          <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden sm:max-w-[24%] sm:flex-initial" role="group" aria-label="Onde você está">
             {placeNote && (
               <span
                 className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-accent-pri"
@@ -216,7 +216,7 @@ export default function MiniHud({
 
         {hasStatus && (
           <div
-            className={`flex min-h-11 min-w-0 items-center gap-4 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:min-h-8 sm:flex-1 sm:justify-end ${
+            className={`flex min-h-7 min-w-0 items-center gap-3 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:min-h-8 sm:flex-1 sm:[justify-content:safe_end] ${
               hasScene ? 'max-sm:order-last max-sm:w-full' : 'max-sm:order-first max-sm:flex-1'
             }`}
             role="group"

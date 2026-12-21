@@ -44,7 +44,7 @@ Name only the people listed. Include the player character when the text says "yo
 Do not describe hair, face, eyes, skin, age, or clothing.
 Do not add nudity, sex, or bare skin. If the moment does not undress anyone, they stay covered.
 A salamander, frog, insect, or other creature stays that creature, not a human.
-Do not turn the moment into a portrait or a close-up of one face.
+Keep the requested framing and relative positions. Do not invent a portrait or a close-up.
 Do not replace a named person with a different face, hair, or skin tone.
 Do not add a person who is not listed.
 If a player instruction for the picture is given, obey it.
@@ -151,6 +151,12 @@ def _with_story_outfits(cards: list[dict], worn: dict[str, str]) -> list[dict]:
 
 # Cena de dois (beijo, luta, abraço) não pode colapsar num busto.
 _PORTRAIT_NEGATIVE = "solo portrait, bust, headshot, close-up"
+_PLACEMENT = re.compile(
+    r"(?i)\b(?:on the (?:far )?(?:left|right)|to the (?:left|right) of|behind|in front of|"
+    r"foreground|background|face to face|back to back|side by side|"
+    r"[aà] (?:esquerda|direita)|atr[aá]s de|[aà] frente de|em primeiro plano|"
+    r"ao fundo|frente a frente|de costas|lado a lado)\b"
+)
 _INTERACTION_WORDS = (
     "kiss", "beijo", "beij", "embrace", "abrac", "abraç", "hug",
     "slap", "punch", "dance", "marry", "wedding", "stab", "fight",
@@ -1374,6 +1380,9 @@ def _build_final_prompt(adv: dict, actions: list[dict], body: SeeRequest,
         lead_bits.append(
             "no other people in the background or elsewhere, no patrons, no bystanders"
             if explicit else scene._alone_there(len(names), beasts))
+    # Os padrões de composição só preenchem o que a cena não especificou.
+    composition = f"{order} {order_en} {sentence}"
+    framed = not explicit and scene.has_framing(composition)
     if len(locked) > 1:
         if explicit:
             lead_bits.append(
@@ -1392,10 +1401,13 @@ def _build_final_prompt(adv: dict, actions: list[dict], body: SeeRequest,
                 kind = npc_assets.animal_kind(card, title)
                 return f"{title} (the {kind})" if kind else title
 
-            assignments = ", ".join(
-                f"{placed(card)} on the {positions[index]}"
-                for index, card in enumerate(locked)
-            )
+            if _PLACEMENT.search(composition):
+                assignments = ", ".join(placed(card) for card in locked)
+            else:
+                assignments = ", ".join(
+                    f"{placed(card)} on the {positions[index]}"
+                    for index, card in enumerate(locked)
+                )
             # "people" com o lobo no meio pedia mais um humano ao lado do bicho.
             crowd = (
                 "distinct different subjects, each one once, no duplicate faces: "
@@ -1403,7 +1415,8 @@ def _build_final_prompt(adv: dict, actions: list[dict], body: SeeRequest,
                 "distinct different people, not the same person, no duplicate faces: "
             )
             lead_bits.append(crowd + assignments)
-    if _is_interaction(moment, names) and not explicit:
+    default_shot = _is_interaction(moment, names) and not framed
+    if default_shot and not explicit:
         # Plano médio: perto o bastante para ver os rostos, sem virar busto.
         lead_bits.append("medium shot of that action, people clothed, faces clear, not a close-up of one face"
                          if beasts else
@@ -1495,7 +1508,7 @@ def _build_final_prompt(adv: dict, actions: list[dict], body: SeeRequest,
         negative = _dedupe_negative(negative, neg_moment, npc_assets.NUDITY_BAN)
     if clause:
         negative = _dedupe_negative(negative, npc_assets.IDENTITY_NEGATIVE)
-    if _is_interaction(moment, names):
+    if default_shot:
         negative = _dedupe_negative(negative, _PORTRAIT_NEGATIVE)
     caption = sentence or summarized
     final_cast = frame[:likeness.CAST_REFERENCE_LIMIT]

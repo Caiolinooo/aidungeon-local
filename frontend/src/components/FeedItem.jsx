@@ -32,7 +32,7 @@ import {
 } from '../liveNarration.js'
 import { emotionForLine, splitNarration } from '../ttsText.js'
 import { loosenProse, proseBlocks } from '../prose.js'
-import { Edit2, Volume2, Square, Loader2, Eye, EyeOff, Film, Image as ImageIcon, MessageCircle } from 'lucide-react'
+import { Copy, Download, Edit2, Volume2, Square, Loader2, Eye, EyeOff, Film, Image as ImageIcon, MessageCircle } from 'lucide-react'
 import TurnMenu from './TurnMenu.jsx'
 import { shortName, speakerCard, turnMenuItems, turnTalkCards } from './feedTalk.js'
 
@@ -138,11 +138,11 @@ export default function FeedItem({
     <div
       id={`action-${action.id}`}
       data-latest={isLatest ? 'true' : undefined}
-      className="group relative px-1 pb-7 pt-1"
+      className="group relative px-1 py-1"
     >
       {isProse ? (
         <TurnMenu items={menuItems} onSelect={onMenu} narrating={narrating} />
-      ) : (
+      ) : !isSee && (
         <button
           onClick={() => onEdit(action)}
           disabled={disabled}
@@ -165,7 +165,7 @@ export default function FeedItem({
 
 
       {isSee ? (
-        <SeeImageCard action={action} adventureId={adventureId} />
+        <SeeImageCard action={action} adventureId={adventureId} onEdit={onEdit} disabled={disabled} />
       ) : isPlayer ? (
         <blockquote className="border-l border-accent-pri/35 pl-4">
           <div className="mb-1.5 font-sans text-[10px] font-semibold uppercase tracking-[0.22em] text-accent-pri">
@@ -526,7 +526,9 @@ function HiddenImageNotice({ onShow, tall = false }) {
   )
 }
 
-function SeeImageCard({ action, adventureId = '' }) {
+const mediaAction = 'inline-flex min-h-8 min-w-8 items-center justify-center gap-1.5 rounded-md border border-subtle bg-elevated px-2 text-xs text-secondary transition hover:text-primary disabled:opacity-40'
+
+function SeeImageCard({ action, adventureId = '', onEdit, disabled }) {
   const toast = useToast()
   const image = action.image
   const [objUrl, setObjUrl] = useState(null)
@@ -629,8 +631,8 @@ function SeeImageCard({ action, adventureId = '' }) {
   }
 
   return (
-    <figure ref={holderRef} className="my-2 overflow-hidden rounded-xl border border-subtle bg-surface/80 p-2">
-      <div className="relative">
+    <figure ref={holderRef} className="play-illustration grid items-center gap-3 overflow-hidden rounded-xl border border-subtle bg-surface/80 p-2 font-sans">
+      <div className="relative min-w-0">
         {concealed ? (
           <HiddenImageNotice onShow={() => setConcealed(false)} />
         ) : frameIsVideo ? (
@@ -642,7 +644,7 @@ function SeeImageCard({ action, adventureId = '' }) {
                   src={frameUrl}
                   {...videoProps}
                   onError={playingClip ? sceneClip.failPlayback : undefined}
-                  className="play-media h-auto max-h-[min(40vh,26rem)] w-full bg-black object-contain"
+                  className="play-media h-auto w-full bg-black object-contain"
                 />
               ) : (
                 <div className="flex h-48 items-center justify-center text-sm text-muted">
@@ -668,10 +670,10 @@ function SeeImageCard({ action, adventureId = '' }) {
               type="button"
               onClick={() => objUrl && setFullOpen(true)}
               title={objUrl ? 'Abrir em tamanho cheio' : undefined}
-              className="block w-full cursor-pointer overflow-hidden rounded-lg border border-subtle bg-elevated/60"
+              className="block w-full cursor-zoom-in overflow-hidden rounded-lg border border-subtle bg-elevated/60"
             >
               {objUrl ? (
-                <img src={objUrl} alt={displayCaption || 'Ilustração da cena'} className="play-media h-auto max-h-[min(40vh,26rem)] w-full bg-black object-contain" />
+                <img src={objUrl} alt={displayCaption || 'Ilustração da cena'} className="play-media h-auto w-full bg-black object-contain" />
               ) : (
                 <div className="flex h-48 items-center justify-center text-sm text-muted">
                   {failedCopy}
@@ -692,33 +694,43 @@ function SeeImageCard({ action, adventureId = '' }) {
           </>
         )}
       </div>
-      <div className="mt-2 flex items-center justify-between gap-2 px-1">
-        {displayCaption ? (
-          <figcaption className="line-clamp-2 flex-1 text-xs italic text-secondary">{displayCaption}</figcaption>
-        ) : <span />}
-        <div className="flex shrink-0 items-center gap-1.5">
+      <figcaption className="flex min-w-0 flex-col gap-2">
+        {displayCaption && (
+          <p className="line-clamp-3 break-words font-prose text-sm italic leading-snug text-primary" title={displayCaption}>
+            {displayCaption}
+          </p>
+        )}
+        <div className="play-illustration-actions flex flex-wrap items-center gap-1.5">
           {rawPrompt && (
             <button
               type="button"
               onClick={copyPrompt}
-              className="rounded-md border border-subtle bg-elevated px-2 py-1 text-[10px] font-medium text-secondary hover:text-primary transition"
+              title={copied ? 'Copiado' : 'Copiar prompt'}
+              aria-label={copied ? 'Copiado' : 'Copiar prompt'}
+              className={mediaAction}
             >
-              {copied ? 'Copiado' : 'Copiar prompt'}
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{copied ? 'Copiado' : 'Copiar prompt'}</span>
             </button>
           )}
           {objUrl && (
             <a
               href={objUrl}
               download={stillName}
-              className="rounded-md border border-subtle bg-elevated px-2 py-1 text-[10px] font-medium text-secondary hover:text-primary transition"
+              title={sourceVideo ? 'Baixar MP4' : 'Salvar PNG'}
+              aria-label={sourceVideo ? 'Baixar MP4' : 'Salvar PNG'}
+              className={mediaAction}
             >
-              {sourceVideo ? 'Baixar MP4' : 'Salvar PNG'}
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{sourceVideo ? 'Baixar MP4' : 'Salvar PNG'}</span>
             </a>
           )}
+          <button type="button" onClick={() => onEdit(action)} disabled={disabled} className={mediaAction} title="Editar ação" aria-label="Editar ação">
+            <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Editar</span>
+          </button>
         </div>
-      </div>
-      {image?.id && adventureId && !sourceVideo && (
-        <div className="mt-2 px-1">
+        {image?.id && adventureId && !sourceVideo && (
           <ClipActions
             pending={sceneClip.pending}
             hasClip={Boolean(sceneClip.clip?.url)}
@@ -730,8 +742,8 @@ function SeeImageCard({ action, adventureId = '' }) {
             onShowImage={sceneClip.showImage}
             onShowClip={sceneClip.showClip}
           />
-        </div>
-      )}
+        )}
+      </figcaption>
 
       {fullOpen && frameUrl && (
         <Modal
