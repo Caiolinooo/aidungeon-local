@@ -465,43 +465,129 @@ def _extract_chat_image_url(data: dict) -> str | None:
     return None
 
 
+# Fotos de referência em servidor remoto: quantas vão e com que lado maior.
+_REMOTE_MAX_REFERENCES = 4
+_REMOTE_REFERENCE_SIDE = 1024
+_NO_IMG2IMG = "Não dá para manter o mesmo rosto: este provedor de imagem não tem img2img."
+
+
+def takes_references(cfg: dict, *, explicit: bool = False) -> bool:
+    """Se o provedor configurado recebe fotos de referência neste pedido.
+
+    Servidor remoto recebe só em cena não explícita: retrato de ficha pode ser
+    foto de pessoa real, e essa foto não sai da máquina para pintar nudez.
+    """
+    provider = cfg.get("provider") or "sdwebui"
+    if provider in ("comfyui", "sdwebui"):
+        return True
+    return provider == "openai_compatible" and not explicit
+
+
+def _remote_references(references: list[bytes] | None) -> list[str]:
+    """Referências em JPEG base64, reduzidas: o pedido remoto paga por pixel.
+
+    Bytes que não abrem como imagem ficam de fora.
+    """
+    import io
+
+    from PIL import Image
+    out: list[str] = []
+    for raw in (references or [])[:_REMOTE_MAX_REFERENCES]:
+        try:
+            with Image.open(io.BytesIO(raw)) as img:
+                img = img.convert("RGB")
+                img.thumbnail((_REMOTE_REFERENCE_SIDE, _REMOTE_REFERENCE_SIDE))
+                buffer = io.BytesIO()
+                img.save(buffer, format="JPEG", quality=90)
+        except Exception:  # noqa: BLE001 - referência ilegível só não entra
+            continue
+        out.append(base64.b64encode(buffer.getvalue()).decode("ascii"))
+    return out
+
+
+def _reference_brief(count: int, labels: list[str] | None) -> str:
+    """Frase que liga cada foto anexada a um personagem do prompt."""
+    names = [" ".join(str(label).split()) for label in (labels or [])]
+    if count == 1 and not any(names):
+        who = "A reference photo of the character is attached."
+    elif len(names) == count and all(names):
+        who = "Reference photos are attached, one per character: " + ", ".join(
+            f"image {index} is {name}" for index, name in enumerate(names, start=1)) + "."
+    else:
+        who = ("Reference photos are attached, one per character, in the order the "
+               "characters are described below.")
+    return (f"{who} Keep each character's face, hair, skin tone and build exactly as in "
+            "their photo. Use the photos only for identity: do not copy their background, "
+            "pose, framing or lighting. Scene to paint: ")
+
+
+def _post_first_accepted(client: httpx.Client, url: str, payloads: list[dict],
+                         headers: dict[str, str], what: str) -> dict:
+    """Tenta os corpos em ordem, do mais completo ao mais simples.
+
+    Só passa ao próximo quando o servidor recusa o pedido em si (400/404/422):
+    modelo que não aceita foto de entrada ou não conhece a opção de proporção.
+    """
+    last: ImageError | None = None
+    for payload in payloads:
+        try:
+            return _post_json(client, url, payload, headers, what)
+        except ImageError as exc:
+            if not any(f"HTTP {status}" in exc.message for status in (400, 404, 422)):
+                raise
+            last = exc
+    assert last is not None
+    raise last
+
+
 def _generate_chat_image(
     cfg: dict, client: httpx.Client, base: str, headers: dict[str, str], prompt: str,
+    references: list[str] | None = None, labels: list[str] | None = None,
+    required: bool = False,
 ) -> tuple[bytes, int | None, int | None]:
     """Imagem por `/chat/completions` com `modalities`, o contrato do OpenRouter.
 
     É como OpenRouter e Nous entregam os modelos que devolvem imagem: a Nous
-    responde 404 em `/images/generations` (medido em 2026-12-21).
+    responde 404 em `/images/generations` (medido em 2026-12-21). As fotos de
+    referência vão como `image_url` na mesma mensagem. Modelo que recusa a foto
+    pinta só com o texto, a não ser que a foto seja obrigatória (`required`).
     """
-    payload: dict[str, Any] = {
+    plain: dict[str, Any] = {
         "model": cfg["openai_model"],
         "messages": [{"role": "user", "content": prompt}],
         "modalities": ["image", "text"],
     }
     if "nousresearch.com" in base.lower():
-        payload["tags"] = ["user=aidungeon"]  # a Nous exige em parte do catálogo
+        plain["tags"] = ["user=aidungeon"]  # a Nous exige em parte do catálogo
+    bodies = [plain]
+    if references:
+        content: list[dict] = [
+            {"type": "text", "text": _reference_brief(len(references), labels) + prompt}]
+        content += [{"type": "image_url",
+                     "image_url": {"url": f"data:image/jpeg;base64,{item}"}}
+                    for item in references]
+        with_photos = {**plain, "messages": [{"role": "user", "content": content}]}
+        bodies = [with_photos] if required else [with_photos, plain]
     aspect = _gemini_aspect(cfg.get("openai_size"))
     if aspect:
-        payload["image_config"] = {"aspect_ratio": aspect}
+        # Cada corpo primeiro com a proporção e depois sem, para o modelo que a recusa.
+        bodies = [variant for body in bodies
+                  for variant in ({**body, "image_config": {"aspect_ratio": aspect}}, body)]
     try:
-        data = _post_json(client, f"{base}/chat/completions", payload, headers,
-                          "chat/completions (image)")
+        data = _post_first_accepted(client, f"{base}/chat/completions", bodies, headers,
+                                    "chat/completions (image)")
     except ImageError as exc:
-        if "image_config" not in payload or (
-                "HTTP 400" not in exc.message and "HTTP 422" not in exc.message):
-            raise
-        # Modelo que não aceita proporção: pede sem ela.
-        payload.pop("image_config")
-        data = _post_json(client, f"{base}/chat/completions", payload, headers,
-                          "chat/completions (image)")
+        if required and references:
+            raise type(exc)(f"{_NO_IMG2IMG} ({exc.message})") from exc
+        raise
     target = _extract_chat_image_url(data)
     if not target:
         raise ImageError("o modelo respondeu pela rota de chat sem nenhuma imagem")
     if target.lstrip().startswith("data:"):
-        content = _decode_b64(target, "chat/completions (image)")
+        content_bytes = _decode_b64(target, "chat/completions (image)")
     else:
-        content = _download(client, target, headers, base)
-    return content, None, None
+        content_bytes = _download(client, target, headers, base)
+    return content_bytes, None, None
 
 
 # Proporções que os modelos de imagem do Gemini aceitam em imageConfig.aspectRatio.
@@ -527,13 +613,16 @@ def _gemini_aspect(size: Any) -> str | None:
 
 def _generate_gemini_image(
     cfg: dict, client: httpx.Client, base: str, prompt: str,
+    references: list[str] | None = None, labels: list[str] | None = None,
+    required: bool = False,
 ) -> tuple[bytes, int | None, int | None]:
     """Imagem pela rota nativa do Google (`models/<id>:generateContent`).
 
     A rota compatível `/openai/images/generations` só conhece dois modelos e
     devolve 404 para os demais e para o id com `models/`, que é o formato que a
     lista de modelos do próprio Google entrega (medido em 2026-12-21). A nativa
-    atende todos os modelos de imagem da lista e aceita proporção.
+    atende todos os modelos de imagem da lista, aceita proporção e recebe as
+    fotos de referência como `inlineData`.
     """
     root = base[: -len("/openai")] if base.lower().endswith("/openai") else base
     model = str(cfg.get("openai_model") or "").strip()
@@ -544,21 +633,24 @@ def _generate_gemini_image(
     headers = {"Accept": "application/json"}
     if cfg.get("openai_api_key"):
         headers["x-goog-api-key"] = str(cfg["openai_api_key"])
-    payload: dict[str, Any] = {"contents": [{"parts": [{"text": prompt}]}]}
+    plain: dict[str, Any] = {"contents": [{"parts": [{"text": prompt}]}]}
+    bodies = [plain]
+    if references:
+        parts: list[dict] = [{"text": _reference_brief(len(references), labels) + prompt}]
+        parts += [{"inlineData": {"mimeType": "image/jpeg", "data": item}}
+                  for item in references]
+        with_photos = {"contents": [{"parts": parts}]}
+        bodies = [with_photos] if required else [with_photos, plain]
     generation: dict[str, Any] = {"responseModalities": ["IMAGE"]}
     aspect = _gemini_aspect(cfg.get("openai_size"))
     if aspect:
         generation["imageConfig"] = {"aspectRatio": aspect}
+    # Cada corpo primeiro com as opções e depois sem, para o modelo que as recusa.
+    bodies = [variant for body in bodies
+              for variant in ({**body, "generationConfig": generation}, body)]
     url = f"{root}/models/{model}:generateContent"
     try:
-        try:
-            data = _post_json(client, url, {**payload, "generationConfig": generation},
-                              headers, "generateContent")
-        except ImageError as exc:
-            if "HTTP 400" not in exc.message:
-                raise
-            # Modelo que não aceita essas opções: pede só com o texto.
-            data = _post_json(client, url, payload, headers, "generateContent")
+        data = _post_first_accepted(client, url, bodies, headers, "generateContent")
     except ImageError as exc:
         if "HTTP 429" in exc.message:
             raise ImageError(
@@ -566,6 +658,8 @@ def _generate_gemini_image(
                 "tem cota zero para gerar imagens: ative o faturamento do projeto em "
                 "aistudio.google.com. Se a conta já é paga, o limite por minuto estourou; "
                 "tente de novo em instantes.") from exc
+        if required and references:
+            raise type(exc)(f"{_NO_IMG2IMG} ({exc.message})") from exc
         raise
     candidates = data.get("candidates")
     first = candidates[0] if isinstance(candidates, list) and candidates else {}
@@ -609,12 +703,21 @@ def _as_png(content: bytes, width: int | None, height: int | None,
     return content, size[0], size[1]
 
 
-def _generate_openai(cfg: dict, client: httpx.Client, prompt: str) -> tuple[bytes, int | None, int | None]:
+def _generate_openai(
+    cfg: dict, client: httpx.Client, prompt: str, *,
+    references: list[bytes] | None = None, labels: list[str] | None = None,
+    required: bool = False,
+) -> tuple[bytes, int | None, int | None]:
     """Imagem em servidor remoto, pela rota que o endereço e o modelo atendem.
 
     Google: rota nativa. OpenRouter e Nous: chat. Os demais: `/images/generations`
     e, se o servidor não tiver essa rota (404/405/501), chat; a rota que
     funcionou fica lembrada para os pedidos seguintes.
+
+    `references` são fotos dos personagens (`labels`, os nomes, na mesma ordem).
+    Vão nas rotas que recebem imagem de entrada: a nativa do Google e a de chat.
+    `/images/generations` só recebe texto: ali a cena sai sem as fotos e, com
+    `required` (retrato que tem de manter o rosto), o pedido falha.
     """
     base = cfg["openai_base_url"].rstrip("/")
     if not base:
@@ -625,13 +728,20 @@ def _generate_openai(cfg: dict, client: httpx.Client, prompt: str) -> tuple[byte
         headers["Authorization"] = f"Bearer {cfg['openai_api_key']}"
     if "openrouter.ai" in low_base:
         headers["X-Title"] = "AI Dungeon Local"
+    photos = _remote_references(references)
+    if required and not photos:
+        raise ImageError(_NO_IMG2IMG)
     if "generativelanguage.googleapis.com" in low_base:
-        return _as_png(*_generate_gemini_image(cfg, client, base, prompt))
+        return _as_png(*_generate_gemini_image(
+            cfg, client, base, prompt, photos, labels, required))
     key = (low_base, str(cfg.get("openai_model") or ""))
     route = _IMAGE_ROUTE.get(key) or (
         "chat" if any(host in low_base for host in _CHAT_IMAGE_HOSTS) else "images")
-    if route == "chat":
-        return _as_png(*_generate_chat_image(cfg, client, base, headers, prompt))
+    if route == "chat" or required:
+        # Foto obrigatória só cabe na rota de chat: `/images/generations` pintaria
+        # (e cobraria) uma imagem com outro rosto, para ser jogada fora.
+        return _as_png(*_generate_chat_image(
+            cfg, client, base, headers, prompt, photos, labels, required))
     try:
         result = _generate_images_route(cfg, client, base, headers, prompt)
     except ImageError as exc:
@@ -639,11 +749,15 @@ def _generate_openai(cfg: dict, client: httpx.Client, prompt: str) -> tuple[byte
                    for status in (404, 405, 501)):
             raise
         try:
-            result = _generate_chat_image(cfg, client, base, headers, prompt)
+            result = _generate_chat_image(
+                cfg, client, base, headers, prompt, photos, labels, required)
         except ImageError as chat_exc:
             raise type(chat_exc)(
                 f"{exc.message.strip()} | pela rota de chat: {chat_exc.message}") from chat_exc
         _IMAGE_ROUTE[key] = "chat"
+        return _as_png(*result)
+    if photos:
+        log.info("imagem remota: %s só recebe texto; cena pintada sem as fotos", base)
     return _as_png(*result)
 
 
@@ -2353,7 +2467,9 @@ def generate_image(cfg: dict, prompt: str, *, adventure_id: str, image_id: str,
                    negative_extra: str = "",
                    reference_images: list[bytes] | None = None,
                    expected_people: int | None = None,
-                   progress: Callable[[], None] | None = None) -> dict:
+                   progress: Callable[[], None] | None = None,
+                   reference_labels: list[str] | None = None,
+                   explicit: bool = False) -> dict:
     """Gera a imagem no provider efetivo, salva o PNG e devolve metadados
     {file_path (relativo), width, height, provider}. Levanta ImageError subclasses.
 
@@ -2364,6 +2480,10 @@ def generate_image(cfg: dict, prompt: str, *, adventure_id: str, image_id: str,
     Nesse engine, width/height do retorno são o canvas efetivo (múltiplo de 16).
     `progress`, se não for None, roda no provider comfyui após o submit e a
     cada poll. Nos outros providers o argumento é aceito e ignorado.
+    No provider openai_compatible as fotos vão ao servidor remoto como imagem
+    de entrada (`reference_labels`: o nome de cada personagem, na ordem), e
+    `init_image` vai como foto obrigatória. Com `explicit` nenhuma foto sai da
+    máquina: a cena é pintada só com o texto e o pedido com `init_image` falha.
     """
     provider = cfg.get("provider") or "sdwebui"
     timeout = float(cfg.get("timeout_seconds", 300))
@@ -2379,8 +2499,8 @@ def generate_image(cfg: dict, prompt: str, *, adventure_id: str, image_id: str,
         )
     with _make_client(transport, timeout) as client:
         refs = [raw for raw in (reference_images or []) if raw][:_MAX_REFERENCES]
-        if refs and provider not in ("comfyui", "sdwebui"):
-            raise ImageError("config_error: referências visuais exigem ComfyUI ou SDWebUI")
+        if refs and provider not in ("comfyui", "sdwebui", "openai_compatible"):
+            raise ImageError("config_error: este provedor de imagem não recebe referências visuais")
         denoise = float(denoising_strength if denoising_strength is not None else 0.35)
         if provider == "comfyui":
             content, width, height = _generate_comfyui(
@@ -2398,19 +2518,27 @@ def generate_image(cfg: dict, prompt: str, *, adventure_id: str, image_id: str,
                     content = _without_bystanders(
                         cfg, client, width, height, content, int(expected_people), refs,
                         progress)
+        elif provider == "openai_compatible":
+            if init_image is not None and explicit:
+                raise ImageError(_NO_IMG2IMG)
+            if init_image is not None:
+                # A foto do rosto vai na frente e é obrigatória: sem ela seria outra pessoa.
+                content, width, height = _generate_openai(
+                    cfg, client, prompt, references=[init_image, *refs], required=True)
+            else:
+                content, width, height = _generate_openai(
+                    cfg, client, prompt, references=[] if explicit else refs,
+                    labels=reference_labels)
         elif init_image is not None:
             if provider == "sdwebui":
                 content, width, height = _generate_sdwebui_img2img(
                     cfg, client, prompt, init_image, width, height, denoise, refs)
             else:
-                raise ImageError(
-                    "Não dá para manter o mesmo rosto: este provedor de imagem não tem img2img.")
+                raise ImageError(_NO_IMG2IMG)
         elif provider == "sdwebui":
             content, width, height = _generate_sdwebui(
                 cfg, client, prompt, width, height, references=refs,
                 expected_people=expected_people)
-        elif provider == "openai_compatible":
-            content, width, height = _generate_openai(cfg, client, prompt)
         else:
             raise ImageError(f"config_error: provider de imagem desconhecido: {provider!r}")
     file_path = _save_png(cfg, adventure_id, image_id, content)

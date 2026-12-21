@@ -643,6 +643,70 @@ def test_backdrop_worker_reuses_image_under_recomputed_ref(tmp_db, tmp_path):
         db.finish_job(conn, second["id"], "done", reused)
 
 
+def _remote_scene_transport(sent: list) -> "httpx.MockTransport":
+    """LLM local de teste + servidor remoto de imagem pela rota de chat."""
+    import httpx
+
+    from test_v3 import PNG_B64
+    local = pipeline_transport().handler
+
+    def handler(request):
+        if request.url.host == "inference-api.nousresearch.com":
+            body = json.loads(request.content)
+            sent.append(body)
+            return httpx.Response(200, json={"choices": [{"message": {"images": [
+                {"type": "image_url",
+                 "image_url": {"url": f"data:image/png;base64,{PNG_B64}"}}]}}]})
+        return local(request)
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.mark.parametrize("moment, with_photo", [
+    ("Ada waits outside.", True),
+    ("Ada takes off all her clothes and stands completely naked.", False),
+])
+def test_remote_backdrop_sends_cast_photo_only_when_not_explicit(
+        client, tmp_path, moment, with_photo):
+    use_tmp_storage(tmp_path)
+    adv = make_adventure()
+    with db.session() as conn:
+        db.set_setting(conn, "image.provider", json.dumps("openai_compatible"))
+        db.set_setting(conn, "image.openai_base_url",
+                       json.dumps("https://inference-api.nousresearch.com/v1"))
+        db.set_setting(conn, "image.openai_model", json.dumps("google/gemini-nano-banana-3"))
+        card = db.insert_card(
+            conn, adv["id"], type="character", title="Ada", triggers=["Ada"],
+            entry="Barkeep.", portrait_prompt="silver hair",
+        )
+    _face(adv["id"], card["id"], PNG_BYTES)
+    add_action(adv["id"], 0, "continue", moment)
+    sent: list = []
+    transport = _remote_scene_transport(sent)
+    from app import deps
+    client.app.dependency_overrides[deps.get_http_transport] = lambda: transport
+    try:
+        response = client.post(f"/api/adventures/{adv['id']}/scene", json={})
+        assert response.status_code == 200, response.text
+        assert jobs.process_pending(transport) >= 1
+    finally:
+        client.app.dependency_overrides.clear()
+
+    with db.session() as conn:
+        payload = next(item for item in db.list_jobs(conn, adv["id"])
+                       if item["type"] == "scene_backdrop")["payload"]
+    # Nos dois casos a personagem está na cena; o que muda é ser explícita.
+    assert payload["include_people"] is True
+    assert bool(payload["explicit"]) is (not with_photo)
+    assert sent, "o fundo da cena não chegou ao servidor remoto"
+    content = sent[-1]["messages"][0]["content"]
+    if with_photo:
+        assert [part["type"] for part in content] == ["text", "image_url"]
+        assert "image 1 is Ada" in content[0]["text"]
+    else:
+        assert isinstance(content, str)
+
+
 def test_openai_backdrop_replans_cast_when_comfy_executes(client, tmp_path):
     use_tmp_storage(tmp_path)
     adv = make_adventure()
@@ -661,7 +725,8 @@ def test_openai_backdrop_replans_cast_when_comfy_executes(client, tmp_path):
                    if item["type"] == "scene_backdrop")
         assert job["payload"]["reference_provider"] == "openai_compatible"
         assert job["payload"]["cast_card_ids"] == [card["id"]]
-        assert job["payload"]["reference_image_ids"] == []
+        # O servidor remoto também recebe o retrato de quem está na cena.
+        assert len(job["payload"]["reference_image_ids"]) == 1
         db.set_setting(conn, "image.provider", json.dumps("comfyui"))
 
     capture: dict = {}

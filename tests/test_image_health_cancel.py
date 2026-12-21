@@ -414,3 +414,163 @@ def test_remote_jpeg_is_stored_as_png_with_real_dimensions():
 
     assert content.startswith(b"\x89PNG")
     assert (width, height) == (48, 32)
+
+
+def _photo(color=(40, 120, 200), size=(1600, 1200)) -> bytes:
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", size, color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _sent_photo_size(data_url_or_b64: str) -> tuple[str, tuple[int, int]]:
+    import base64
+    import io
+
+    from PIL import Image
+
+    raw = base64.b64decode(data_url_or_b64.split(",", 1)[-1])
+    with Image.open(io.BytesIO(raw)) as img:
+        return img.format, img.size
+
+
+def test_chat_route_sends_cast_photos_with_names():
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return _chat_image_response(f"data:image/png;base64,{PNG_B64}")
+
+    cfg = _remote_cfg("https://inference-api.nousresearch.com/v1")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        image_client._generate_openai(
+            cfg, client, "Ana and Bruno by the fire",
+            references=[_photo(), _photo((200, 40, 40))], labels=["Ana", "Bruno"])
+
+    [body] = bodies
+    text, first, second = body["messages"][0]["content"]
+    assert text["type"] == "text"
+    assert "image 1 is Ana, image 2 is Bruno" in text["text"]
+    assert text["text"].endswith("Ana and Bruno by the fire")
+    assert first["type"] == second["type"] == "image_url"
+    # Reduzida a 1024 no lado maior e em JPEG: o pedido remoto paga por pixel.
+    assert _sent_photo_size(first["image_url"]["url"]) == ("JPEG", (1024, 768))
+    assert first["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+
+def test_chat_route_paints_from_text_when_model_refuses_photos():
+    kinds = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        content = json.loads(request.content)["messages"][0]["content"]
+        kinds.append("photos" if isinstance(content, list) else "text")
+        if isinstance(content, list):
+            return httpx.Response(404, json={"error": {
+                "message": "No endpoints found that support image input"}})
+        return _chat_image_response(f"data:image/png;base64,{PNG_B64}")
+
+    cfg = _remote_cfg("https://openrouter.ai/api/v1", openai_size="")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        content, _, _ = image_client._generate_openai(
+            cfg, client, "Ana by the fire", references=[_photo()], labels=["Ana"])
+
+    assert content.startswith(b"\x89PNG")
+    assert kinds == ["photos", "text"]
+
+
+def test_gemini_native_route_sends_cast_photos():
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [
+            {"inlineData": {"mimeType": "image/png", "data": PNG_B64}}]}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        image_client._generate_openai(
+            _gemini_cfg(), client, "Ana by the fire", references=[_photo()], labels=["Ana"])
+
+    [body] = bodies
+    text, photo = body["contents"][0]["parts"]
+    assert "image 1 is Ana" in text["text"]
+    assert photo["inlineData"]["mimeType"] == "image/jpeg"
+    assert _sent_photo_size(photo["inlineData"]["data"]) == ("JPEG", (1024, 768))
+
+
+def test_images_route_server_paints_without_photos():
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"data": [{"b64_json": PNG_B64}]})
+
+    cfg = _remote_cfg("https://images-only.example/v1", openai_model="flux")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        content, _, _ = image_client._generate_openai(
+            cfg, client, "Ana by the fire", references=[_photo()], labels=["Ana"])
+
+    assert content.startswith(b"\x89PNG")
+    [(path, body)] = bodies
+    assert path == "/v1/images/generations"
+    assert body["prompt"] == "Ana by the fire"
+
+
+def test_mandatory_face_photo_never_falls_back_to_text():
+    """Retrato que tem de manter o rosto: sem rota que receba a foto, falha
+    em vez de pintar (e cobrar) outra pessoa."""
+    paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(404, text="404 Not Found")
+
+    cfg = _remote_cfg("https://images-only-b.example/v1", openai_model="flux")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        try:
+            image_client._generate_openai(
+                cfg, client, "same person", references=[_photo()], required=True)
+        except image_client.ImageError as exc:
+            assert "mesmo rosto" in exc.message
+        else:
+            raise AssertionError("expected ImageError")
+
+    assert set(paths) == {"/v1/chat/completions"}
+
+
+def test_generate_image_remote_rules_for_photos(tmp_path):
+    """init_image vira foto obrigatória; cena explícita não manda foto para fora."""
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return _chat_image_response(f"data:image/png;base64,{PNG_B64}")
+
+    cfg = _remote_cfg("https://inference-api.nousresearch.com/v1",
+                      storage_dir=str(tmp_path), openai_size="")
+    transport = httpx.MockTransport(handler)
+    common = {"adventure_id": "adv-1", "transport": transport}
+
+    image_client.generate_image(cfg, "same person", image_id="a", init_image=_photo(), **common)
+    assert isinstance(bodies[-1]["messages"][0]["content"], list)
+
+    image_client.generate_image(
+        cfg, "Ana undressed", image_id="b", reference_images=[_photo()],
+        reference_labels=["Ana"], explicit=True, **common)
+    assert bodies[-1]["messages"][0]["content"] == "Ana undressed"
+
+    sent = len(bodies)
+    try:
+        image_client.generate_image(
+            cfg, "same person", image_id="c", init_image=_photo(), explicit=True, **common)
+    except image_client.ImageError as exc:
+        assert "mesmo rosto" in exc.message
+    else:
+        raise AssertionError("expected ImageError")
+    assert len(bodies) == sent
+
+    assert image_client.takes_references(cfg) is True
+    assert image_client.takes_references(cfg, explicit=True) is False
+    assert image_client.takes_references({"provider": "comfyui"}, explicit=True) is True

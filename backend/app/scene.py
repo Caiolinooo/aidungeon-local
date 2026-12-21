@@ -22,7 +22,8 @@ import re
 import unicodedata
 
 from app import (
-    db, jobs, likeness, npc_assets, npc_bonds, npc_feelings, settings_store, voice_emotion,
+    db, image_client, jobs, likeness, npc_assets, npc_bonds, npc_feelings, settings_store,
+    voice_emotion,
     world_facts,
 )
 from app.errors import GameError
@@ -976,7 +977,7 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
         "blobs": [],
     }
     waiting = None
-    if (img_cfg.get("provider") in ("comfyui", "sdwebui") and img_cfg.get("enabled")
+    if (image_client.takes_references(img_cfg, explicit=explicit) and img_cfg.get("enabled")
             and include_people and paint_cast):
         try:
             plan = cast_reference_plan(
@@ -987,12 +988,15 @@ def sync_scene(conn, adventure_id: str, *, retry: bool = False,
             if exc.code != "portrait_required":
                 raise
             _queue_missing_portraits(conn, adventure_id, paint_cast)
-            current = db.latest_image(conn, adventure_id, "backdrop")
-            waiting = {
-                "status": "pending",
-                "image": db.image_ref(current) if current else None,
-                "error": exc.message,
-            }
+            # No servidor remoto a foto é um reforço: a cena sai agora, só com o
+            # texto, e a próxima já encontra os retratos que entraram na fila.
+            if img_cfg.get("provider") != "openai_compatible":
+                current = db.latest_image(conn, adventure_id, "backdrop")
+                waiting = {
+                    "status": "pending",
+                    "image": db.image_ref(current) if current else None,
+                    "error": exc.message,
+                }
     if waiting is not None:
         cache_key = jobs.backdrop_cache_key(
             img_cfg, prompt, include_people=include_people, explicit=explicit)

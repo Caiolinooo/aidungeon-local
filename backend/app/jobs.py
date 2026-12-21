@@ -759,6 +759,36 @@ def _reference_faces(payload: dict) -> bool:
     return bool(payload.get("explicit"))
 
 
+def _scene_references(job: dict, img_cfg: dict, *, people: bool) -> list[bytes]:
+    """Fotos do elenco para o provedor em uso; vazio quando ele não recebe.
+
+    No servidor remoto as fotos são um reforço: retrato que falta não segura a
+    cena, ela sai só com o texto. E cena explícita não manda foto para fora.
+    """
+    payload = job.get("payload") or {}
+    if not image_client.takes_references(img_cfg, explicit=bool(payload.get("explicit"))):
+        return []
+    provider = str(img_cfg.get("provider") or "sdwebui")
+    try:
+        return _reference_blobs(job, people=people, provider=provider)
+    except GameError as exc:
+        if provider != "openai_compatible" or exc.code != "portrait_required":
+            raise
+        return []
+
+
+def reference_labels(adventure_id: str, card_ids: list, count: int) -> list[str] | None:
+    """Nome de cada personagem, na ordem das fotos; None se não casam um a um."""
+    ids = [str(item) for item in (card_ids or [])]
+    if not count or len(ids) != count:
+        return None
+    with db.session() as conn:
+        cards = [db.get_card(conn, adventure_id, card_id) for card_id in ids]
+    if any(card is None for card in cards):
+        return None
+    return [likeness.story_name(card) for card in cards]
+
+
 def start_see(adventure_id: str, payload: dict, plan: Callable[[], dict]) -> dict:
     """See assíncrono (C6): grava o job em `preparing` e devolve na hora; `plan`
     (o prompt, via LLM) roda numa thread e completa o payload com `prompt`,
@@ -1564,6 +1594,8 @@ def _execute_portrait(job: dict, transport: Any) -> dict:
         ),
         negative_extra=portrait_ban,
         progress=_generation_progress(job, transport, watch_cancel=False),
+        # Sem o veto de nudez o retrato é explícito: a foto não vai a servidor remoto.
+        explicit=not portrait_ban,
     )
     if not anchor_id:
         generated = _portrait_bytes({"file_path": meta["file_path"]})
@@ -1824,13 +1856,8 @@ def _execute_backdrop(job: dict, transport: Any) -> dict:
         part for part in (base_negative, ban) if part
     )
     img_cfg["negative_prompt"] = base_negative
-    references = (
-        _reference_blobs(
-            job, people=bool(payload.get("include_people")),
-            provider=str(img_cfg.get("provider") or "sdwebui"),
-        )
-        if img_cfg.get("provider") in ("comfyui", "sdwebui") else []
-    )
+    references = _scene_references(
+        job, img_cfg, people=bool(payload.get("include_people")))
     prompt = image_english.render_english(
         prompt, transport=transport, llm_cfg=llm_cfg)
     # Só depois da tradução: as duas usam o mesmo slot do narrador, e com a
@@ -1863,6 +1890,9 @@ def _execute_backdrop(job: dict, transport: Any) -> dict:
         expected_people=(int(payload.get("expected_people") or 0)
                          if payload.get("include_people") else None),
         progress=_generation_progress(job, transport, watch_cancel=False),
+        reference_labels=reference_labels(
+            job["adventure_id"], payload.get("cast_card_ids"), len(references)),
+        explicit=bool(payload.get("explicit")),
     )
     try:
         with db.session() as conn:
@@ -2387,13 +2417,7 @@ def _execute_see(job: dict, transport: Any) -> dict:
         part for part in (img_cfg["negative_prompt"], negative_extra) if part)
     # Cena explícita no Flux2: CFG 2.0 para o negativo de roupa valer.
     img_cfg = image_client.with_flux2_cfg(img_cfg, payload.get("flux2_cfg"))
-    references = (
-        _reference_blobs(
-            job, people=False,
-            provider=str(img_cfg.get("provider") or "sdwebui"),
-        )
-        if img_cfg.get("provider") in ("comfyui", "sdwebui") else []
-    )
+    references = _scene_references(job, img_cfg, people=False)
     prompt = image_english.render_english(
         prompt, transport=transport, llm_cfg=llm_cfg)
     cache_key = image_client.request_key(
@@ -2422,7 +2446,10 @@ def _execute_see(job: dict, transport: Any) -> dict:
         transport=transport, negative_extra=negative_extra,
         reference_images=references or None,
         expected_people=payload.get("expected_people"),
-        progress=_generation_progress(job, transport, watch_cancel=False))
+        progress=_generation_progress(job, transport, watch_cancel=False),
+        reference_labels=reference_labels(
+            job["adventure_id"], payload.get("cast_card_ids"), len(references)),
+        explicit=bool(payload.get("explicit")))
     try:
         image = store_see(job["adventure_id"], str(payload.get("caption") or ""), meta,
                           image_id=image_id, prompt=prompt,

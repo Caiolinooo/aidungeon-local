@@ -1579,8 +1579,8 @@ def _plan_see(adventure_id: str, body: SeeRequest, transport: Any,
     original_hashes = likeness.reference_hashes(references)
     if face_refs:
         references = likeness.identity_face_pngs(references)
-    if img_cfg.get("provider") not in ("comfyui", "sdwebui"):
-        # OpenAI-compatible não tem âncoras visuais de identidade.
+    if not image_client.takes_references(img_cfg, explicit=explicit):
+        # Servidor remoto não recebe foto em cena explícita.
         reference_image_ids = []
         references = []
     base_negative = (
@@ -1681,7 +1681,10 @@ def post_see(adventure_id: str, body: SeeRequest,
             painted_prompt, adventure_id=adventure_id, image_id=image_id,
             transport=transport, negative_extra=plan["negative_extra"],
             reference_images=references or None,
-            expected_people=plan.get("expected_people"))
+            expected_people=plan.get("expected_people"),
+            reference_labels=jobs.reference_labels(
+                adventure_id, plan.get("cast_card_ids"), len(references)),
+            explicit=bool(plan.get("explicit")))
     except image_client.ImageError as exc:
         raise GameError(503, exc.code, exc.message) from exc
     image = jobs.store_see(adventure_id, plan["caption"], result, image_id=image_id,
