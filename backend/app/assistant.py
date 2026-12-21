@@ -105,7 +105,7 @@ Return ONE JSON object and nothing else (no markdown, no array at the top level)
 {"story_cards": [
   {"title": "name", "type": "character|location|faction|item", "triggers": ["word"], "entry": "one sentence of facts"}
 ]}
-3 to 6 cards. Narrative texts in {language}. Omit sheet. Every card needs title, type, triggers and entry."""
+Include {card_count_rule} cards. Narrative texts in {language}. Omit sheet. Every card needs title, type, triggers and entry."""
 
 _FIELD_SYSTEM = """You are a scenario designer for an AI interactive fiction game (AI Dungeon style).
 Regenerate or refine exactly ONE field of the scenario draft below, keeping coherence with the other fields.
@@ -447,7 +447,7 @@ def _draft_cards(llm_cfg: dict, assistant_cfg: dict | None, *, brief: str,
     count_rule = f"exactly {card_count}" if card_count else "3 to 6"
     systems = (
         _CARDS_SYSTEM.replace("{language}", language).replace("{card_count_rule}", count_rule),
-        _CARDS_RETRY_SYSTEM.replace("{language}", language),
+        _CARDS_RETRY_SYSTEM.replace("{language}", language).replace("{card_count_rule}", count_rule),
     )
     snapshot = {k: v for k, v in draft.items() if k in TEXT_FIELDS and v}
     snapshot["tags"] = draft.get("tags") or []
@@ -462,7 +462,7 @@ def _draft_cards(llm_cfg: dict, assistant_cfg: dict | None, *, brief: str,
     best: list[dict] = []
     budget = cfg["cards_max_tokens"]
     if card_count:
-        budget = max(budget, 300 * card_count)
+        budget = max(budget, 420 * card_count)
     for attempt, system in enumerate(systems, start=1):
         try:
             content = _chat(llm_cfg, system, user, max_tokens=budget,
@@ -682,7 +682,7 @@ def generate_scenario_draft(
     # rascunho trunca no meio do array e o parse falhava com 503.
     budget = cfg["max_tokens"]
     if card_count:
-        budget = max(budget, 1400 + 350 * card_count)
+        budget = max(budget, 1400 + 420 * card_count)
     raw: dict | None = None
     for _attempt in range(2):
         try:

@@ -26,9 +26,10 @@ function characterTitle(name, description) {
   return 'Protagonista'
 }
 
-// config/settings.json → scheduler.timeouts.assistant
-const ASSISTANT_TIMEOUT_S = 180
-const CLIENT_DEADLINE_CAP_S = 240
+// POST /api/assistant/generate encadeia rascunho + fallback de cards + deepen_characters;
+// cada etapa usa o prazo do role assistant (180s+), então o cliente cobre o pipeline todo.
+const ASSISTANT_TIMEOUT_S = 450
+const CLIENT_DEADLINE_CAP_S = 540
 
 function clientDeadlineMs(assistantTimeoutS = ASSISTANT_TIMEOUT_S) {
   const seconds = Number(assistantTimeoutS)
